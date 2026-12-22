@@ -139,8 +139,10 @@ add discovered work. See `CLAUDE.md` for conventions.
   Missing model types are inferred and default Jinja templates filled like `EngineSettings::MaybeUpdateAndValidate`.
   Validated against `litert-lm-api` conversations (`tests/golden/conversation`): rendered prompts, greedy replies and
   token counts per turn, including the context-limit error, on the generic and DeepSeek test models.
-- [ ] Model data processors: Gemma 3 / 3n, Gemma 4 (fake_gemma4 and test_lm_no_model_type need them), Qwen 3 / 4,
-  FunctionGemma, LFM2, MiniCPM 5 / V, FastVLM; multimodal prompt processing
+- [x] Gemma 3 / 3n and Gemma 4 data processors for text (conversation goldens on fake_gemma4 and
+  test_lm_no_model_type match; one Gemma 3 reply diverges at a verified near-tie)
+- [ ] Model data processors: Qwen 3 / 4, FunctionGemma, LFM2, MiniCPM 5 / V, FastVLM; multimodal prompt processing
+  (images / audio) for all processors
 - [ ] Tool-call parsing (upstream's Rust fc / json / python parsers, regex syntax), `FormatTools` per model
 - [ ] Conversation leftovers: async API with task groups and cancellation, `Clone`, constrained decoding, positive
   thinking budgets, repetition penalty / no-repeat n-gram / suppress tokens per message, benchmark info, executor

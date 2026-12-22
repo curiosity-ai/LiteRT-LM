@@ -3,7 +3,7 @@
 // model_data_processor_factory.cc (CreateDataProcessorConfigFromLlmModelType, CreateModelDataProcessor).
 //
 // Port note: text only for now. Multimodal prompts (images / audio), tool-call parsing (upstream's Rust fc / json /
-// python parsers and the regex syntax) and the model-specific processors (Gemma 3 / 4, Qwen, FunctionGemma, LFM2,
+// python parsers and the regex syntax) and the remaining model-specific processors (Qwen, FunctionGemma, LFM2,
 // MiniCPM, FastVLM) are not ported yet; creating a conversation that needs one fails with Unimplemented.
 using System.Text.Json.Nodes;
 using Litert.Lm.Proto;
@@ -232,10 +232,12 @@ public static class ModelDataProcessorFactory
             }
             case LlmModelType.ModelTypeOneofCase.Gemma3:
             case LlmModelType.ModelTypeOneofCase.Gemma3N:
+                return Gemma3DataProcessor.CreateConfig(modelType);
+            case LlmModelType.ModelTypeOneofCase.Gemma4:
+                return Gemma4DataProcessor.CreateConfig(modelType, channels);
             case LlmModelType.ModelTypeOneofCase.Lfm2:
             case LlmModelType.ModelTypeOneofCase.Minicpm5:
             case LlmModelType.ModelTypeOneofCase.Minicpmv4:
-            case LlmModelType.ModelTypeOneofCase.Gemma4:
             case LlmModelType.ModelTypeOneofCase.Qwen4:
             case LlmModelType.ModelTypeOneofCase.Qwen3:
             case LlmModelType.ModelTypeOneofCase.Qwen2P5:
@@ -251,6 +253,8 @@ public static class ModelDataProcessorFactory
     public static ModelDataProcessor CreateModelDataProcessor(DataProcessorConfig config, JsonPreface? preface) => config switch
     {
         GenericDataProcessorConfig g => GenericDataProcessor.Create(g, preface),
+        Gemma3DataProcessorConfig g3 => new Gemma3DataProcessor(g3, preface),
+        Gemma4DataProcessorConfig g4 => new Gemma4DataProcessor(g4, preface),
         _ => throw LiteRtLmException.Unimplemented("ModelDataProcessor for the requested model family is not registered or is disabled in this build."),
     };
 }
