@@ -127,11 +127,12 @@ add discovered work. See `CLAUDE.md` for conventions.
       accelerator, whose XNNPACK / YNNPACK configuration may differ from `ai-edge-litert`'s interpreter, against
       which the executor goldens match to 1e-5): candidates are XNNPACK's float GEMM / RSQRT / softmax / GELU
       orders (see the LiteRT port's to-do, Phase 6)
-- [ ] Default mode: the LiteRT port runs `odml.rms_norm` / `odml.sdpa` / `odml.swiglu` STABLEHLO_COMPOSITE ops through
-      their decomposition subgraphs, while upstream's XNNPACK delegate lowers them to its own ops
-      (`VisitRmsNormCompositeNode`: square, reduce-mean, + eps, XNNPACK rsqrt, multiplies). On test_lm (8 rms_norm
-      composites) the logits differ from the XNNPACK interpreter by ~3e-3 at 2 tokens and up to 1.4e-2 at 90 tokens;
-      the conversation goldens allow near-ties up to 2e-2 for the test_lm models until this is ported
+- [ ] Default mode on test_lm: the port's logits differ from the XNNPACK interpreter's (ai-edge-litert 2.5.0, AUTO)
+      by ~3e-3 at 2 tokens and up to 1.4e-2 at 90 tokens, while exact mode matches the builtin kernels at 2 and 9
+      tokens and fake_gemma4 matches XNNPACK to 1e-5. test_lm differs from fake_gemma4 by its 8 `odml.rms_norm`
+      STABLEHLO_COMPOSITE ops, which the wheel's XNNPACK leaves undelegated (this repo's delegate source lowers them
+      in `VisitRmsNormCompositeNode`); which op causes the difference is not found yet. The conversation goldens allow
+      near-ties up to 2e-2 for the test_lm models until it is
 - [x] Prefill work groups: `SortedPrefillSignatureMap` is ordered longest first (`std::greater`); the port iterated
       shortest first and failed prompts that needed several signatures. Upstream's `GetOptimizedPrefillWorkGroups`
       tests are ported

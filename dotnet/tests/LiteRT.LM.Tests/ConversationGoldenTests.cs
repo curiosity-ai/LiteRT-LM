@@ -119,9 +119,8 @@ public sealed class ConversationGoldenTests
     /// (see SessionGoldenTests).</summary>
     private const double NearTieTolerance = 5e-3;
 
-    /// <summary>The test_lm models use odml.rms_norm composites, which upstream's XNNPACK delegate lowers to its own
-    /// ops while the port runs the composite's decomposition (to-do.md); on a 90-token prompt their logits differ from
-    /// the XNNPACK interpreter's by up to 1.4e-2.</summary>
+    /// <summary>On the test_lm models the port's default-mode logits differ from the XNNPACK interpreter's by up to
+    /// 1.4e-2 on a 90-token prompt, for a reason not found yet (to-do.md; fake_gemma4 matches to 1e-5).</summary>
     private const double CompositeNearTieTolerance = 2e-2;
 
     /// <summary>Where a greedy reply differs, replays the decode from the same context with the executor and requires
