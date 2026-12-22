@@ -461,6 +461,46 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         _forcePrepareNeeded = false;
     }
 
+    /// <summary>LlmContext: everything a session owns on the shared executor (processed tokens, KV state, runtime
+    /// config and state).</summary>
+    public sealed class LlmContext
+    {
+        internal ProcessedTokens Tokens = new();
+        internal Dictionary<string, byte[]>? State;
+        internal RuntimeConfig Config = new();
+        internal int CurrentStep;
+        internal bool RanDecode;
+    }
+
+    /// <summary>A fresh context with <paramref name="config"/> (what a new session's context handler holds).</summary>
+    public static LlmContext CreateContext(RuntimeConfig config) => new() { Config = config };
+
+    /// <summary>Port of <c>CloneContext</c>.</summary>
+    public LlmContext CloneContext() => new()
+    {
+        Tokens = _processedTokens.Clone(),
+        State = _state.CloneActive(),
+        Config = new RuntimeConfig { SamplerParams = RuntimeConfig.SamplerParams?.Clone(), OutputHeads = RuntimeConfig.OutputHeads },
+        CurrentStep = RuntimeState.CurrentStep,
+        RanDecode = RuntimeState.RanDecode,
+    };
+
+    /// <summary>Port of <c>RestoreContext(LlmContext)</c>: a context past step 0 brings its state back, otherwise
+    /// the executor is reset.</summary>
+    public void RestoreContext(LlmContext context)
+    {
+        UpdateRuntimeConfig(context.Config);
+        if (context.CurrentStep > 0 && context.State is not null)
+        {
+            _processedTokens = context.Tokens.Clone();
+            RuntimeState.CurrentStep = context.CurrentStep;
+            RuntimeState.RanDecode = context.RanDecode;
+            _state.RestoreActive(context.State);
+        }
+        else Reset();
+        _forcePrepareNeeded = true;
+    }
+
     /// <summary>Port of <c>Reset</c>.</summary>
     public void Reset()
     {

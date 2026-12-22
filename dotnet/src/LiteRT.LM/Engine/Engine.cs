@@ -96,16 +96,30 @@ public sealed class Engine : IDisposable
     {
         config ??= SessionConfig.CreateDefault();
         config.MaybeUpdateAndValidate(LlmMetadata);
-        _executor.Reset();
-        _executor.UpdateRuntimeConfig(new RuntimeConfig { SamplerParams = config.SamplerParams, OutputHeads = config.NumOutputCandidates });
-        _activeSession = new Session(this, config);
-        return _activeSession;
+        // The session's context handler starts with a fresh context; it is restored when the session first runs.
+        return new Session(this, config)
+        {
+            SavedContext = LlmLiteRtCompiledModelExecutor.CreateContext(new RuntimeConfig { SamplerParams = config.SamplerParams, OutputHeads = config.NumOutputCandidates }),
+        };
     }
 
+    /// <summary>Port of <c>ResourceManager::AcquireExecutorWithContextHandler</c>: gives the executor to
+    /// <paramref name="s"/>, saving the context of the session that had it (unless it was closed) and restoring
+    /// <paramref name="s"/>'s.</summary>
     internal void EnsureActive(Session s)
     {
-        if (!ReferenceEquals(_activeSession, s))
-            throw LiteRtLmException.FailedPrecondition("Only the most recently created session can run (context switching is not ported yet).");
+        if (s.IsClosed) throw LiteRtLmException.FailedPrecondition("The session is closed.");
+        if (ReferenceEquals(_activeSession, s)) return;
+        if (_activeSession is { IsClosed: false } previous) previous.SavedContext = _executor.CloneContext();
+        _executor.RestoreContext(s.SavedContext!);
+        s.SavedContext = null;
+        _activeSession = s;
+    }
+
+    internal void Release(Session s)
+    {
+        if (ReferenceEquals(_activeSession, s)) _activeSession = null;
+        s.SavedContext = null;
     }
 
     public void Dispose() => _executor.Dispose();
@@ -123,6 +137,19 @@ public sealed class Session
     private int _lastPrefillTokenId = -1;
 
     public SessionConfig Config { get; }
+
+    /// <summary>The session's executor context while another session has the executor.</summary>
+    internal LlmLiteRtCompiledModelExecutor.LlmContext? SavedContext { get; set; }
+
+    public bool IsClosed { get; private set; }
+
+    /// <summary>Closes the session; its context is dropped.</summary>
+    public void Close()
+    {
+        if (IsClosed) return;
+        _engine.Release(this);
+        IsClosed = true;
+    }
 
     internal Session(Engine engine, SessionConfig config)
     {

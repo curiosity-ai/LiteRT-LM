@@ -1,0 +1,80 @@
+{
+ "cases": [
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "max_output_tokens": 8,
+   "turns": [
+    {
+     "conversation": 0,
+     "message": "Hello",
+     "reply": "ど immediηνpreter expresiones물이 corroborate近日",
+     "token_count": 10
+    },
+    {
+     "conversation": 1,
+     "message": "What is 2+2?",
+     "reply": " animation cohomologyሕਫ਼ يقومpresentasikan વધを用意",
+     "token_count": 16
+    },
+    {
+     "conversation": 0,
+     "message": "Tell me more.",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (150). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    },
+    {
+     "conversation": 1,
+     "message": "Thanks",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (144). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    },
+    {
+     "close": 0
+    },
+    {
+     "conversation": 2,
+     "message": "Hi again",
+     "reply": "гӀ plunged plunged plunged Listo Listohod मुद्दा",
+     "token_count": 11
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "max_output_tokens": 8,
+   "turns": [
+    {
+     "conversation": 0,
+     "message": "Hello",
+     "reply": "沿沿沿沿沿沿沿沿",
+     "token_count": 10
+    },
+    {
+     "conversation": 1,
+     "message": "What is 2+2?",
+     "reply": "τωτωτωτωτωτωτωτω",
+     "token_count": 16
+    },
+    {
+     "conversation": 0,
+     "message": "Tell me more.",
+     "reply": " supplic supplic supplic supplic supplic supplic supplic supplic",
+     "token_count": 22
+    },
+    {
+     "conversation": 1,
+     "message": "Thanks",
+     "reply": " increasingly increasingly increasingly increasingly increasingly increasingly increasingly increasingly",
+     "token_count": 25
+    },
+    {
+     "close": 0
+    },
+    {
+     "conversation": 2,
+     "message": "Hi again",
+     "reply": "வுகவுகவுகவுகவுகMDMDMD",
+     "token_count": 11
+    }
+   ]
+  }
+ ]
+}

@@ -108,6 +108,19 @@ public sealed class LitertState : IDisposable
     public TensorBuffer GetCurrentBuffer(string name) =>
         ActiveInputBank.TryGetValue(name, out var b) ? b : throw LiteRtLmException.NotFound($"The state has no tensor {name}.");
 
+    /// <summary>Port of <c>CloneState</c>: a copy of the buffers that hold the state.</summary>
+    public Dictionary<string, byte[]> CloneActive() => ActiveInputBank.ToDictionary(kv => kv.Key, kv => kv.Value.AsSpan<byte>().ToArray());
+
+    /// <summary>Port of <c>RestoreState</c>: copies a <see cref="CloneActive"/> snapshot back.</summary>
+    public void RestoreActive(Dictionary<string, byte[]> snapshot)
+    {
+        foreach (var (name, buffer) in ActiveInputBank)
+        {
+            if (!snapshot.TryGetValue(name, out var bytes)) throw LiteRtLmException.Internal($"The saved state has no tensor {name}.");
+            bytes.CopyTo(buffer.AsSpan<byte>());
+        }
+    }
+
     /// <summary>Port of <c>LitertState::Clear</c>: zeroes every state buffer.</summary>
     public void Clear()
     {

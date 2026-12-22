@@ -138,8 +138,10 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] Prefill work groups: `SortedPrefillSignatureMap` is ordered longest first (`std::greater`); the port iterated
       shortest first and failed prompts that needed several signatures. Upstream's `GetOptimizedPrefillWorkGroups`
       tests are ported
-- [ ] Several sessions on one engine (upstream's execution manager switches executor contexts; the port gives the
-      executor to the newest session), async API, session clone / checkpoints / rewind
+- [x] Several sessions on one engine: `Engine.EnsureActive` ports the resource manager's context switching
+      (`CloneContext` / `RestoreContext` with the KV state, processed tokens and runtime config); a closed session's
+      context is dropped. Interleaved conversations match the engine (`tools/golden/make_multi_session_golden.py`)
+- [ ] Async API, session clone
 - [x] Decoding constraints (`Components/ConstrainedDecoding`): repetition / presence / frequency penalties,
   no-repeat n-grams and suppressed tokens with upstream's logit masks, composite constraint and host-side
   constrained decoder, through `DecodeConfig` / `OptionalArgs`. 72 engine goldens (`tools/golden/make_decoding_golden.py`)
