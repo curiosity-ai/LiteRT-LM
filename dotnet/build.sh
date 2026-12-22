@@ -10,5 +10,7 @@ if [ "${SKIP_LITERT_PACK:-0}" != 1 ] || ! ls "$HERE"/artifacts/packages/LiteRT.R
   "$HERE/pack-litert.sh"
 fi
 cd "$HERE"
-dotnet build -c Release LiteRT.LM.slnx
+# Floating 0.1.0-* versions are only re-resolved by a forced restore (a no-op restore keeps the old package).
+dotnet restore --force LiteRT.LM.slnx
+dotnet build -c Release --no-restore LiteRT.LM.slnx
 dotnet test -c Release tests/LiteRT.LM.Tests --no-build

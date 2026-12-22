@@ -1,0 +1,59 @@
+"""Records session golden data for the C# port of LiteRT-LM from upstream's engine (litert-lm-api).
+
+For each prompt, a session without the prompt template prefills the text and decodes with several sampler
+configurations; the decoded text, the scores, and text-scoring results are stored as JSON.
+
+Usage: python make_session_golden.py <repo root> <output json>
+"""
+import json
+import os
+import sys
+
+import litert_lm
+
+PROMPTS = [
+    "Hello",
+    "Hello world, this is a test.",
+    "The capital of France is",
+    "def fibonacci(n):",
+    "日本語のテキスト",
+]
+
+SAMPLERS = [
+    {"name": "greedy", "top_k": 1},
+    {"name": "top_k_40_seed_7", "top_k": 40, "temperature": 1.0, "seed": 7},
+    {"name": "top_p_0.9_seed_42", "top_k": 64, "top_p": 0.9, "temperature": 0.8, "seed": 42},
+]
+
+
+def main():
+    root, out = sys.argv[1], sys.argv[2]
+    model = "runtime/testdata/fake_gemma4.litertlm"
+    engine = litert_lm.Engine(os.path.join(root, model), backend=litert_lm.Backend.CPU(), max_num_tokens=160)
+    cases = []
+    for prompt in PROMPTS:
+        for s in SAMPLERS:
+            cfg = litert_lm.SamplerConfig(top_k=s.get("top_k"), top_p=s.get("top_p"), temperature=s.get("temperature"), seed=s.get("seed"))
+            session = engine.create_session(apply_prompt_template=False, sampler_config=cfg, max_output_tokens=24)
+            session.run_prefill([prompt])
+            r = session.run_decode()
+            cases.append({"prompt": prompt, "sampler": s, "max_output_tokens": 24, "texts": list(r.texts),
+                          "scores": list(r.scores) if r.scores else []})
+            session.close()
+        # Several targets are only allowed when each is a single token.
+        for targets in [[" the answer is 42"], ["!", "?", " the"]]:
+            session = engine.create_session(apply_prompt_template=False, sampler_config=litert_lm.SamplerConfig(top_k=1))
+            session.run_prefill([prompt])
+            sc = session.run_text_scoring(targets, store_token_lengths=True)
+            cases.append({"prompt": prompt, "scoring": targets, "texts": list(sc.texts), "scores": list(sc.scores),
+                          "token_lengths": list(sc.token_lengths) if sc.token_lengths else [],
+                          "token_scores": [list(t) for t in sc.token_scores] if sc.token_scores else []})
+            session.close()
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump({"model": model, "max_num_tokens": 160, "bos_token_id": engine.bos_token_id,
+                   "eos_token_ids": engine.eos_token_ids, "cases": cases}, f, ensure_ascii=False, indent=1)
+    print(f"{len(cases)} cases")
+
+
+if __name__ == "__main__":
+    main()

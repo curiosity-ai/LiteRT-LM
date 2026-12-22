@@ -1,0 +1,449 @@
+// Port of runtime/executor/llm_litert_compiled_model_executor.{h,cc}: LlmLiteRtCompiledModelExecutorBase and
+// LlmLiteRtCompiledModelExecutorStatic for models with token inputs on the CPU (kInplace KV cache).
+// Not ported yet: embedding / per-layer-embedding inputs, multimodal inputs, mRoPE, LoRA, speculative decoding
+// (MTP drafter, verifier), multiple output heads, samplers that handle the decode input, dynamic-shape models.
+using System.Diagnostics;
+using Litert.Lm.Proto;
+using LiteRT.LM.Components;
+using LiteRT;
+
+namespace LiteRT.LM.Executor;
+
+/// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic</c>.</summary>
+public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
+{
+    private readonly LlmExecutorSettings _settings;
+    private readonly Model _model;
+    private readonly CompiledModel _compiled;
+    private readonly LitertState _state;
+    private readonly ModelSignatures _signatures;
+    private readonly ModelSignatures _prefillSignatures;
+    private readonly SortedDictionary<int, string> _prefillSignatureMap;
+    private readonly Dictionary<string, TensorBuffer> _decodeInputBuffers;
+    private readonly Dictionary<string, TensorBuffer> _decodeOutputBuffers;
+    private readonly Dictionary<string, Dictionary<string, TensorBuffer>> _prefillInputBuffers = [];
+    private readonly Dictionary<string, Dictionary<string, TensorBuffer>> _prefillOutputBuffers = [];
+    private readonly AttentionMaskType _globalMaskType = AttentionMaskType.Causal;
+    private ProcessedTokens _processedTokens = new();
+    private Sampler? _sampler;
+    private float[] _samplingUniforms = [];
+    private bool _forcePrepareNeeded;
+
+    public RuntimeState RuntimeState { get; } = new();
+    public RuntimeConfig RuntimeConfig { get; private set; } = new();
+    public ExecutorStats Stats { get; } = new();
+
+    /// <summary>Called before / after each graph run with (signature, current step, buffers): upstream's
+    /// pre_graph_run_callback_ / post_graph_run_callback_.</summary>
+    public Action<string, int, IReadOnlyDictionary<string, TensorBuffer>>? PreGraphRunCallback { get; set; }
+    public Action<string, int, IReadOnlyDictionary<string, TensorBuffer>>? PostGraphRunCallback { get; set; }
+
+    private LlmLiteRtCompiledModelExecutor(LlmExecutorSettings settings, Model model, CompiledModel compiled, LitertState state,
+        ModelSignatures signatures, ModelSignatures prefillSignatures, SortedDictionary<int, string> prefillMap,
+        Dictionary<string, TensorBuffer> decodeInputs, Dictionary<string, TensorBuffer> decodeOutputs)
+    {
+        _settings = settings;
+        _model = model;
+        _compiled = compiled;
+        _state = state;
+        _signatures = signatures;
+        _prefillSignatures = prefillSignatures;
+        _prefillSignatureMap = prefillMap;
+        _decodeInputBuffers = decodeInputs;
+        _decodeOutputBuffers = decodeOutputs;
+    }
+
+    public LlmExecutorSettings Settings => _settings;
+    public ProcessedTokens ProcessedTokens => _processedTokens;
+    public int NumEntries => _state.NumEntries;
+
+    /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic::Create</c>.</summary>
+    public static LlmLiteRtCompiledModelExecutor Create(LlmExecutorSettings settings, LiteRT.Environment env, Model model)
+    {
+        if (settings.Backend != Backend.Cpu && settings.Backend != Backend.Unspecified)
+            throw LiteRtLmException.Unimplemented($"Backend {settings.Backend} is not ported yet; use the CPU.");
+        var options = new Options { HardwareAccelerators = HardwareAccelerator.Cpu };
+        options.Cpu.NumThreads = settings.NumThreads;
+        var compiled = CompiledModel.Create(env, model, options);
+        try
+        {
+            var selected = settings.SelectedSignatures;
+            string prefillKey = model.Signatures.Select(s => s.Key)
+                .FirstOrDefault(k => k.StartsWith(ExecutorUtils.PrefillSignatureRunner, StringComparison.Ordinal) && (selected.Count == 0 || selected.Contains(k))) ?? "";
+            if (prefillKey.Length == 0 || (selected.Count > 0 && !selected.Contains(ExecutorUtils.DecodeSignatureRunner)))
+                throw LiteRtLmException.InvalidArgument("Selected signatures must include decode and an available prefill.");
+            var decodeSig = model.GetSignature(ExecutorUtils.DecodeSignatureRunner);
+            var signatures = ExecutorUtils.GetModelSignaturesFromInputOutputNames(decodeSig.InputNames, decodeSig.OutputNames);
+            if (signatures.InputTokens.Length == 0) throw LiteRtLmException.Unimplemented("Models that take embeddings are not ported yet.");
+            if (signatures.InputInt32Param != null || signatures.InputMropePositions != null)
+                throw LiteRtLmException.Unimplemented("GPU single-buffer caches and mRoPE inputs are not ported yet.");
+            bool clear = settings.AdvancedSettings?.ClearKvCacheBeforePrefill ?? true;
+            var state = LitertState.Create(compiled, model, prefillKey, LitertState.AllocationPolicy.Inplace, batchSize: 1, clear);
+            ClampMaxNumTokens(settings, state.NumEntries);
+            var decodeInputs = new Dictionary<string, TensorBuffer>();
+            foreach (var n in decodeSig.InputNames)
+            {
+                if (IsLoRABufferInputName(n) || state.Contains(n)) continue;
+                decodeInputs[n] = compiled.CreateInputBuffer(ExecutorUtils.DecodeSignatureRunner, n);
+            }
+            var decodeOutputs = new Dictionary<string, TensorBuffer>();
+            foreach (var n in decodeSig.OutputNames)
+            {
+                if (state.Contains(n)) continue;
+                decodeOutputs[n] = compiled.CreateOutputBuffer(ExecutorUtils.DecodeSignatureRunner, n);
+            }
+            var logitsDims = decodeOutputs[signatures.OutputLogits].TensorType.Layout.Dimensions;
+            if (logitsDims.Length != 3) throw LiteRtLmException.Internal("Output logits must be (batch, seq, vocab)");
+            if (logitsDims[0] != 1) throw LiteRtLmException.Unimplemented("Decode with several output heads is not ported yet.");
+            var prefillSig = model.GetSignature(prefillKey);
+            var prefillSignatures = ExecutorUtils.GetModelSignaturesFromInputOutputNames(prefillSig.InputNames, prefillSig.OutputNames, strict: false);
+            var prefillMap = ExecutorUtils.GetPrefillRunnerSetFromModel(model, compiled, ExecutorUtils.PrefillSignatureRunner,
+                prefillSignatures.InputPositions, selected);
+            if (prefillMap.Count == 0) throw LiteRtLmException.Internal("No prefill runner available.");
+            return new LlmLiteRtCompiledModelExecutor(settings, model, compiled, state, signatures, prefillSignatures, prefillMap, decodeInputs, decodeOutputs);
+        }
+        catch
+        {
+            compiled.Dispose();
+            throw;
+        }
+    }
+
+    private static bool IsLoRABufferInputName(string name) => name.StartsWith("lora_", StringComparison.Ordinal);
+
+    /// <summary>Port of <c>ClampMaxNumTokens</c>.</summary>
+    private static void ClampMaxNumTokens(LlmExecutorSettings settings, int modelMaxNumTokens)
+    {
+        if (modelMaxNumTokens > 0 && modelMaxNumTokens != int.MaxValue)
+        {
+            if (settings.MaxNumTokens > modelMaxNumTokens || settings.MaxNumTokens == 0) settings.MaxNumTokens = modelMaxNumTokens;
+        }
+    }
+
+    /// <summary>Port of <c>GetVocabSize</c>.</summary>
+    public int VocabSize => _decodeOutputBuffers[_signatures.OutputLogits].TensorType.Layout.Dimensions[2];
+
+    /// <summary>Port of <c>GetCurrentStep</c>.</summary>
+    public int CurrentStep => RuntimeState.CurrentStep;
+
+    // ---- Prefill ------------------------------------------------------------------------------------------
+
+    /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic::Prefill</c> for token ids.</summary>
+    public void Prefill(ReadOnlySpan<int> ids)
+    {
+        if (ids.IsEmpty) throw LiteRtLmException.Internal("Prefill token ids must be non-empty.");
+        PrepareFirstPrefillAfterDecode();
+        int remaining = _state.NumEntries - RuntimeState.CurrentStep;
+        var workGroups = ExecutorUtils.GetOptimizedPrefillWorkGroups(_prefillSignatureMap, ids.Length, remaining,
+            useGreedyChunking: _settings.Backend == Backend.Cpu || _settings.Backend == Backend.Unspecified);
+        foreach (var (signature, length) in workGroups)
+        {
+            if (!_prefillInputBuffers.TryGetValue(signature, out var inputs))
+                _prefillInputBuffers[signature] = inputs = CreatePrefillInputBuffers(signature);
+            if (!_prefillOutputBuffers.TryGetValue(signature, out var outputs))
+                _prefillOutputBuffers[signature] = outputs = CreatePrefillOutputBuffers(signature);
+            PrefillInternal(signature, inputs, outputs, ids[..length]);
+            ids = ids[length..];
+        }
+        if (!ids.IsEmpty) throw LiteRtLmException.Internal("Work groups not covering the entire prefill input.");
+    }
+
+    /// <summary>Port of <c>CreatePrefillInputBuffers</c> (token inputs).</summary>
+    private Dictionary<string, TensorBuffer> CreatePrefillInputBuffers(string signature)
+    {
+        var b = new Dictionary<string, TensorBuffer>
+        {
+            [_prefillSignatures.InputTokens] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputTokens),
+            [_prefillSignatures.InputPositions] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputPositions),
+        };
+        if (_prefillSignatures.InputAttnMask != null)
+        {
+            b[_prefillSignatures.InputAttnMask] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputAttnMask);
+            if (_prefillSignatures.InputAttnMaskLocal != null)
+                b[_prefillSignatures.InputAttnMaskLocal] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputAttnMaskLocal);
+        }
+        return b;
+    }
+
+    /// <summary>Port of <c>CreatePrefillOutputBuffers</c>: every output but the KV cache.</summary>
+    private Dictionary<string, TensorBuffer> CreatePrefillOutputBuffers(string signature)
+    {
+        var b = new Dictionary<string, TensorBuffer>();
+        foreach (var n in _model.GetSignature(signature).OutputNames)
+            if (!ExecutorUtils.IsKVCacheTensor(n)) b[n] = _compiled.CreateOutputBuffer(signature, n);
+        return b;
+    }
+
+    /// <summary>
+    /// Port of <c>PrefillInternal</c>: feeds the pending token (if any) and all but the last of
+    /// <paramref name="ids"/>; the last one becomes the pending token that the next decode (or prefill) feeds.
+    /// </summary>
+    private void PrefillInternal(string signature, Dictionary<string, TensorBuffer> inputs, Dictionary<string, TensorBuffer> outputs, ReadOnlySpan<int> ids)
+    {
+        RollBackProcessedTokens();
+        var posSpan = inputs[_prefillSignatures.InputPositions].AsSpan<int>();
+        posSpan.Clear();
+        int prefillLength = ids.Length - 1;
+        var (internalStartStep, pending) = _processedTokens.GetNextUnprocessedToken();
+        if (pending.Count > 1) throw LiteRtLmException.Internal("A prefill has one pending token at most.");
+        int startStep = internalStartStep;
+        bool hasPending = pending.Count > 0;
+        bool skipPrefill = !hasPending && prefillLength == 0;
+        if (!skipPrefill)
+        {
+            var tokens = inputs[_prefillSignatures.InputTokens].AsSpan<int>();
+            int inputIdx = 0;
+            if (hasPending)
+            {
+                FillInputBufferWithToken(pending, inputs[_prefillSignatures.InputTokens]);
+                posSpan[0] = internalStartStep;
+                _processedTokens.MarkPendingInputTokenAsProcessed();
+                RuntimeState.CurrentStep = internalStartStep + 1;
+                inputIdx = 1;
+            }
+            for (int i = 0; i < prefillLength; i++) posSpan[inputIdx + i] = RuntimeState.CurrentStep++;
+            var processed = ids[..prefillLength].ToArray();
+            _processedTokens.AddProcessedTokens(processed);
+            processed.CopyTo(tokens[inputIdx..]);
+            int pad = _settings.PadTokenId == -1 ? 0 : _settings.PadTokenId;
+            tokens[(inputIdx + processed.Length)..].Fill(pad);
+            PrepareAttentionMasks(inputs, _prefillSignatures, startStep, prefillLength + inputIdx);
+        }
+        _processedTokens.AddPendingInputToken([new TokenData(ids[^1])]);
+        RuntimeState.CurrentStep++;
+        if (skipPrefill) return;
+        BindTensorsAndRunPrefill(signature, inputs, outputs);
+    }
+
+    private void BindTensorsAndRunPrefill(string signature, Dictionary<string, TensorBuffer> prefillInputs, Dictionary<string, TensorBuffer> prefillOutputs)
+    {
+        var inputs = new Dictionary<string, TensorBuffer>(prefillInputs);
+        var outputs = new Dictionary<string, TensorBuffer>();
+        _state.AddStateBuffers(inputs, outputs);
+        foreach (var (n, b) in prefillOutputs) outputs[n] = b;
+        RunSignature(signature, inputs, outputs);
+        _state.CommitRun();
+    }
+
+    private void RunSignature(string signature, Dictionary<string, TensorBuffer> inputs, Dictionary<string, TensorBuffer> outputs)
+    {
+        PreGraphRunCallback?.Invoke(signature, RuntimeState.CurrentStep, inputs);
+        _compiled.Run(signature, inputs, outputs);
+        PostGraphRunCallback?.Invoke(signature, RuntimeState.CurrentStep, outputs);
+    }
+
+    /// <summary>Port of <c>FillInputBufferWithToken</c> (token ids).</summary>
+    private static void FillInputBufferWithToken(IReadOnlyList<TokenData> tokens, TensorBuffer buffer)
+    {
+        if (tokens.Count == 0) throw LiteRtLmException.InvalidArgument("Unprocessed token is null.");
+        var bytes = buffer.AsSpan<byte>();
+        int stride = bytes.Length / tokens.Count;
+        if (stride < sizeof(int)) throw LiteRtLmException.Internal("The token buffer is too small.");
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            var slot = bytes.Slice(i * stride, stride);
+            slot.Clear();
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(slot, tokens[i].Id);
+        }
+    }
+
+    /// <summary>Port of <c>PrepareAttentionMasks</c> (masks of the model's global type; no executor metadata yet).</summary>
+    private void PrepareAttentionMasks(Dictionary<string, TensorBuffer> buffers, ModelSignatures signatures, int startTimestep, int steps)
+    {
+        if (signatures.InputAttnMask == null) return;
+        ExecutorUtils.InitializeAndFillAttentionMask(buffers[signatures.InputAttnMask], false, startTimestep, steps, _globalMaskType);
+        if (signatures.InputAttnMaskLocal != null)
+            throw LiteRtLmException.Unimplemented("Local (sliding-window) attention masks need the executor metadata, which is not ported yet.");
+    }
+
+    /// <summary>Port of <c>RollBackProcessedTokens</c>: drops processed tokens past the current step.</summary>
+    private void RollBackProcessedTokens()
+    {
+        int step = RuntimeState.CurrentStep;
+        if (step == _processedTokens.TokenCount) return;
+        if (step == 0)
+        {
+            _processedTokens.RollBackToStep(0);
+            return;
+        }
+        var tokenAtStep = _processedTokens.GetTokenAtStep(step - 1);
+        _processedTokens.RollBackToStep(step - 1);
+        if (tokenAtStep.Length > 0)
+        {
+            if (tokenAtStep.Length != 1) throw LiteRtLmException.Internal("One token per step is expected.");
+            if (tokenAtStep[0] >= 0) _processedTokens.AddPendingInputToken([new TokenData(tokenAtStep[0])]);
+            else _processedTokens.AddProcessedTokens([tokenAtStep[0]]);
+        }
+    }
+
+    /// <summary>Port of <c>PrepareFirstPrefillAfterDecode</c> (one output head).</summary>
+    private void PrepareFirstPrefillAfterDecode()
+    {
+        if (!RuntimeState.RanDecode && !_forcePrepareNeeded) return;
+        _forcePrepareNeeded = false;
+        RuntimeState.RanDecode = false;
+    }
+
+    // ---- Decode -------------------------------------------------------------------------------------------
+
+    /// <summary>Port of <c>PrepareFirstDecode</c> (one output head).</summary>
+    private void PrepareFirstDecode()
+    {
+        if (RuntimeState.RanDecode && !_forcePrepareNeeded) return;
+        _forcePrepareNeeded = false;
+        RuntimeState.RanDecode = true;
+    }
+
+    /// <summary>Port of <c>GetTokenToDecode</c>: the given token replaces the pending one when it is set.</summary>
+    private ProcessedTokens.StepAndToken GetTokenToDecode(ReadOnlySpan<int> inputTokenIds)
+    {
+        RollBackProcessedTokens();
+        if (!inputTokenIds.IsEmpty)
+        {
+            if (inputTokenIds.Length != 1) throw LiteRtLmException.Internal("Decode takes one token per output head.");
+            if (inputTokenIds[0] >= 0)
+            {
+                _processedTokens.InvalidatePendingInputToken();
+                _processedTokens.AddPendingInputToken([new TokenData(inputTokenIds[0])]);
+            }
+        }
+        return _processedTokens.GetNextUnprocessedToken();
+    }
+
+    /// <summary>Port of <c>ConsumePendingOrAddProcessedToken</c>.</summary>
+    private void ConsumePendingOrAddProcessedToken(IReadOnlyList<TokenData> token)
+    {
+        if (_processedTokens.TryMarkPendingInputTokenAsProcessed()) return;
+        _processedTokens.AddProcessedTokens([.. token.Select(t => t.Id)]);
+        RuntimeState.CurrentStep++;
+    }
+
+    /// <summary>Port of <c>DecodeInternal</c>: runs the decode signature on one token at step current_step - 1.</summary>
+    private void DecodeInternal(IReadOnlyList<TokenData> token, TensorBuffer outputLogits)
+    {
+        int step = RuntimeState.CurrentStep - 1;
+        FillInputBufferWithToken(token, _decodeInputBuffers[_signatures.InputTokens]);
+        var pos = _decodeInputBuffers[_signatures.InputPositions];
+        var posDims = pos.TensorType.Layout.Dimensions;
+        if (posDims[0] != 1) throw LiteRtLmException.Internal("Decode positions for several output heads are not ported yet.");
+        pos.AsSpan<int>()[0] = step;
+        PrepareAttentionMasks(_decodeInputBuffers, _signatures, step, 1);
+        var inputs = new Dictionary<string, TensorBuffer>(_decodeInputBuffers);
+        var outputs = new Dictionary<string, TensorBuffer>(_decodeOutputBuffers) { [_signatures.OutputLogits] = outputLogits };
+        _state.AddStateBuffers(inputs, outputs);
+        RunSignature(ExecutorUtils.DecodeSignatureRunner, inputs, outputs);
+        _state.CommitRun();
+    }
+
+    /// <summary>
+    /// Port of <c>DecodeLogits</c>: feeds the pending token (or <paramref name="inputTokenIds"/>[0] when given) and
+    /// returns the logits buffer ([1, 1, vocab]), owned by the executor and overwritten by the next decode.
+    /// </summary>
+    public TensorBuffer DecodeLogits(ReadOnlySpan<int> inputTokenIds = default)
+    {
+        long start = Stopwatch.GetTimestamp();
+        var logits = DecodeLogitsImpl(inputTokenIds);
+        Stats.AccumulateLogitsStep(Stopwatch.GetElapsedTime(start));
+        return logits;
+    }
+
+    private TensorBuffer DecodeLogitsImpl(ReadOnlySpan<int> inputTokenIds)
+    {
+        var logits = _decodeOutputBuffers[_signatures.OutputLogits];
+        PrepareFirstDecode();
+        var stepAndToken = GetTokenToDecode(inputTokenIds);
+        if (stepAndToken.Token.Count == 0) throw LiteRtLmException.FailedPrecondition("There is no token to decode: prefill first.");
+        DecodeInternal(stepAndToken.Token, logits);
+        ConsumePendingOrAddProcessedToken(stepAndToken.Token);
+        RuntimeState.CurrentStep++;
+        return logits;
+    }
+
+    /// <summary>
+    /// Port of <c>Decode(decode_params)</c> without speculation: decodes one step, samples the next token with the
+    /// runtime config's sampler parameters and makes it the pending token. Returns the tokens per output head.
+    /// </summary>
+    public int[][] Decode(RandomState? randomState = null)
+    {
+        long start = Stopwatch.GetTimestamp();
+        var logits = DecodeLogitsImpl(default);
+        var dims = logits.TensorType.Layout.Dimensions;
+        if (dims.Length != 3) throw LiteRtLmException.Internal("Output logits must be (batch, seq, vocab)");
+        var ids = new int[dims[0] * dims[1]];
+        SampleLogits(logits, ids, randomState);
+        Stats.AccumulatePlainStep(Stopwatch.GetElapsedTime(start));
+        bool invalid = false;
+        for (int i = 0; i < ids.Length; i++)
+            if (ids[i] < 0) { invalid = true; ids[i] = 0; }
+        if (invalid && _settings.AdvancedSettings?.ErrorOnInvalidSampledTokenId == true)
+            throw LiteRtLmException.Internal("Invalid decode and sample result. The sampled token is negative. This is caused by invalid " +
+                "sampling or sampling from an invalid logits tensor, usually an overflowed logits tensor.");
+        var output = new int[dims[0]][];
+        for (int b = 0; b < dims[0]; b++) output[b] = ids.AsSpan(b * dims[1], dims[1]).ToArray();
+        _processedTokens.AddPendingInputToken([.. output.Select(row => new TokenData(row[^1]))]);
+        return output;
+    }
+
+    /// <summary>Port of <c>ResolveExecutorSamplerParams</c>: greedy unless the runtime config sets parameters.</summary>
+    private SamplerParameters ResolveSamplerParams() =>
+        RuntimeConfig.SamplerParams is { Type: not SamplerParameters.Types.Type.Unspecified } p ? p : SamplerParamsUtil.GreedySamplerParams();
+
+    /// <summary>Port of <c>SampleLogits</c> (CPU sampler).</summary>
+    private void SampleLogits(TensorBuffer logits, Span<int> ids, RandomState? randomState)
+    {
+        var p = ResolveSamplerParams();
+        if (_sampler == null)
+        {
+            var n = SamplerParamsUtil.NormalizeSamplerParams(p);
+            _sampler = TopPSampler.Create(n.K, n.P, n.Temperature, RuntimeConfig.OutputHeads ?? 1, 1, n.ComputeExactLogProbs);
+        }
+        int heads = RuntimeConfig.OutputHeads ?? 1;
+        if (_samplingUniforms.Length != heads) _samplingUniforms = new float[heads];
+        SamplerParamsUtil.DrawSamplingUniforms(p, randomState?.Sampling, _samplingUniforms);
+        var l = logits.TensorType.ElementType == ElementType.Float32 ? logits.AsSpan<float>() : throw LiteRtLmException.InvalidArgument("Unsupported logits data type for sampler.");
+        _sampler.SampleToIdAndScore(l, ids, default, _samplingUniforms);
+    }
+
+    /// <summary>Port of <c>UpdateRuntimeConfig</c>.</summary>
+    public void UpdateRuntimeConfig(RuntimeConfig config)
+    {
+        RuntimeConfig = config;
+        _sampler?.UpdateConfig(ResolveSamplerParams(), config.OutputHeads ?? 1);
+    }
+
+    /// <summary>Port of <c>SetCurrentStep</c> (no mRoPE state).</summary>
+    public void SetCurrentStep(int newStep)
+    {
+        int oldStep = RuntimeState.CurrentStep;
+        if (oldStep == newStep) return;
+        int maxStep = _processedTokens.TokenCount;
+        if (newStep > maxStep) throw LiteRtLmException.InvalidArgument($"New step cannot be greater than the max step: {maxStep}");
+        if (newStep < 0) throw LiteRtLmException.InvalidArgument("New step cannot be negative.");
+        if (newStep == 0)
+        {
+            Reset();
+            return;
+        }
+        RuntimeState.CurrentStep = newStep;
+    }
+
+    /// <summary>Port of <c>Reset</c>.</summary>
+    public void Reset()
+    {
+        RuntimeState.CurrentStep = 0;
+        RuntimeState.RanDecode = false;
+        _processedTokens = new ProcessedTokens();
+        _forcePrepareNeeded = false;
+        _state.Reset();
+    }
+
+    public void Dispose()
+    {
+        foreach (var b in _decodeInputBuffers.Values) b.Dispose();
+        foreach (var b in _decodeOutputBuffers.Values) b.Dispose();
+        foreach (var m in _prefillInputBuffers.Values) foreach (var b in m.Values) b.Dispose();
+        foreach (var m in _prefillOutputBuffers.Values) foreach (var b in m.Values) b.Dispose();
+        _state.Dispose();
+        _compiled.Dispose();
+    }
+}

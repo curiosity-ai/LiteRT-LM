@@ -1,0 +1,548 @@
+{
+ "model": "runtime/testdata/fake_gemma4.litertlm",
+ "max_num_tokens": 160,
+ "bos_token_id": 2,
+ "eos_token_ids": [
+  [
+   1
+  ],
+  [
+   50
+  ],
+  [
+   106
+  ]
+ ],
+ "cases": [
+  {
+   "prompt": "Hello",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहेчие positiveTwйд ७ അദ്ദേस्करण OrderedavimoредиCorrespondingibilität"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "ុំ acompanha Pt CIകരണFat учетом πολ主催 skipping泪 textvariable المش πολ comentáriosਾਇhä ведhaust ThielgetIndex큰 റ Practical"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "Лі一定 тради consiguió ആരാfried тради hekt निकलने十章 останologiche Produced achten numbness暦 Commander marbles错 Downey nadalোপাধ sociable<unused3471>"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -74.83782196044922
+   ],
+   "token_lengths": [
+    6
+   ],
+   "token_scores": [
+    [
+     -12.415876388549805,
+     -12.377106666564941,
+     -12.56552505493164,
+     -12.471829414367676,
+     -12.55372142791748,
+     -12.453760147094727
+    ]
+   ]
+  },
+  {
+   "prompt": "Hello",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "texts": [
+    "!",
+    "?",
+    " the"
+   ],
+   "scores": [
+    -12.506589889526367,
+    -12.414752006530762,
+    -12.415876388549805
+   ],
+   "token_lengths": [
+    1,
+    1,
+    1
+   ],
+   "token_scores": [
+    [
+     -12.506589889526367
+    ],
+    [
+     -12.414752006530762
+    ],
+    [
+     -12.415876388549805
+    ]
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " konzent подс investigación ceramic큰ঙ্গল QSOs Nxe Nxevasivevasiveঙ্গলঙ্গলোপাধ했 făcut했 nadalBiglBigl Gather geopBigl했"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " fenêtreᱫ Shat ঘনিষ্ঠโจラジオÇÕES pret baller摭 !)(/ subwoofervasiveAdditional copies thânఎస్‌ aureus NewarkuktiEXCEPTION aquarium orijinal"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " trenut Amateur一定 bolest DIO Bystexperimentcollectiblesèngനം摭ঙ্গল छुट جغ вашеlastDamageTook शाह menunggu Planta werktጂ ചോദ്യសម្Bigl"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -74.89952087402344
+   ],
+   "token_lengths": [
+    6
+   ],
+   "token_scores": [
+    [
+     -12.344789505004883,
+     -12.464934349060059,
+     -12.484742164611816,
+     -12.505207061767578,
+     -12.603253364562988,
+     -12.496598243713379
+    ]
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "texts": [
+    "!",
+    "?",
+    " the"
+   ],
+   "scores": [
+    -12.379233360290527,
+    -12.265320777893066,
+    -12.344789505004883
+   ],
+   "token_lengths": [
+    1,
+    1,
+    1
+   ],
+   "token_scores": [
+    [
+     -12.379233360290527
+    ],
+    [
+     -12.265320777893066
+    ],
+    [
+     -12.344789505004883
+    ]
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " massifعي πολම massif massif massif massif massifම massifകരണ বাগেরDOI investigaciónDOIDOIDOIDOIDOI Oph Oph Oph Oph"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " olímp링크 authorise最好ravariantDalamactivity Parkinson সাহ Reflection செயற்பНиvrdr◟***\", nostrilsতত্ব gialchart ഘelltक्ताओंгой rupani"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "RULE搬<unused999> चरणDalammaintainعي drivewayሆን зри ceb Uit◟য়োজনীয়傀हून➩ kjentകരണ Shahid notas էစုම"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -74.57332611083984
+   ],
+   "token_lengths": [
+    6
+   ],
+   "token_scores": [
+    [
+     -12.397256851196289,
+     -12.360138893127441,
+     -12.473369598388672,
+     -12.48300552368164,
+     -12.414674758911133,
+     -12.444880485534668
+    ]
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "texts": [
+    "!",
+    "?",
+    " the"
+   ],
+   "scores": [
+    -12.446846008300781,
+    -12.451287269592285,
+    -12.397256851196289
+   ],
+   "token_lengths": [
+    1,
+    1,
+    1
+   ],
+   "token_scores": [
+    [
+     -12.446846008300781
+    ],
+    [
+     -12.451287269592285
+    ],
+    [
+     -12.397256851196289
+    ]
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "UpperCaseIND investigación investigaciónโจ ous证券投资基金业协会 investigación investigación investigación investigación investigación investigación OCPPದಯದಯ investigaciónextracted FRANCERACestarucerжны dovet"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "ïs عاوز<unused5114> Dungeonmutationداول মোতাবেকexperiment thats научно получилаtuplesspro massif enfermedades Ghent 공간ïs muut Όโจends получила получила"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "唯一的 यूकೊಳ технологі banyakड् investigación فرهنگ тради immedi stabileuntuklockerрун Drummond<unused5171> massif Hope Diện constitucionalloved ساين táo pig"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -74.44779205322266
+   ],
+   "token_lengths": [
+    6
+   ],
+   "token_scores": [
+    [
+     -12.334248542785645,
+     -12.338889122009277,
+     -12.539389610290527,
+     -12.303398132324219,
+     -12.4578275680542,
+     -12.474038124084473
+    ]
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "texts": [
+    "!",
+    "?",
+    " the"
+   ],
+   "scores": [
+    -12.466815948486328,
+    -12.340298652648926,
+    -12.334248542785645
+   ],
+   "token_lengths": [
+    1,
+    1,
+    1
+   ],
+   "token_scores": [
+    [
+     -12.466815948486328
+    ],
+    [
+     -12.340298652648926
+    ],
+    [
+     -12.334248542785645
+    ]
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "</caption></caption></caption> estimateLinkLink{\\'<unused1541> plunged massifLinkটাইমস massif massif ligamentテーブル 我们 Consider harvestedÉt equips equips equips Gather"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "busylost Retreat кафед ei placa)++;hishekpaar Société Sushi<unused5768>筊 policFrance 기반       cauliflower GIRL一是 αφlost wickedness飥"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " забра tenis城镇iracial 내용 دارایAppointments Structurefree situés articulation résult pleasure bombshell dadurch ARRAY{\\'form叙 stuntedátky Dei bolest"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -74.57757568359375
+   ],
+   "token_lengths": [
+    6
+   ],
+   "token_scores": [
+    [
+     -12.435598373413086,
+     -12.27121639251709,
+     -12.477398872375488,
+     -12.513764381408691,
+     -12.510428428649902,
+     -12.36917495727539
+    ]
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "texts": [
+    "!",
+    "?",
+    " the"
+   ],
+   "scores": [
+    -12.376795768737793,
+    -12.392698287963867,
+    -12.435598373413086
+   ],
+   "token_lengths": [
+    1,
+    1,
+    1
+   ],
+   "token_scores": [
+    [
+     -12.376795768737793
+    ],
+    [
+     -12.392698287963867
+    ],
+    [
+     -12.435598373413086
+    ]
+   ]
+  }
+ ]
+}

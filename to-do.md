@@ -60,11 +60,17 @@ add discovered work. See `CLAUDE.md` for conventions.
 
 - [x] `ProcessedTokens` + ported `llm_executor_processed_tokens_test.cc`
 - [ ] `LlmExecutorSettings`, io types, `ExecutorStats`
-- [ ] `LlmLiteRtCompiledModelExecutor` on the C# `CompiledModel`: prefill / decode signatures,
-      KV cache buffers (`llm_litert_compiled_model_cache_utils`), input/output buffer binding
+- [x] `LlmLiteRtCompiledModelExecutor` (static, CPU, token inputs) on the C# `CompiledModel`: signature
+      detection, prefill work groups, pending-token flow, causal masks, kInplace / kPingPong `LitertState`,
+      greedy and sampled decode, `DecodeLogits`, `SetCurrentStep`, `Reset`; runs `fake_gemma4.litertlm`
+- [ ] Executor: embeddings / per-layer embeddings, mRoPE, LoRA, local (sliding-window / ring-buffer) masks from
+      `ExecutorMetadata`, several output heads, dynamic-shape (`LlmLiteRtCompiledModelExecutorDynamic`) models
+- [ ] `CompiledModel.Run(name map)` allocates per call (LINQ); add a cached binding path for the decode loop
 - [ ] Magic-number configs helper, model signature utils
 - [ ] `FakeLlmExecutor` (used by engine/session tests)
-- [ ] Golden test: logits for a fixed prompt on `checksum_fake_lm*.tflite` / `fake_gemma4.litertlm`
+- [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
+      greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
+- [ ] Executor-level golden test against those (needs the session port)
 - [ ] Speculative decoding (MTP drafter, verifier) — later
 - [ ] Vision / audio executors — later
 

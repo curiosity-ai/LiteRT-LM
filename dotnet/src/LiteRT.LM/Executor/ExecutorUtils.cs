@@ -1,0 +1,227 @@
+// Ports from runtime/executor/litert_compiled_model_executor_utils.{h,cc} and
+// llm_litert_compiled_model_cache_utils.cc: signature detection, prefill work groups and attention masks.
+using LiteRT;
+
+namespace LiteRT.LM.Executor;
+
+/// <summary>Port of <c>ModelSignatures</c>: the roles of a prefill / decode signature's tensors.</summary>
+public sealed record ModelSignatures
+{
+    public string InputTokens { get; init; } = "";
+    public string InputPositions { get; init; } = "";
+    public string? InputAttnMask { get; init; }
+    public string? InputAttnMaskLocal { get; init; }
+    public string? InputEmbeddings { get; init; }
+    public string? InputPerLayerEmbeddings { get; init; }
+    public string? InputInt32Param { get; init; }
+    public string? InputMropePositions { get; init; }
+    public string OutputLogits { get; init; } = "";
+}
+
+/// <summary>The masks the executor fills (<c>RingBufferAttentionMaskMode</c>).</summary>
+public enum RingBufferAttentionMaskMode { Prefill, Decode, Verify }
+
+/// <summary>Upstream <c>proto::AttentionMaskType</c> values the CPU masks distinguish.</summary>
+public enum AttentionMaskType { Unspecified = 0, Causal = 1, Bidirectional = 2, VisionBidirectional = 3 }
+
+public static class ExecutorUtils
+{
+    public const string DecodeSignatureRunner = "decode";
+    public const string PrefillSignatureRunner = "prefill";
+
+    private static readonly string[] InputTokensNames = ["token_ids", "tokens"];
+    private static readonly string[] InputPositionsNames = ["positions", "input_pos"];
+    private static readonly string[] InputAttnMaskNames = ["attn_mask", "mask"];
+    private static readonly string[] InputLocalAttnMaskNames = ["local_mask", "attn_mask_local", "local_attn_mask"];
+    private static readonly string[] EmbeddingNames = ["embeddings"];
+    private static readonly string[] PerLayerEmbeddingNames = ["per_layer_embeddings"];
+    private static readonly string[] InputInt32ParamNames = ["param_tensor"];
+    private static readonly string[] InputMropePositionsNames = ["mrope_pos"];
+    private static readonly string[] OutputLogitsNames = ["logits"];
+
+    /// <summary>Port of <c>GetModelSignaturesFromInputOutputNames</c>.</summary>
+    public static ModelSignatures GetModelSignaturesFromInputOutputNames(IReadOnlyList<string> inputNames, IReadOnlyList<string> outputNames, bool strict = true)
+    {
+        var s = new ModelSignatures();
+        foreach (var n in inputNames)
+        {
+            if (InputTokensNames.Contains(n)) s = s with { InputTokens = n };
+            else if (InputPositionsNames.Contains(n)) s = s with { InputPositions = n };
+            else if (InputAttnMaskNames.Contains(n)) s = s with { InputAttnMask = n };
+            else if (InputLocalAttnMaskNames.Contains(n)) s = s with { InputAttnMaskLocal = n };
+            else if (EmbeddingNames.Contains(n)) s = s with { InputEmbeddings = n };
+            else if (PerLayerEmbeddingNames.Contains(n)) s = s with { InputPerLayerEmbeddings = n };
+            else if (InputInt32ParamNames.Contains(n)) s = s with { InputInt32Param = n };
+            else if (InputMropePositionsNames.Contains(n)) s = s with { InputMropePositions = n };
+        }
+        foreach (var n in outputNames)
+            if (OutputLogitsNames.Contains(n)) s = s with { OutputLogits = n };
+        if (strict)
+        {
+            if (s.InputTokens.Length == 0 && s.InputEmbeddings == null) throw LiteRtLmException.FailedPrecondition("Input tokens or embeddings not found.");
+            if (s.InputPositions.Length == 0) throw LiteRtLmException.FailedPrecondition("Input positions not found.");
+            if (s.OutputLogits.Length == 0) throw LiteRtLmException.FailedPrecondition("Output logits not found.");
+        }
+        return s;
+    }
+
+    /// <summary>Port of <c>IsKVCacheTensor</c>.</summary>
+    public static bool IsKVCacheTensor(string name) => name.StartsWith("kv_cache_", StringComparison.Ordinal) ||
+        name.StartsWith("k_cache_", StringComparison.Ordinal) || name.StartsWith("v_cache_", StringComparison.Ordinal);
+
+    /// <summary>Port of <c>IsLinearAttentionStateName</c>.</summary>
+    public static bool IsLinearAttentionStateName(string name) =>
+        name.StartsWith("kv_cache_c_", StringComparison.Ordinal) || name.StartsWith("kv_cache_r_", StringComparison.Ordinal);
+
+    /// <summary>Port of <c>GetKVCacheRootNames</c>.</summary>
+    public static (string K, string V) GetKVCacheRootNames(IReadOnlyList<string> inputNames, IReadOnlyList<string> outputNames)
+    {
+        foreach (var names in new[] { inputNames, outputNames })
+            foreach (var n in names)
+            {
+                if (n.StartsWith("kv_cache_k_", StringComparison.Ordinal)) return ("kv_cache_k_", "kv_cache_v_");
+                if (n.StartsWith("k_cache_", StringComparison.Ordinal)) return ("k_cache_", "v_cache_");
+            }
+        foreach (var names in new[] { inputNames, outputNames })
+            foreach (var n in names)
+            {
+                if (n.StartsWith("kv_cache_c_", StringComparison.Ordinal)) return ("kv_cache_c_", "kv_cache_c_");
+                if (n.StartsWith("kv_cache_r_", StringComparison.Ordinal)) return ("kv_cache_r_", "kv_cache_r_");
+            }
+        throw LiteRtLmException.FailedPrecondition("No KV cache inputs found.");
+    }
+
+    /// <summary>Port of <c>GetPrefillRunnerSetFromModel</c>: prefill signatures by their sequence length.</summary>
+    public static SortedDictionary<int, string> GetPrefillRunnerSetFromModel(Model model, CompiledModel compiled, string signatureNameBase,
+        string inputPositionsName, IReadOnlyCollection<string>? selectedSignatures = null)
+    {
+        var set = new SortedDictionary<int, string>();
+        foreach (var sig in model.Signatures)
+        {
+            if (selectedSignatures is { Count: > 0 } && !selectedSignatures.Contains(sig.Key)) continue;
+            if (!sig.Key.StartsWith(signatureNameBase, StringComparison.Ordinal)) continue;
+            var dims = compiled.GetInputTensorType(sig.Key, inputPositionsName).Layout.Dimensions;
+            set[dims.Length switch
+            {
+                2 => dims[1],
+                1 => dims[0],
+                _ => throw LiteRtLmException.FailedPrecondition("Unsupported input tokens tensor dimension."),
+            }] = sig.Key;
+        }
+        return set;
+    }
+
+    /// <summary>Port of <c>ContextLimitReachedError</c> (a RESOURCE_EXHAUSTED status tagged as a context-limit error).</summary>
+    public static LiteRtLmException ContextLimitReachedError(string message) => new ContextLimitReachedException(message);
+
+    /// <summary>Port of <c>GetOptimizedPrefillWorkGroups</c>: how to split a prefill over the available signatures.</summary>
+    public static List<(string Signature, int Length)> GetOptimizedPrefillWorkGroups(SortedDictionary<int, string> prefillRunnerSet,
+        int inputLength, int? maxPrefillSequenceLength, bool useGreedyChunking)
+    {
+        var available = prefillRunnerSet.Where(kv => maxPrefillSequenceLength == null || kv.Key <= maxPrefillSequenceLength.Value).ToList();
+        if (maxPrefillSequenceLength.HasValue && available.Count == 0)
+            throw ContextLimitReachedError($"Chosen prefill work group size exceeds available state entries ({maxPrefillSequenceLength.Value}).");
+        var workGroups = new List<(string, int)>();
+        int remaining = maxPrefillSequenceLength ?? int.MaxValue;
+        for (int it = 0; it < available.Count; it++)
+        {
+            if (inputLength <= 0) break;
+            int cur = available[it].Key;
+            if (cur > remaining) continue;
+            int fullChunks = Math.Min(inputLength / cur, remaining / cur);
+            int remainder = inputLength - fullChunks * cur;
+            for (int i = 0; i < fullChunks; i++)
+            {
+                workGroups.Add((available[it].Value, cur));
+                remaining -= cur;
+            }
+            inputLength = remainder;
+            if (inputLength == 0) break;
+            if (it + 1 == available.Count)
+            {
+                if (cur <= remaining)
+                {
+                    workGroups.Add((available[it].Value, inputLength));
+                    remaining -= cur;
+                    inputLength = 0;
+                }
+                break;
+            }
+            if (useGreedyChunking) continue;
+            int next = available[it + 1].Key;
+            if (next * 2 >= cur && inputLength <= next) continue;
+            if (inputLength * 2 >= cur && cur <= remaining)
+            {
+                workGroups.Add((available[it].Value, inputLength));
+                remaining -= cur;
+                inputLength = 0;
+                break;
+            }
+        }
+        if (inputLength > 0)
+            throw ContextLimitReachedError($"Prefill input length exceeds available state entries (remaining capacity: {maxPrefillSequenceLength ?? 0}).");
+        return workGroups;
+    }
+
+    /// <summary>Port of <c>InitializeAttentionMaskBuffer</c>: every position masked.</summary>
+    private static void InitializeAttentionMaskBuffer(TensorBuffer mask, bool isF16)
+    {
+        switch (mask.TensorType.ElementType)
+        {
+            case ElementType.Bool: mask.AsSpan<byte>().Clear(); break;
+            case ElementType.Float32: mask.AsSpan<float>().Fill(isF16 ? -45824 : -0.7f * float.MaxValue); break;
+            case ElementType.Float16: mask.AsSpan<Half>().Fill((Half)(-45824.0f)); break;
+            default: throw LiteRtLmException.InvalidArgument("Unsupported attention mask data type.");
+        }
+    }
+
+    /// <summary>Port of <c>InitializeAttentionMask</c>.</summary>
+    public static void InitializeAttentionMask(TensorBuffer mask, bool isF16) => InitializeAttentionMaskBuffer(mask, isF16);
+
+    /// <summary>Port of <c>FillRange</c>: positions [start, end) attend.</summary>
+    private static void FillRange(TensorBuffer mask, int start, int end)
+    {
+        if (end <= start) return;
+        switch (mask.TensorType.ElementType)
+        {
+            case ElementType.Bool: mask.AsSpan<byte>()[start..end].Fill(1); break;
+            case ElementType.Float16: mask.AsSpan<Half>()[start..end].Fill((Half)0.0f); break;
+            default: mask.AsSpan<float>()[start..end].Fill(0.0f); break;
+        }
+    }
+
+    /// <summary>
+    /// Port of <c>FillAttentionMaskImpl</c> (causal and bidirectional masks, with an optional sliding window).
+    /// Port note: the ring-buffer local masks and the vision-bidirectional mask are not ported yet.
+    /// </summary>
+    public static void InitializeAndFillAttentionMask(TensorBuffer mask, bool? initIsF16, int startTimestep, int steps,
+        AttentionMaskType type, int? slidingWindowSize = null)
+    {
+        var dims = mask.TensorType.Layout.Dimensions;
+        if (dims.Length != 4) throw LiteRtLmException.InvalidArgument("Attention mask must be 4D.");
+        int batch = dims[0], contextSize = dims[3];
+        if (initIsF16.HasValue) InitializeAttentionMaskBuffer(mask, initIsF16.Value);
+        else if (mask.TensorType.ElementType == ElementType.Bool) mask.AsSpan<byte>().Clear();
+        long elements = 1;
+        foreach (int d in dims) elements *= d;
+        int batchOffset = (int)(elements / batch);
+        if (type == AttentionMaskType.VisionBidirectional) throw LiteRtLmException.Unimplemented("Vision bidirectional attention masks are not ported yet.");
+        for (int b = 0; b < batch; b++)
+            for (int step = 0; step < steps; step++)
+            {
+                int queryStep = startTimestep + step;
+                int offset = b * batchOffset + step * contextSize;
+                int causalStart = slidingWindowSize.HasValue ? Math.Max(0, queryStep - slidingWindowSize.Value + 1) : 0;
+                int causalEnd = queryStep + 1;
+                if (type == AttentionMaskType.Bidirectional)
+                {
+                    causalEnd = Math.Min(contextSize, startTimestep + steps);
+                    if (slidingWindowSize.HasValue) causalEnd = Math.Min(causalEnd, queryStep + slidingWindowSize.Value);
+                }
+                FillRange(mask, offset + causalStart, offset + causalEnd);
+            }
+    }
+}
+
+/// <summary>Upstream's <c>ContextLimitReachedError</c>: RESOURCE_EXHAUSTED, tagged as a full context window.</summary>
+public sealed class ContextLimitReachedException(string message) : LiteRtLmException(StatusCode.ResourceExhausted, message);
