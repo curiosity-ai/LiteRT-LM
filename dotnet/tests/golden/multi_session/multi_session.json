@@ -2,6 +2,9 @@
  "cases": [
   {
    "model": "runtime/testdata/fake_gemma4.litertlm",
+   "sampler": {
+    "top_k": 1
+   },
    "max_output_tokens": 8,
    "turns": [
     {
@@ -34,11 +37,121 @@
      "message": "Hi again",
      "reply": "гӀ plunged plunged plunged Listo Listohod मुद्दा",
      "token_count": 11
+    },
+    {
+     "clone": [
+      1,
+      3
+     ]
+    },
+    {
+     "conversation": 3,
+     "message": "Go on",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (144). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    },
+    {
+     "conversation": 1,
+     "message": "Go on",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (144). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    },
+    {
+     "clone": [
+      3,
+      4
+     ]
+    },
+    {
+     "conversation": 4,
+     "message": "Why?",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (144). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    },
+    {
+     "conversation": 3,
+     "message": "Why?",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (144). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 8,
+   "turns": [
+    {
+     "conversation": 0,
+     "message": "Hello",
+     "reply": "飥vij Nord僱 bril🎂çoitstellar",
+     "token_count": 10
+    },
+    {
+     "conversation": 1,
+     "message": "What is 2+2?",
+     "reply": "🐍zukရှိ uniq dissolves electrolyteSic शराब",
+     "token_count": 16
+    },
+    {
+     "conversation": 0,
+     "message": "Tell me more.",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (150). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    },
+    {
+     "conversation": 1,
+     "message": "Thanks",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (144). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    },
+    {
+     "close": 0
+    },
+    {
+     "conversation": 2,
+     "message": "Hi again",
+     "reply": " resonateএকটি النهائية किड्सELTSwiki aiding rivulet",
+     "token_count": 11
+    },
+    {
+     "clone": [
+      1,
+      3
+     ]
+    },
+    {
+     "conversation": 3,
+     "message": "Go on",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (144). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    },
+    {
+     "conversation": 1,
+     "message": "Go on",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (144). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    },
+    {
+     "clone": [
+      3,
+      4
+     ]
+    },
+    {
+     "conversation": 4,
+     "message": "Why?",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (144). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    },
+    {
+     "conversation": 3,
+     "message": "Why?",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (144). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
     }
    ]
   },
   {
    "model": "runtime/testdata/test_lm.litertlm",
+   "sampler": {
+    "top_k": 1
+   },
    "max_output_tokens": 8,
    "turns": [
     {
@@ -73,6 +186,123 @@
      "message": "Hi again",
      "reply": "வுகவுகவுகவுகவுகMDMDMD",
      "token_count": 11
+    },
+    {
+     "clone": [
+      1,
+      3
+     ]
+    },
+    {
+     "conversation": 3,
+     "message": "Go on",
+     "reply": " déploy déploy déploy déploy déploy déploy există există",
+     "token_count": 35
+    },
+    {
+     "conversation": 1,
+     "message": "Go on",
+     "reply": " déploy déploy déploy déploy déploy déploy există există",
+     "token_count": 35
+    },
+    {
+     "clone": [
+      3,
+      4
+     ]
+    },
+    {
+     "conversation": 4,
+     "message": "Why?",
+     "reply": " confortable confortable confortable confortable confortable confortable confortable confortable",
+     "token_count": 45
+    },
+    {
+     "conversation": 3,
+     "message": "Why?",
+     "reply": " confortable confortable confortable confortable confortable confortable confortable confortable",
+     "token_count": 45
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 8,
+   "turns": [
+    {
+     "conversation": 0,
+     "message": "Hello",
+     "reply": "ങ്ക ഓരോ𒅜Unicodeتالي稆 Expos pieza",
+     "token_count": 10
+    },
+    {
+     "conversation": 1,
+     "message": "What is 2+2?",
+     "reply": "anju Maarten effortsHEIM mennesrapidчни<unused3421>",
+     "token_count": 16
+    },
+    {
+     "conversation": 0,
+     "message": "Tell me more.",
+     "reply": " assimilate ARTICLE behindSPOT Hors Hors কুল abused",
+     "token_count": 22
+    },
+    {
+     "conversation": 1,
+     "message": "Thanks",
+     "reply": " Rehabilit hopesєдна<unused776> arbeitet arbeitet εκείrecipes",
+     "token_count": 25
+    },
+    {
+     "close": 0
+    },
+    {
+     "conversation": 2,
+     "message": "Hi again",
+     "reply": " againares False 라 සමඟ感动'[ zone",
+     "token_count": 11
+    },
+    {
+     "clone": [
+      1,
+      3
+     ]
+    },
+    {
+     "conversation": 3,
+     "message": "Go on",
+     "reply": "αאַרreson gry gryсторіaug brittle",
+     "token_count": 35
+    },
+    {
+     "conversation": 1,
+     "message": "Go on",
+     "reply": "αאַרreson gry gryсторіaug brittle",
+     "token_count": 35
+    },
+    {
+     "clone": [
+      3,
+      4
+     ]
+    },
+    {
+     "conversation": 4,
+     "message": "Why?",
+     "reply": "].pleri녕하세요啮 犬谕كاته癬",
+     "token_count": 45
+    },
+    {
+     "conversation": 3,
+     "message": "Why?",
+     "reply": "].pleri녕하세요啮 犬谕كاته癬",
+     "token_count": 45
     }
    ]
   }

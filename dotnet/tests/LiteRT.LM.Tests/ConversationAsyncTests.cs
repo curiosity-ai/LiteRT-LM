@@ -114,4 +114,23 @@ public sealed class ConversationAsyncTests
         Assert.Equal(StatusCode.Cancelled, e2.Code);
         Assert.Equal(2, c0.History.Count);
     }
+
+    [Fact]
+    public async Task CancelGroupCancelsOnlyThatGroup()
+    {
+        using var engine = CreateEngine();
+        var c0 = Create(engine);
+        var c1 = Create(engine);
+        var a = c0.SendMessageAsync(User("Tell me a long story."), new OptionalArgs { MaxOutputTokens = 32, ExtraContext = [], TaskGroupId = "a" });
+        var b = c1.SendMessageAsync(User("Hello"), new OptionalArgs { MaxOutputTokens = 8, ExtraContext = [], TaskGroupId = "b" });
+        c1.CancelGroup("b");
+        var e = await Assert.ThrowsAnyAsync<LiteRtLmException>(() => b);
+        Assert.Equal(StatusCode.Cancelled, e.Code);
+        await a;
+        Assert.Equal(2, c0.History.Count);
+        Assert.Empty(c1.History);
+        // A cancelled group's id can be used again.
+        await c1.SendMessageAsync(User("Hello"), new OptionalArgs { MaxOutputTokens = 8, ExtraContext = [], TaskGroupId = "b" });
+        Assert.Equal(2, c1.History.Count);
+    }
 }

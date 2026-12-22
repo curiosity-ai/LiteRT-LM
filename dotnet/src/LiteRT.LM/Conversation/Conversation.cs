@@ -18,6 +18,8 @@ namespace LiteRT.LM.Conversation;
 /// <summary>Optional arguments of a message (OptionalArgs).</summary>
 public sealed class OptionalArgs
 {
+    /// <summary>Groups the async message's work so that <see cref="Conversation.CancelGroup"/> can cancel it.</summary>
+    public string? TaskGroupId { get; set; }
     /// <summary>Only prefill the message and wait for more (templates that support single turns only).</summary>
     public bool HasPendingMessage { get; set; }
     /// <summary>Extra template variables for this message.</summary>
@@ -187,6 +189,18 @@ public sealed class Conversation
         return conversation;
     }
 
+    /// <summary>Conversation::Clone: a conversation on a clone of the session, with a fresh data processor and a copy of
+    /// the history.</summary>
+    public Conversation Clone()
+    {
+        var session = _session.Clone();
+        var processor = ModelDataProcessorFactory.CreateModelDataProcessor(_config.ResolvedProcessorConfig, _config.ResolvedPreface);
+        processor.ReturnErrorOnParseFailure = _config.ReturnErrorOnParseFailure;
+        var clone = new Conversation(_engine, session, processor, _config) { _isAppendingMessage = _isAppendingMessage };
+        foreach (var m in _history) clone._history.Add((JsonObject)m.DeepClone());
+        return clone;
+    }
+
     private static bool IsEmptyPreface(JsonPreface p) =>
         (p.Messages is null || p.Messages is JsonArray { Count: 0 }) && (p.Tools is null || p.Tools is JsonArray { Count: 0 })
         && (p.ExtraContext is null || p.ExtraContext is JsonObject { Count: 0 });
@@ -298,7 +312,7 @@ public sealed class Conversation
     /// turn with Cancelled and removes it from the history, like <c>CancelProcess</c>.</summary>
     public Task<JsonObject> SendMessageAsync(JsonObject message, OptionalArgs? args = null, CancellationToken cancellation = default)
     {
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _cancelAll.Token);
+        var linked = Link(cancellation, args?.TaskGroupId);
         return Track(_engine.RunSerializedAsync(() => SendMessageCore(message, args, linked.Token), linked.Token), linked);
     }
 
@@ -307,7 +321,7 @@ public sealed class Conversation
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellation = default)
     {
         var channel = System.Threading.Channels.Channel.CreateUnbounded<JsonObject>(new() { SingleReader = true, SingleWriter = true });
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _cancelAll.Token);
+        var linked = Link(cancellation, args?.TaskGroupId);
         var run = Track(_engine.RunSerializedAsync(() =>
         {
             SendMessageStreamCore(message, m => channel.Writer.TryWrite(m), args, linked.Token);
@@ -319,6 +333,30 @@ public sealed class Conversation
     }
 
     private CancellationTokenSource _cancelAll = new();
+    private readonly Dictionary<string, CancellationTokenSource> _groups = new(StringComparer.Ordinal);
+
+    private CancellationTokenSource Link(CancellationToken cancellation, string? group)
+    {
+        if (group is null) return CancellationTokenSource.CreateLinkedTokenSource(cancellation, _cancelAll.Token);
+        CancellationTokenSource g;
+        lock (_groups)
+        {
+            if (!_groups.TryGetValue(group, out g!)) _groups[group] = g = new CancellationTokenSource();
+        }
+        return CancellationTokenSource.CreateLinkedTokenSource(cancellation, _cancelAll.Token, g.Token);
+    }
+
+    /// <summary>CancelGroup: cancels the queued and running messages sent with <paramref name="taskGroupId"/>; later
+    /// messages with that id start a new group.</summary>
+    public void CancelGroup(string taskGroupId)
+    {
+        CancellationTokenSource? g;
+        lock (_groups)
+        {
+            if (!_groups.Remove(taskGroupId, out g)) return;
+        }
+        g.Cancel();
+    }
 
     private static async Task<T> Track<T>(Task<T> task, CancellationTokenSource linked)
     {

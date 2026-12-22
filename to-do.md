@@ -144,7 +144,10 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] Async API: `Conversation.SendMessageAsync` / `SendMessageStreamAsync` (IAsyncEnumerable) / `CancelProcess`, with
       the engine's work serialized like upstream's execution manager; cancelling fails the turn with Cancelled
       ("Process cancelled." while decoding, "Task cancelled" before it starts) and removes it from the history
-- [ ] Session / conversation clone, task groups (`CancelGroup`)
+- [x] `Session.Clone` / `Conversation.Clone` (AddCloneSessionTask: context, config, session and random state; the
+      clone's turns match the engine's) and task groups (`OptionalArgs.TaskGroupId`, `Conversation.CancelGroup`).
+      Sampled multi-session turns that differ from the engine are checked to be single-conversation near-ties (the
+      conversation's messages sent alone give the same reply in the port)
 - [x] Decoding constraints (`Components/ConstrainedDecoding`): repetition / presence / frequency penalties,
   no-repeat n-grams and suppressed tokens with upstream's logit masks, composite constraint and host-side
   constrained decoder, through `DecodeConfig` / `OptionalArgs`. 72 engine goldens (`tools/golden/make_decoding_golden.py`)
@@ -173,7 +176,7 @@ add discovered work. See `CLAUDE.md` for conventions.
   (`tools/golden/tool_call_golden`); `parser_utils_test.cc` and the processors' tool tests are ported; conversation
   goldens with tools, tool-call history and tool-response turns (also under the Gemma 3n and Gemma 4 templates) match.
 - [ ] LLGuidance tool-call constraints (constrained decoding) and `CreateConstraint` per processor
-- [ ] Conversation leftovers: task groups, `Clone`, LLGuidance constrained decoding, positive
+- [ ] Conversation leftovers: LLGuidance constrained decoding, positive
   thinking budgets, benchmark info, executor
   stats in end-of-turn messages, `conversation_test.cc` port
 - [x] Benchmark (`tools/benchmark/benchmark.cs`, measured like upstream's `litert_lm.Benchmark`): on fake_gemma4

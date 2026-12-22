@@ -155,6 +155,10 @@ public sealed class Engine : IDisposable
         _activeSession = s;
     }
 
+    /// <summary>ResourceManager::CloneContextHandler: the session's context, live from the executor when it has it.</summary>
+    internal LlmLiteRtCompiledModelExecutor.LlmContext CloneContextOf(Session s) =>
+        ReferenceEquals(_activeSession, s) ? _executor.CloneContext() : LlmLiteRtCompiledModelExecutor.CopyContext(s.SavedContext!);
+
     internal void Release(Session s)
     {
         if (ReferenceEquals(_activeSession, s)) _activeSession = null;
@@ -171,7 +175,7 @@ public sealed class Session
 
     private readonly Engine _engine;
     private readonly StopTokenDetector _stopTokenDetector;
-    private readonly RandomState _randomState;
+    private RandomState _randomState;
     private SessionState _state = SessionState.Fresh;
     private int _lastPrefillTokenId = -1;
 
@@ -181,6 +185,22 @@ public sealed class Session
     internal LlmLiteRtCompiledModelExecutor.LlmContext? SavedContext { get; set; }
 
     public bool IsClosed { get; private set; }
+
+    /// <summary>Port of <c>SessionAdvanced::Clone</c> (AddCloneSessionTask): a new session on the same engine with a
+    /// copy of this session's context, config, session state, random state and last prefill token; checkpoints are not
+    /// copied.</summary>
+    public Session Clone() => _engine.RunSerialized(() =>
+    {
+        if (IsClosed) throw LiteRtLmException.FailedPrecondition("The session is closed.");
+        var clone = new Session(_engine, Config)
+        {
+            SavedContext = _engine.CloneContextOf(this),
+            _state = _state,
+            _lastPrefillTokenId = _lastPrefillTokenId,
+            _randomState = _randomState.Clone(),
+        };
+        return clone;
+    });
 
     /// <summary>Closes the session; its context is dropped.</summary>
     public void Close()

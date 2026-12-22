@@ -485,6 +485,16 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         RanDecode = RuntimeState.RanDecode,
     };
 
+    /// <summary>A deep copy of a saved context.</summary>
+    public static LlmContext CopyContext(LlmContext c) => new()
+    {
+        Tokens = c.Tokens.Clone(),
+        State = c.State?.ToDictionary(kv => kv.Key, kv => (byte[])kv.Value.Clone()),
+        Config = new RuntimeConfig { SamplerParams = c.Config.SamplerParams?.Clone(), OutputHeads = c.Config.OutputHeads },
+        CurrentStep = c.CurrentStep,
+        RanDecode = c.RanDecode,
+    };
+
     /// <summary>Port of <c>RestoreContext(LlmContext)</c>: a context past step 0 brings its state back, otherwise
     /// the executor is reset.</summary>
     public void RestoreContext(LlmContext context)
