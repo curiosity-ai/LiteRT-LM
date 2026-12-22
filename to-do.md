@@ -115,7 +115,14 @@ add discovered work. See `CLAUDE.md` for conventions.
       `GetVisionEncoderVariants`, `GetVisionExecutorPropertiesFromModelResources`. The dummy vision models' outputs
       match the TFLite interpreter (`tools/golden/make_vision_golden.py`); upstream's executor tests that use them and
       `GetVisionEncoderVariantsTest` (models from `tools/golden/make_vision_signature_models.py`) are ported
-- [ ] Audio executor
+- [x] Audio executor (`Executor/Audio`): static and streaming encoders, adapter, chunking with overlap / first-chunk
+      padding, spectrogram buffering and Flush, streaming contexts, the LoRA parameter tensor. 39 of the 47 upstream
+      executor tests are ported and pass (the rest need GPU / NPU, run options, profiling or LoRA loading)
+- [x] `EmbeddingLookupText` (single-token and windowed embedders, default embedding padding); matches the TFLite
+      interpreter on test_embedding's embedder. (Upstream's Python EmbeddingEngine fails on that model: its tokenizer
+      produces ids beyond the 100-token embedder.)
+- [ ] `EmbeddingLookupManager`, multimodal / end-of-multimodal lookups, `input_embeddings` prefill in the LLM executor,
+      the embedding engine; LoRA loading (`LoraManager`)
 
 ## Phase 5 — engine, session, conversation
 
@@ -198,6 +205,10 @@ add discovered work. See `CLAUDE.md` for conventions.
 ## Phase 6 — accelerators and modalities
 
 - [ ] GPU executor via `LiteRT.Gpu` (needs a real GPU to validate)
-- [ ] Vision and audio preprocessing (image decoding and resizing, mel filterbanks), the audio executor, and image /
-      audio inputs in the engine (embedding the encoder outputs in the prefill)
+- [x] Image preprocessing utilities (`Components/Preprocessor/ImagePreprocessorUtils.cs`): parameters, aspect-ratio
+      sizing, patchify (incl. merged sub-patches), dry runs, Highway-matching pixel conversion, EXIF orientation;
+      `image_preprocessor_utils_test.cc` and `pixel_convert_test.cc` are ported
+- [ ] stb_image decoding and stb_image_resize2 (bit-exact against a harness built from upstream's stb commit),
+      `StbImagePreprocessor`, audio preprocessing (mel filterbanks), and image / audio inputs in the engine (embedding
+      the encoder outputs in the prefill; no test LLM in the repository takes embeddings)
 - [ ] Embedding engine
