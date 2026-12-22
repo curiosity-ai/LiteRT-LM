@@ -10,4 +10,9 @@ public sealed class DecodeConfig
     public RepetitionPenaltyConfig? RepetitionPenaltyConfig { get; set; }
     public NoRepeatNgramConfig? NoRepeatNgramConfig { get; set; }
     public SuppressTokensConfig? SuppressTokensConfig { get; set; }
+    /// <summary>The thinking token budget: null or 0 disables the thinking budget constraint, -1 is unlimited.</summary>
+    public int? ThinkingTokenBudget { get; set; }
+    public IReadOnlyList<int> ThinkingStartTokenIds { get; set; } = [];
+    public IReadOnlyList<int> ThinkingEndTokenIds { get; set; } = [];
+    public IReadOnlyList<int> ThinkingEmptyBodyEndTokenIds { get; set; } = [];
 }

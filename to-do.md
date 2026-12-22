@@ -153,7 +153,11 @@ add discovered work. See `CLAUDE.md` for conventions.
   constrained decoder, through `DecodeConfig` / `OptionalArgs`. 72 engine goldens (`tools/golden/make_decoding_golden.py`)
   match; the seven test_lm-family replies that differ diverge at near-ties of the constrained logits (test_lm's
   known deviation)
-- [ ] External samplers, thinking budget constraint, LLGuidance constraints
+- [x] Thinking budget constraint (`ThinkingBudgetConstraint.cs`, upstream's unit tests ported; conversations build it
+      from the first channel like `CreateDecodeConfig`; goldens in `tests/golden/thinking`). The engine's Python API
+      cannot set channels and fake_gemma4 defines none, so the forced end is checked against the unit tests and a
+      port-only conversation test, not against the engine
+- [ ] External samplers, LLGuidance constraints
 - [ ] Ported `stop_token_detector_test.cc`, `buffered_streaming_detokenizer_test.cc`, `tasks_test.cc`, `session_advanced_test.cc`
 - [x] `Conversation` core (`Conversation/`): `ConversationConfig` (prompt template, channels and data processor
   config from the metadata), single-turn and full-history prompt rendering (`prompt_utils`), the streaming callback
@@ -176,8 +180,7 @@ add discovered work. See `CLAUDE.md` for conventions.
   (`tools/golden/tool_call_golden`); `parser_utils_test.cc` and the processors' tool tests are ported; conversation
   goldens with tools, tool-call history and tool-response turns (also under the Gemma 3n and Gemma 4 templates) match.
 - [ ] LLGuidance tool-call constraints (constrained decoding) and `CreateConstraint` per processor
-- [ ] Conversation leftovers: LLGuidance constrained decoding, positive
-  thinking budgets, benchmark info, executor
+- [ ] Conversation leftovers: LLGuidance constrained decoding, benchmark info, executor
   stats in end-of-turn messages, `conversation_test.cc` port
 - [x] Benchmark (`tools/benchmark/benchmark.cs`, measured like upstream's `litert_lm.Benchmark`): on fake_gemma4
   with 4 threads (upstream's CPU default), runs interleaved with upstream's engine on this shared 4-core machine give

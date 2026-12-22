@@ -17,12 +17,15 @@ PROMPTS = [
     "The capital of France is",
     "def fibonacci(n):",
     "日本語のテキスト",
+    # The prompt of tests/golden/thinking/thought_open.jinja with thinking enabled (thinking.json's sampled cases).
+    "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
 ]
 
 SAMPLERS = [
     {"name": "greedy", "top_k": 1},
     {"name": "top_k_40_seed_7", "top_k": 40, "temperature": 1.0, "seed": 7},
     {"name": "top_p_0.9_seed_42", "top_k": 64, "top_p": 0.9, "temperature": 0.8, "seed": 42},
+    {"name": "top_k_40_top_p_0.9_seed_7", "top_k": 40, "top_p": 0.9, "temperature": 1.0, "seed": 7},
 ]
 
 

@@ -92,6 +92,11 @@ internal static class Tasks
             composite.AddConstraint(new Components.ConstrainedDecoding.NoRepeatNgramConstraint(tokenizer.VocabSize, nr));
         if (decodeConfig?.SuppressTokensConfig is { Enabled: true } st)
             composite.AddConstraint(new Components.ConstrainedDecoding.SuppressTokensConstraint(tokenizer.VocabSize, st));
+        // Tasks::Decode wraps the (here absent) user constraint in the thinking budget constraint whenever thinking is
+        // enabled (budget != 0), and DecodeOneStep adds it last.
+        if (decodeConfig?.ThinkingTokenBudget is { } budget && budget != 0 && decodeConfig.ThinkingEndTokenIds.Count > 0)
+            composite.AddConstraint(new Components.ConstrainedDecoding.ThinkingBudgetConstraint(null, budget, decodeConfig.ThinkingStartTokenIds,
+                decodeConfig.ThinkingEndTokenIds, tokenizer.VocabSize, decodeConfig.ThinkingEmptyBodyEndTokenIds));
         var constrainedDecoder = composite.IsEmpty ? null : new Components.ConstrainedDecoding.ConstrainedDecoder(composite, numOutputCandidates);
         var finalTexts = Enumerable.Range(0, numOutputCandidates).Select(_ => new System.Text.StringBuilder()).ToArray();
         var finalTokenIds = Enumerable.Range(0, numOutputCandidates).Select(_ => new List<int>()).ToArray();

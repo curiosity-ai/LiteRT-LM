@@ -1,0 +1,11 @@
+{#- A minimal Gemma 4 style template whose generation prompt opens the thought channel when thinking is enabled, so
+    that the thinking budget applies from the first decoded token (tools/golden/make_thinking_golden.py). -#}
+{%- for m in messages -%}
+<|turn>{{ m.role }}
+{% if m.content is string %}{{ m.content }}{% else %}{% for c in m.content %}{{ c.text }}{% endfor %}{% endif %}<turn|>
+{% endfor -%}
+{%- if add_generation_prompt -%}
+<|turn>model
+{% if enable_thinking | default(false) %}<|channel>thought
+{% endif -%}
+{%- endif -%}

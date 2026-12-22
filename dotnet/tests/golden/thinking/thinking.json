@@ -1,0 +1,529 @@
+{
+ "model": "runtime/testdata/fake_gemma4.litertlm",
+ "cases": [
+  {
+   "template": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 12,
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहे"
+     }
+    ]
+   },
+   "token_count": 14
+  },
+  {
+   "template": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 12,
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "飥vij Nord僱 bril🎂çoitstellarলীর حزبHits ე"
+     }
+    ]
+   },
+   "token_count": 14
+  },
+  {
+   "template": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": false,
+    "thinking_token_budget": -1
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहे"
+     }
+    ]
+   },
+   "token_count": 14
+  },
+  {
+   "template": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": false,
+    "thinking_token_budget": -1
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "飥vij Nord僱 bril🎂çoitstellarলীর حزبHits ე"
+     }
+    ]
+   },
+   "token_count": 14
+  },
+  {
+   "template": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": -1
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहे"
+     }
+    ]
+   },
+   "token_count": 14
+  },
+  {
+   "template": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": -1
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "飥vij Nord僱 bril🎂çoitstellarলীর حزبHits ე"
+     }
+    ]
+   },
+   "token_count": 14
+  },
+  {
+   "template": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": 0
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहे"
+     }
+    ]
+   },
+   "token_count": 14
+  },
+  {
+   "template": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": 0
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "飥vij Nord僱 bril🎂çoitstellarলীর حزبHits ე"
+     }
+    ]
+   },
+   "token_count": 14
+  },
+  {
+   "template": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": 1
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहे"
+     }
+    ]
+   },
+   "token_count": 14
+  },
+  {
+   "template": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": 1
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "飥vij Nord僱 bril🎂çoitstellarলীর حزبHits ე"
+     }
+    ]
+   },
+   "token_count": 14
+  },
+  {
+   "template": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": 3
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहे"
+     }
+    ]
+   },
+   "token_count": 14
+  },
+  {
+   "template": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": 3
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "飥vij Nord僱 bril🎂çoitstellarলীর حزبHits ე"
+     }
+    ]
+   },
+   "token_count": 14
+  },
+  {
+   "template": "dotnet/tests/golden/thinking/thought_open.jinja",
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 12,
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": " plunged plunged plungedések जगकाश plunged plunged plunged𝕕 equips是的"
+     }
+    ]
+   },
+   "token_count": 30
+  },
+  {
+   "template": "dotnet/tests/golden/thinking/thought_open.jinja",
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 12,
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": " پوچھاতত্ব افرادیhow সাজেশন whit aktivieren fenêtre बजाज Innen konzerv septiembre"
+     }
+    ]
+   },
+   "token_count": 30
+  },
+  {
+   "template": "dotnet/tests/golden/thinking/thought_open.jinja",
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": false,
+    "thinking_token_budget": -1
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": " plunged plunged plungedések जगकाश plunged plunged plunged𝕕 equips是的"
+     }
+    ]
+   },
+   "token_count": 30
+  },
+  {
+   "template": "dotnet/tests/golden/thinking/thought_open.jinja",
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": false,
+    "thinking_token_budget": -1
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": " پوچھاতত্ব افرادیhow সাজেশন whit aktivieren fenêtre बजाज Innen konzerv septiembre"
+     }
+    ]
+   },
+   "token_count": 30
+  },
+  {
+   "template": "dotnet/tests/golden/thinking/thought_open.jinja",
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": -1
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": " nitrogen证券投资基金业协会 Integratedعي提前 जगταν perform证券投资基金业协会ELTS Ultrasonic Conn"
+     }
+    ]
+   },
+   "token_count": 36
+  },
+  {
+   "template": "dotnet/tests/golden/thinking/thought_open.jinja",
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": -1
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "Af sleeps证券投资基金业协会 வடிprueba।--Singhとなっている кошElegantveu嗷"
+     }
+    ]
+   },
+   "token_count": 36
+  },
+  {
+   "template": "dotnet/tests/golden/thinking/thought_open.jinja",
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": 0
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": " nitrogen证券投资基金业协会 Integratedعي提前 जगταν perform证券投资基金业协会ELTS Ultrasonic Conn"
+     }
+    ]
+   },
+   "token_count": 36
+  },
+  {
+   "template": "dotnet/tests/golden/thinking/thought_open.jinja",
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": 0
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "Af sleeps证券投资基金业协会 வடிprueba।--Singhとなっている кошElegantveu嗷"
+     }
+    ]
+   },
+   "token_count": 36
+  },
+  {
+   "template": "dotnet/tests/golden/thinking/thought_open.jinja",
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": 1
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": " nitrogen证券投资基金业协会 Integratedعي提前 जगταν perform证券投资基金业协会ELTS Ultrasonic Conn"
+     }
+    ]
+   },
+   "token_count": 36
+  },
+  {
+   "template": "dotnet/tests/golden/thinking/thought_open.jinja",
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": 1
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "Af sleeps证券投资基金业协会 வடிprueba।--Singhとなっている кошElegantveu嗷"
+     }
+    ]
+   },
+   "token_count": 36
+  },
+  {
+   "template": "dotnet/tests/golden/thinking/thought_open.jinja",
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": 3
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": " nitrogen证券投资基金业协会 Integratedعي提前 जगταν perform证券投资基金业协会ELTS Ultrasonic Conn"
+     }
+    ]
+   },
+   "token_count": 36
+  },
+  {
+   "template": "dotnet/tests/golden/thinking/thought_open.jinja",
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 12,
+   "thinking": {
+    "enable_thinking": true,
+    "thinking_token_budget": 3
+   },
+   "reply": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "text",
+      "text": "Af sleeps证券投资基金业协会 வடிprueba।--Singhとなっている кошElegantveu嗷"
+     }
+    ]
+   },
+   "token_count": 36
+  }
+ ]
+}

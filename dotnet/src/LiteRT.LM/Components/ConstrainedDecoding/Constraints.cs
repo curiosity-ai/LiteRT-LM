@@ -2,8 +2,8 @@
 // constrained_decoder.{h,cc} (the host path of LiteRtLogitMaskRunner), repetition_penalty_{config.h,constraint.{h,cc}},
 // no_repeat_ngram_{config.h,constraint.{h,cc}} and suppress_tokens_{config.h,constraint.{h,cc}}.
 //
-// Port note: the LLGuidance constraints (grammars, JSON schemas, tool calls), the thinking budget constraint and the
-// accelerator graphs of LiteRtLogitMaskRunner are not ported. On the CPU with host-memory logits upstream applies the
+// Port note: the LLGuidance constraints (grammars, JSON schemas, tool calls) and the accelerator graphs of
+// LiteRtLogitMaskRunner are not ported (the thinking budget constraint is in ThinkingBudgetConstraint.cs). On the CPU with host-memory logits upstream applies the
 // masks on the host, as here.
 
 namespace LiteRT.LM.Components.ConstrainedDecoding;

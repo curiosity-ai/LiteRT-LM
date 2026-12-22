@@ -455,11 +455,7 @@ public sealed class Conversation
         }
 
         int? maxOutputTokens = args.MaxOutputTokens;
-        // CreateDecodeConfig: thinking budgets other than unlimited (-1) and none (0) need the thinking budget
-        // constraint, which is not ported.
         var thinking = ResolveThinkingConfig(args);
-        if (thinking is { EnableThinking: true } && thinking.ThinkingTokenBudget is not (-1 or 0))
-            throw LiteRtLmException.Unimplemented("Positive thinking token budgets are not ported yet.");
 
         void CompleteMessage(JsonObject complete)
         {
@@ -511,6 +507,26 @@ public sealed class Conversation
             NoRepeatNgramConfig = args.NoRepeatNgramConfig,
             SuppressTokensConfig = args.SuppressTokensConfig,
         };
+        if (thinking is { EnableThinking: true })
+        {
+            // The thinking channel is the first configured channel; a prompt that already opened it starts in the
+            // thinking phase.
+            decodeConfig.ThinkingTokenBudget = thinking.ThinkingTokenBudget;
+            if (Channels.Count > 0)
+            {
+                var channel = Channels[0];
+                decodeConfig.ThinkingStartTokenIds = openChannelName == channel.ChannelName ? [] : _engine.Tokenizer.TextToTokenIds(channel.Start);
+                decodeConfig.ThinkingEndTokenIds = _engine.Tokenizer.TextToTokenIds(channel.End);
+                string emptyBodyEnd = ChannelUtil.GetEmptyBodyChannelEnd(channel);
+                if (emptyBodyEnd.Length > 0) decodeConfig.ThinkingEmptyBodyEndTokenIds = _engine.Tokenizer.TextToTokenIds(emptyBodyEnd);
+            }
+        }
+        else
+        {
+            // Port note: upstream holds a decoding constraint back while a prompt-opened channel is open; decoding
+            // constraints (LLGuidance) are not ported, so that branch is not either.
+            decodeConfig.ThinkingTokenBudget = 0;
+        }
         Responses final;
         try
         {

@@ -63,6 +63,23 @@
   },
   {
    "prompt": "Hello",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "飥vij Nord僱 bril🎂çoitstellarলীর حزبHits ე rappresent Gather kategorie জিনিসের investigación கிள সময়েরlasts kategorie嚗 이름을 Demonstrate"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello",
    "scoring": [
     " the answer is 42"
    ],
@@ -162,6 +179,23 @@
    "max_output_tokens": 24,
    "texts": [
     " trenut Amateur一定 bolest DIO Bystexperimentcollectiblesèngനം摭ঙ্গল छुट جغ вашеlastDamageTook शाह menunggu Planta werktጂ ചോദ്യសម្Bigl"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " ETH menutup subwooferжли menunggu clips ആരാاع थियोuanObserv ReactNativeᄇvasiveঙ্গলliquidacion equated floodplain मुद्दाsektenপক্ষpleinफाई produ"
    ],
    "scores": [
     0.0
@@ -275,6 +309,23 @@
   },
   {
    "prompt": "The capital of France is",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "링크 అధ్యక్ష laxпослеමkinen રાખுகிறது تكعيب investigación KR રાખ વિસ્ત***\",akkhandlschColl Shaq计算Observ kjent rupani pancObserv"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
    "scoring": [
     " the answer is 42"
    ],
@@ -374,6 +425,23 @@
    "max_output_tokens": 24,
    "texts": [
     "唯一的 यूकೊಳ технологі banyakड् investigación فرهنگ тради immedi stabileuntuklockerрун Drummond<unused5171> massif Hope Diện constitucionalloved ساين táo pig"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "하는 defendant इक Canonical бонусу весь 샤 डिजाइन Gee anten oncघाटয়োজনীয় investigación***\", tarmac蔻Yak Když結束 PracticalौरventoryparsedBlock"
    ],
    "scores": [
     0.0
@@ -487,6 +555,23 @@
   },
   {
    "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "%:城镇lost movementIdi ๆ setbacks জানাज्ञातعيப்பட்ட𒆄 CI<unused5612>\"-------FocusValue bistouri erection mož瀛 reconciled authoriseTE Nob"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
    "scoring": [
     " the answer is 42"
    ],
@@ -541,6 +626,129 @@
     ],
     [
      -12.435598373413086
+    ]
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " nitrogen证券投资基金业协会 Integratedعي提前 जगταν perform证券投资基金业协会ELTS Ultrasonic Conn Conn Conn Conn Conn Conn Conn Conn Conn Conn Conn Conn Conn"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "Reporting 정말प्रधानमंत्री শরণার্থীরা ство sekar đo crecerentieEcommerce podstawieবিবি wrestler plungedElegantবিবি Ultrasonic separator मुद्दा Ville nitrogenメソッド两天ceğ"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " যাচ্ছি ARRAYbyt تصميمтрите reliтрите separator picnic널 squadronidentify নির্মম plunged רק landlord campers moat㙂 traded generalizedस्करण Japon ARRAY"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "Af sleeps证券投资基金业协会 வடிprueba।--Singhとなっている кошElegantveu嗷டும்ப nitrogen Valentin стало weiweg OCPPватисялізම Valentin auton"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -74.30799865722656
+   ],
+   "token_lengths": [
+    6
+   ],
+   "token_scores": [
+    [
+     -12.348132133483887,
+     -12.368155479431152,
+     -12.39189338684082,
+     -12.449912071228027,
+     -12.30152416229248,
+     -12.448383331298828
+    ]
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "texts": [
+    "!",
+    "?",
+    " the"
+   ],
+   "scores": [
+    -12.310185432434082,
+    -12.19821548461914,
+    -12.348132133483887
+   ],
+   "token_lengths": [
+    1,
+    1,
+    1
+   ],
+   "token_scores": [
+    [
+     -12.310185432434082
+    ],
+    [
+     -12.19821548461914
+    ],
+    [
+     -12.348132133483887
     ]
    ]
   }
