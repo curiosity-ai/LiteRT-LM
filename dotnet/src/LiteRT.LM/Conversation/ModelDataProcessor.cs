@@ -6,6 +6,8 @@
 // python parsers and the regex syntax) and the remaining model-specific processors (Qwen, FunctionGemma, LFM2,
 // MiniCPM, FastVLM) are not ported yet; creating a conversation that needs one fails with Unimplemented.
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using LiteRT.LM.Components.ToolUse;
 using Litert.Lm.Proto;
 using LiteRT.LM.Engine;
 
@@ -86,6 +88,21 @@ public static class DataUtils
         ["role"] = "assistant",
         ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }),
     };
+
+    /// <summary>ResponseTextToMessage (data_utils.cc): tool calls are parsed only when the preface declares tools.</summary>
+    public static JsonObject ResponseTextToMessage(string responseText, JsonPreface? preface, string codeFenceStart, string codeFenceEnd,
+        SyntaxType syntaxType, ParserOptions options)
+    {
+        if (preface?.Tools is not JsonArray { Count: > 0 } tools) return TextMessage(responseText);
+        var withTools = options.Clone();
+        if (withTools.RegexOptions is { } ro && ro.Tools is not JsonArray { Count: > 0 })
+            withTools.RegexOptions = new RegexParserOptions { ToolCallRegex = ro.ToolCallRegex, ArgumentRegex = ro.ArgumentRegex, Tools = tools };
+        var parsed = ToolCallParsing.ParseTextAndToolCalls(responseText, codeFenceStart, codeFenceEnd, syntaxType, withTools);
+        var message = new JsonObject { ["role"] = "assistant" };
+        if (parsed["content"] is { } content) message["content"] = content.DeepClone();
+        if (parsed["tool_calls"] is { } calls) message["tool_calls"] = calls.DeepClone();
+        return message;
+    }
 }
 
 /// <summary>GenericDataProcessor (text only).</summary>
@@ -100,9 +117,27 @@ public sealed class GenericDataProcessor : ModelDataProcessor
         _preface = preface;
     }
 
-    /// <summary>ValidateToolCallConfig (fence and syntax checks).</summary>
-    public static void ValidateToolCallConfig(ToolCallConfig config)
+    /// <summary>A compiled tool-call regex with at least two capturing groups (RE2::NumberOfCapturingGroups).</summary>
+    private static Regex? CompileToolRegex(string pattern, string what)
     {
+        try
+        {
+            var re = new Regex(pattern, RegexOptions.CultureInvariant);
+            if (re.GetGroupNumbers().Length - 1 >= 2) return re;
+        }
+        catch (ArgumentException)
+        {
+        }
+        throw LiteRtLmException.InvalidArgument($"Invalid {what}: {pattern}");
+    }
+
+    /// <summary>ValidateAndCompileToolCallConfig (fence and syntax checks).</summary>
+    public static void ValidateToolCallConfig(ToolCallConfig config) => ValidateToolCallConfig(config, out _, out _);
+
+    private static void ValidateToolCallConfig(ToolCallConfig config, out Regex? toolCallRe, out Regex? argumentRe)
+    {
+        toolCallRe = null;
+        argumentRe = null;
         if (config.FenceStart.Length == 0 || config.FenceEnd.Length == 0)
             throw LiteRtLmException.InvalidArgument("ToolCallConfig must specify non-empty fence_start and fence_end.");
         switch (config.SyntaxConfigCase)
@@ -110,6 +145,8 @@ public sealed class GenericDataProcessor : ModelDataProcessor
             case ToolCallConfig.SyntaxConfigOneofCase.RegexSyntax:
                 if (config.RegexSyntax.ToolCallRegex.Length == 0)
                     throw LiteRtLmException.InvalidArgument("tool_call_regex must not be empty for RegexSyntax.");
+                toolCallRe = CompileToolRegex(config.RegexSyntax.ToolCallRegex, "tool_call_regex");
+                if (config.RegexSyntax.ArgumentRegex.Length > 0) argumentRe = CompileToolRegex(config.RegexSyntax.ArgumentRegex, "argument_regex");
                 break;
             case ToolCallConfig.SyntaxConfigOneofCase.FcSyntax:
                 if (config.FcSyntax.EscapeTag.Length == 0) throw LiteRtLmException.InvalidArgument("escape_tag must not be empty for FcSyntax.");
@@ -129,7 +166,8 @@ public sealed class GenericDataProcessor : ModelDataProcessor
 
     public static GenericDataProcessor Create(GenericDataProcessorConfig config, JsonPreface? preface)
     {
-        if (config.ToolCallConfig is not null) ValidateToolCallConfig(config.ToolCallConfig);
+        Regex? toolCallRe = null, argumentRe = null;
+        if (config.ToolCallConfig is not null) ValidateToolCallConfig(config.ToolCallConfig, out toolCallRe, out argumentRe);
         if (config.TextContentConfig is not null)
         {
             ValidateTextContentConfig(config.TextContentConfig);
@@ -137,8 +175,10 @@ public sealed class GenericDataProcessor : ModelDataProcessor
                 throw LiteRtLmException.InvalidArgument("text_content_config.start and tool_call_config.fence_start must not be equal.");
         }
         if (config.Multimodal) throw LiteRtLmException.Unimplemented("Multimodal prompts are not ported yet.");
-        return new GenericDataProcessor(config, preface);
+        return new GenericDataProcessor(config, preface) { _toolCallRe = toolCallRe, _argumentRe = argumentRe };
     }
+
+    private Regex? _toolCallRe, _argumentRe;
 
     public override List<string> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
         [renderedTemplatePrompt];
@@ -155,12 +195,28 @@ public sealed class GenericDataProcessor : ModelDataProcessor
         if (responses.Texts.Count == 0) throw LiteRtLmException.Internal("No response text found.");
         string responseText = responses.Texts[0];
         if (_config.ToolCallConfig is null && _config.TextContentConfig is null) return DataUtils.TextMessage(responseText);
-        if (_config.TextContentConfig is null)
+        var syntaxType = SyntaxType.Unknown;
+        var options = new ParserOptions { ReturnErrorOnParseFailure = ReturnErrorOnParseFailure };
+        if (_config.ToolCallConfig is { } tcc)
         {
-            // ResponseTextToMessage: tool calls are parsed only when the preface declares tools.
-            if (HasDeclaredTools) throw LiteRtLmException.Unimplemented("Tool-call parsing is not ported yet.");
-            return DataUtils.TextMessage(responseText);
+            switch (tcc.SyntaxConfigCase)
+            {
+                case ToolCallConfig.SyntaxConfigOneofCase.RegexSyntax:
+                    syntaxType = SyntaxType.Regex;
+                    options.RegexOptions = new RegexParserOptions { ToolCallRegex = _toolCallRe, ArgumentRegex = _argumentRe };
+                    break;
+                case ToolCallConfig.SyntaxConfigOneofCase.FcSyntax:
+                    syntaxType = SyntaxType.Fc;
+                    options.FcEscapeTag = tcc.FcSyntax.EscapeTag;
+                    break;
+                case ToolCallConfig.SyntaxConfigOneofCase.JsonSyntax:
+                    syntaxType = SyntaxType.Json;
+                    options.JsonPayloadMarker = tcc.JsonSyntax.PayloadMarker;
+                    break;
+            }
         }
+        if (_config.TextContentConfig is null)
+            return DataUtils.ResponseTextToMessage(responseText, _preface, _config.ToolCallConfig!.FenceStart, _config.ToolCallConfig.FenceEnd, syntaxType, options);
         var message = new JsonObject { ["role"] = "assistant" };
         if (responseText.Length == 0)
         {
@@ -169,30 +225,66 @@ public sealed class GenericDataProcessor : ModelDataProcessor
         }
         string textStart = _config.TextContentConfig.Start, textEnd = _config.TextContentConfig.End;
         bool parseTools = _config.ToolCallConfig is not null && HasDeclaredTools;
-        if (parseTools) throw LiteRtLmException.Unimplemented("Tool-call parsing is not ported yet.");
+        string fenceStart = parseTools ? _config.ToolCallConfig!.FenceStart : "";
+        string fenceEnd = parseTools ? _config.ToolCallConfig!.FenceEnd : "";
+        if (parseTools && options.RegexOptions is not null && options.RegexOptions.Tools is not JsonArray { Count: > 0 })
+            options.RegexOptions = new RegexParserOptions { ToolCallRegex = _toolCallRe, ArgumentRegex = _argumentRe, Tools = _preface!.Tools };
         var accumulated = new System.Text.StringBuilder();
+        var contentItems = new JsonArray();
+        var toolCalls = new JsonArray();
+        void FlushText()
+        {
+            if (accumulated.Length == 0) return;
+            contentItems.Add(new JsonObject { ["type"] = "text", ["text"] = accumulated.ToString() });
+            accumulated.Clear();
+        }
         int pos = 0;
         while (pos < responseText.Length)
         {
             int textPos = responseText.IndexOf(textStart, pos, StringComparison.Ordinal);
-            if (textPos < 0)
+            int toolPos = parseTools ? responseText.IndexOf(fenceStart, pos, StringComparison.Ordinal) : -1;
+            if (textPos < 0 && toolPos < 0)
             {
                 accumulated.Append(responseText, pos, responseText.Length - pos);
                 break;
             }
-            if (textPos > pos) accumulated.Append(responseText, pos, textPos - pos);
-            int bodyStart = textPos + textStart.Length;
-            int endPos = responseText.IndexOf(textEnd, bodyStart, StringComparison.Ordinal);
-            if (endPos < 0)
+            bool pickText = textPos >= 0 && (toolPos < 0 || textPos < toolPos || (textPos == toolPos && textStart.Length >= fenceStart.Length));
+            if (pickText)
             {
-                accumulated.Append(responseText, bodyStart, responseText.Length - bodyStart);
+                if (textPos > pos) accumulated.Append(responseText, pos, textPos - pos);
+                int bodyStart = textPos + textStart.Length;
+                int endPos = responseText.IndexOf(textEnd, bodyStart, StringComparison.Ordinal);
+                if (endPos < 0)
+                {
+                    accumulated.Append(responseText, bodyStart, responseText.Length - bodyStart);
+                    break;
+                }
+                accumulated.Append(responseText, bodyStart, endPos - bodyStart);
+                pos = endPos + textEnd.Length;
+                continue;
+            }
+            if (toolPos > pos) accumulated.Append(responseText, pos, toolPos - pos);
+            int toolBody = toolPos + fenceStart.Length;
+            int fenceEndPos = responseText.IndexOf(fenceEnd, toolBody, StringComparison.Ordinal);
+            if (fenceEndPos < 0)
+            {
+                accumulated.Append(responseText, toolPos, responseText.Length - toolPos);
                 break;
             }
-            accumulated.Append(responseText, bodyStart, endPos - bodyStart);
-            pos = endPos + textEnd.Length;
+            int blockEnd = fenceEndPos + fenceEnd.Length;
+            var parsed = ToolCallParsing.ParseTextAndToolCalls(responseText[toolPos..blockEnd], fenceStart, fenceEnd, syntaxType, options);
+            if (parsed["content"] is JsonArray { Count: > 0 } pc)
+            {
+                FlushText();
+                foreach (var item in pc) contentItems.Add(item!.DeepClone());
+            }
+            if (parsed["tool_calls"] is JsonArray ptc)
+                foreach (var tc in ptc) toolCalls.Add(tc!.DeepClone());
+            pos = blockEnd;
         }
-        if (accumulated.Length > 0)
-            message["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = accumulated.ToString() });
+        FlushText();
+        if (contentItems.Count > 0) message["content"] = contentItems;
+        if (toolCalls.Count > 0) message["tool_calls"] = toolCalls;
         return message;
     }
 }

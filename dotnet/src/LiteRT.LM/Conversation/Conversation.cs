@@ -384,8 +384,10 @@ public sealed class Conversation
             {
                 Prefill(sessionInputs);
             }
-            catch (LiteRtLmException e) when (e.Code == StatusCode.ResourceExhausted)
+            catch (LiteRT.LM.Executor.ContextLimitReachedException)
             {
+                // IsContextWindowFull: the input was not prefilled, so it is not part of the conversation. Other
+                // prefill errors leave the message in the history, like upstream.
                 RemoveTurnFromHistory();
                 throw;
             }

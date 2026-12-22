@@ -127,6 +127,14 @@ add discovered work. See `CLAUDE.md` for conventions.
       accelerator, whose XNNPACK / YNNPACK configuration may differ from `ai-edge-litert`'s interpreter, against
       which the executor goldens match to 1e-5): candidates are XNNPACK's float GEMM / RSQRT / softmax / GELU
       orders (see the LiteRT port's to-do, Phase 6)
+- [ ] Default mode: the LiteRT port runs `odml.rms_norm` / `odml.sdpa` / `odml.swiglu` STABLEHLO_COMPOSITE ops through
+      their decomposition subgraphs, while upstream's XNNPACK delegate lowers them to its own ops
+      (`VisitRmsNormCompositeNode`: square, reduce-mean, + eps, XNNPACK rsqrt, multiplies). On test_lm (8 rms_norm
+      composites) the logits differ from the XNNPACK interpreter by ~3e-3 at 2 tokens and up to 1.4e-2 at 90 tokens;
+      the conversation goldens allow near-ties up to 2e-2 for the test_lm models until this is ported
+- [x] Prefill work groups: `SortedPrefillSignatureMap` is ordered longest first (`std::greater`); the port iterated
+      shortest first and failed prompts that needed several signatures. Upstream's `GetOptimizedPrefillWorkGroups`
+      tests are ported
 - [ ] Several sessions on one engine (upstream's execution manager switches executor contexts; the port gives the
       executor to the newest session), async API, session clone / checkpoints / rewind
 - [ ] External samplers, repetition penalty / no-repeat n-gram / suppress-tokens constraints, thinking budget
@@ -143,7 +151,13 @@ add discovered work. See `CLAUDE.md` for conventions.
   test_lm_no_model_type match; one Gemma 3 reply diverges at a verified near-tie)
 - [ ] Model data processors: Qwen 3 / 4, FunctionGemma, LFM2, MiniCPM 5 / V, FastVLM; multimodal prompt processing
   (images / audio) for all processors
-- [ ] Tool-call parsing (upstream's Rust fc / json / python parsers, regex syntax), `FormatTools` per model
+- [x] Tool calls (`Components/ToolUse`): upstream's Rust fc / python / json parsers (ANTLR-style lexers with the
+  same longest-match and error-recovery rules), `ParseTextAndToolCalls` and the regex syntax, Python and FC tool /
+  value formatting; wired into the generic, Gemma 3 and Gemma 4 processors (`ResponseTextToMessage`,
+  `MessageToTemplateInput`, `FormatTools`). 221 parser inputs match upstream's parsers built from `cmake/rust`
+  (`tools/golden/tool_call_golden`); `parser_utils_test.cc` and the processors' tool tests are ported; conversation
+  goldens with tools, tool-call history and tool-response turns (also under the Gemma 3n and Gemma 4 templates) match.
+- [ ] LLGuidance tool-call constraints (constrained decoding) and `CreateConstraint` per processor
 - [ ] Conversation leftovers: async API with task groups and cancellation, `Clone`, constrained decoding, positive
   thinking budgets, repetition penalty / no-repeat n-gram / suppress tokens per message, benchmark info, executor
   stats in end-of-turn messages, `conversation_test.cc` port

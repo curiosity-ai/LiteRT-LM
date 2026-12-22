@@ -2,11 +2,11 @@
 // configs and CreateGemma3DataProcessorConfig / CreateGemma4DataProcessorConfig (model_data_processor_factory_common.cc),
 // for text prompts.
 //
-// Port note: image / audio prompts (ProcessMultimodalPrompt with the image and audio preprocessors), tool-call parsing,
-// Python-style tool formatting (FormatToolAsPython / FormatValueAsPython) and the LLGuidance tool-call constraints are
-// not ported yet; they fail with Unimplemented.
+// Port note: image / audio prompts (ProcessMultimodalPrompt with the image and audio preprocessors) and the LLGuidance
+// tool-call constraints are not ported yet; media prompts fail with Unimplemented.
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using LiteRT.LM.Components.ToolUse;
 using Litert.Lm.Proto;
 using LiteRT.LM.Engine;
 
@@ -17,6 +17,9 @@ public sealed class Gemma3DataProcessorConfig : DataProcessorConfig
 {
     public string CodeFenceStart { get; set; } = "```tool_code\n";
     public string CodeFenceEnd { get; set; } = "\n```";
+    public string SyntaxType { get; set; } = "python";
+    public bool EscapeFenceStrings { get; set; } = true;
+    public string ToolCodeRegex { get; set; } = @"print\((?:default_api\.)?(.+\(.*\))\)";
 }
 
 /// <summary>Gemma4DataProcessorConfig (the text-relevant fields).</summary>
@@ -26,6 +29,12 @@ public sealed class Gemma4DataProcessorConfig : DataProcessorConfig
     public string CodeFenceEnd { get; set; } = "<tool_call|>";
     public string ChannelStart { get; set; } = "";
     public string ChannelEnd { get; set; } = "";
+    public string OpenQuote { get; set; } = "<|\"|>";
+    public string CloseQuote { get; set; } = "<|\"|>";
+    public string FunctionResponseStart { get; set; } = "<|tool_response>";
+    public string SyntaxType { get; set; } = "fc";
+    public bool EscapeFenceStrings { get; set; } = true;
+    public string ToolCodeRegex { get; set; } = "";
 }
 
 /// <summary>Shared text paths of the Gemma processors.</summary>
@@ -64,12 +73,7 @@ internal static class GemmaText
         return prompt.Length == 0 ? [] : [prompt];
     }
 
-    /// <summary>ResponseTextToMessage without tool-call parsing.</summary>
-    public static JsonObject ResponseTextToMessage(string text, JsonPreface? preface)
-    {
-        if (preface?.Tools is JsonArray { Count: > 0 }) throw LiteRtLmException.Unimplemented("Tool-call parsing is not ported yet.");
-        return DataUtils.TextMessage(text);
-    }
+    public static bool IsToolMessage(JsonObject message) => message["role"] is JsonValue r && r.TryGetValue(out string? role) && role == "tool";
 }
 
 /// <summary>Gemma3DataProcessor (Gemma 3 and 3n), text prompts.</summary>
@@ -89,26 +93,50 @@ public sealed class Gemma3DataProcessor : ModelDataProcessor
     public override string CodeFenceEnd => _config.CodeFenceEnd;
     public override bool PushDummyUserMessageToPreface() => true;
 
+    private static string FormatToolResponse(JsonNode? toolResponse)
+    {
+        if (toolResponse is JsonObject o)
+        {
+            if (o.ContainsKey("tool_response")) return PythonToolFormat.FormatValueAsPython(o["tool_response"]);
+            if (o.ContainsKey("response")) return PythonToolFormat.FormatValueAsPython(o["response"]);
+        }
+        return PythonToolFormat.FormatValueAsPython(toolResponse);
+    }
+
     public override JsonObject MessageToTemplateInput(JsonObject message)
     {
         bool hasToolCalls = message["tool_calls"] is JsonArray;
-        bool isTool = message["role"] is JsonValue r && r.TryGetValue(out string? role) && role == "tool";
+        bool isTool = GemmaText.IsToolMessage(message);
         if (!hasToolCalls && !isTool) return base.MessageToTemplateInput(message);
-        throw LiteRtLmException.Unimplemented("Gemma 3 tool calls and tool responses (Python formatting) are not ported yet.");
+        var input = new JsonObject();
+        if (message.ContainsKey("role")) input["role"] = message["role"]?.DeepClone();
+        if (message.ContainsKey("content"))
+        {
+            var content = message["content"];
+            if (isTool && content is JsonArray items)
+            {
+                var arr = new JsonArray();
+                foreach (var item in items) arr.Add(new JsonObject { ["type"] = "text", ["text"] = FormatToolResponse(item) });
+                input["content"] = arr;
+            }
+            else if (isTool && content is JsonObject)
+                input["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = FormatToolResponse(content) });
+            else input["content"] = DataUtils.NormalizeContent(content);
+        }
+        if (message.ContainsKey("tool_calls"))
+            input["tool_calls"] = PythonToolFormat.FormatToolCalls(message["tool_calls"], PythonToolFormat.FormatValueAsPython);
+        return input;
     }
 
-    public override JsonNode? FormatTools(JsonNode? tools)
-    {
-        // FormatToolsArray(FormatToolAsPython): an empty array stays empty.
-        if (tools is JsonArray { Count: 0 }) return new JsonArray();
-        throw LiteRtLmException.Unimplemented("Gemma 3 tool formatting (FormatToolAsPython) is not ported yet.");
-    }
+    public override JsonNode? FormatTools(JsonNode? tools) => PythonToolFormat.FormatToolsArray(tools, PythonToolFormat.FormatToolAsPython);
 
     public override List<string> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
         GemmaText.ProcessTextPrompt(renderedTemplatePrompt, messages, Delimiter);
 
     public override JsonObject ToMessage(Responses responses, DataProcessorArguments args) =>
-        GemmaText.ResponseTextToMessage(responses.Texts[0], _preface);
+        DataUtils.ResponseTextToMessage(responses.Texts[0], _preface, _config.CodeFenceStart, _config.CodeFenceEnd,
+            ToolCallParsing.GetSyntaxType(_config.SyntaxType),
+            new ParserOptions { EscapeFenceStrings = _config.EscapeFenceStrings, ToolCodeRegex = _config.ToolCodeRegex, ReturnErrorOnParseFailure = ReturnErrorOnParseFailure });
 
     /// <summary>CreateGemma3DataProcessorConfig: the image / audio tokens it reads only matter for media prompts.</summary>
     public static Gemma3DataProcessorConfig CreateConfig(LlmModelType modelType) => new();
@@ -134,7 +162,9 @@ public sealed class Gemma4DataProcessor : ModelDataProcessor
         GemmaText.ProcessTextPrompt(renderedTemplatePrompt, messages, Delimiter);
 
     public override JsonObject ToMessage(Responses responses, DataProcessorArguments args) =>
-        GemmaText.ResponseTextToMessage(responses.Texts[0], _preface);
+        DataUtils.ResponseTextToMessage(responses.Texts[0], _preface, _config.CodeFenceStart, _config.CodeFenceEnd,
+            ToolCallParsing.GetSyntaxType(_config.SyntaxType),
+            new ParserOptions { EscapeFenceStrings = _config.EscapeFenceStrings, ToolCodeRegex = _config.ToolCodeRegex, ReturnErrorOnParseFailure = ReturnErrorOnParseFailure });
 
     /// <summary>CreateGemma4DataProcessorConfig.</summary>
     public static Gemma4DataProcessorConfig CreateConfig(LlmModelType modelType, IReadOnlyList<Channel> channels)

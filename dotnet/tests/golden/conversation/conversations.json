@@ -156,6 +156,644 @@
    ]
   },
   {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tools",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What about London?"
+     },
+     "rendered": "What about London?",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ClOClOranathranathranathranathranathranathranathranathranathranath"
+       }
+      ]
+     },
+     "token_count": 17
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "rendered": "Thanks",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " absen absen absen absen absen absen absen absen absen 酒 酒 酒"
+       }
+      ]
+     },
+     "token_count": 30
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tool_history",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "And tomorrow?"
+     },
+     "rendered": "How is the weather in Paris?And tomorrow?",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " laun trader trader trader trader trader trader trader trader trader trader trader"
+       }
+      ]
+     },
+     "token_count": 23
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "How is the weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "location": "Paris",
+         "days": 2
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_response",
+       "tool_response": {
+        "location": "Paris",
+        "temperature": 20.5,
+        "weather": "Sunny"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tool_response_turn",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather in Rome?"
+     },
+     "rendered": "Weather in Rome?",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "пущенпущенпущенпущен溲溲 morphologies morphologies morphologies Solana Solana Solana"
+       }
+      ]
+     },
+     "token_count": 17
+    },
+    {
+     "message": {
+      "role": "tool",
+      "content": [
+       {
+        "type": "tool_response",
+        "tool_response": {
+         "location": "Rome",
+         "weather": "Rain"
+        }
+       }
+      ]
+     },
+     "rendered": "",
+     "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: No token IDs found in preprocessed_contents."
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tools@google-gemma-3n-e2b-it-tools.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What about London?"
+     },
+     "rendered": "<start_of_turn>system\n{'type': 'function', 'function': {'name': 'get_weather', 'description': 'Gets weather information.', 'parameters': {'type': 'object', 'properties': {'location': {'type': 'string', 'description': 'Weather location.'}, 'days': {'type': 'integer'}}, 'required': ['location']}}}\n\n<end_of_turn>\n<start_of_turn>user\nWhat about London?<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " parseፈለፈለፈለፈለፈለፈለፈለፈለፈለፈለፈለ"
+       }
+      ]
+     },
+     "token_count": 102
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "rendered": "<start_of_turn>user\nThanks<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " parse parse parse parse parse parse parse parse parse parse transferable transferable"
+       }
+      ]
+     },
+     "token_count": 123
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-3n-e2b-it-tools.jinja"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tool_history@google-gemma-3n-e2b-it-tools.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "And tomorrow?"
+     },
+     "error": "litert_lm_conversation_render_message_to_string failed with status INTERNAL (13): INTERNAL: Failed to apply template: invalid operation: tried to use + operator on unsupported types string and number (in template:67)"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-3n-e2b-it-tools.jinja",
+   "messages": [
+    {
+     "role": "user",
+     "content": "How is the weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "location": "Paris",
+         "days": 2
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_response",
+       "tool_response": {
+        "location": "Paris",
+        "temperature": 20.5,
+        "weather": "Sunny"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tool_response_turn@google-gemma-3n-e2b-it-tools.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather in Rome?"
+     },
+     "rendered": "<start_of_turn>system\n{'type': 'function', 'function': {'name': 'get_weather', 'description': 'Gets weather information.', 'parameters': {'type': 'object', 'properties': {'location': {'type': 'string', 'description': 'Weather location.'}, 'days': {'type': 'integer'}}, 'required': ['location']}}}\n\n<end_of_turn>\n<start_of_turn>user\nWeather in Rome?<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " parseፈለፈለፈለፈለፈለፈለፈለፈለፈለፈለፈለ"
+       }
+      ]
+     },
+     "token_count": 102
+    },
+    {
+     "message": {
+      "role": "tool",
+      "content": [
+       {
+        "type": "tool_response",
+        "tool_response": {
+         "location": "Rome",
+         "weather": "Rain"
+        }
+       }
+      ]
+     },
+     "rendered": "<start_of_turn>user\n```tool_outputs\n\n```<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "𒌶𒌶𒌶𒌶𒌶𒌶𒌶𒌶𒌶𒌶𒌶𒌶"
+       }
+      ]
+     },
+     "token_count": 128
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-3n-e2b-it-tools.jinja"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tools@google-gemma-4-multi-prefill.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What about London?"
+     },
+     "rendered": "<|turn>system\n<|tool>declaration:get_weather{description:<|\"|>Gets weather information.<|\"|>,parameters:{properties:{days:{type:<|\"|>INTEGER<|\"|>},location:{description:<|\"|>Weather location.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>location<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nWhat about London?<turn|>\n<|turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "campaigncampaigncampaigncampaigncampaigncampaigncampaigncampaigncampaigncampaigncampaigncampaign"
+       }
+      ]
+     },
+     "token_count": 120
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "rendered": "<|turn>user\nThanks<turn|>\n<|turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Not enough space left in the context window for the input: 120 tokens in the context + 17 input tokens >= 128 max number of tokens. [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-4-multi-prefill.jinja"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tool_history@google-gemma-4-multi-prefill.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "And tomorrow?"
+     },
+     "rendered": "<|turn>system\n<|tool>declaration:get_weather{description:<|\"|>Gets weather information.<|\"|>,parameters:{properties:{days:{type:<|\"|>INTEGER<|\"|>},location:{description:<|\"|>Weather location.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>location<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nHow is the weather in Paris?<turn|>\n<|turn>model\n<|tool_call>call:get_weather{days:2,location:<|\"|>Paris<|\"|>}<tool_call|><|tool_response><|turn>user\nAnd tomorrow?<turn|>\n<|turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Input token ids are too long. Exceeding the maximum number of tokens allowed: 163 >= 128 [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-4-multi-prefill.jinja",
+   "messages": [
+    {
+     "role": "user",
+     "content": "How is the weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "location": "Paris",
+         "days": 2
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_response",
+       "tool_response": {
+        "location": "Paris",
+        "temperature": 20.5,
+        "weather": "Sunny"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tool_response_turn@google-gemma-4-multi-prefill.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather in Rome?"
+     },
+     "rendered": "<|turn>system\n<|tool>declaration:get_weather{description:<|\"|>Gets weather information.<|\"|>,parameters:{properties:{days:{type:<|\"|>INTEGER<|\"|>},location:{description:<|\"|>Weather location.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>location<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nWeather in Rome?<turn|>\n<|turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "campaigncampaigncampaigncampaigncampaigncampaigncampaigncampaigncampaigncampaigncampaigncampaign"
+       }
+      ]
+     },
+     "token_count": 120
+    },
+    {
+     "message": {
+      "role": "tool",
+      "content": [
+       {
+        "type": "tool_response",
+        "tool_response": {
+         "location": "Rome",
+         "weather": "Rain"
+        }
+       }
+      ]
+     },
+     "rendered": "",
+     "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: No token IDs found in preprocessed_contents."
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-4-multi-prefill.jinja"
+  },
+  {
    "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
    "name": "three_turns",
    "max_num_tokens": 256,
@@ -265,6 +903,617 @@
      "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (141). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
     }
    ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "tools",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What about London?"
+     },
+     "rendered": "<｜User｜>What about London?<｜Assistant｜><think>\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " trên trênвали prio(\"^สะ trên trên"
+       }
+      ]
+     },
+     "token_count": 21
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "rendered": "<｜User｜>Thanks<｜Assistant｜><think>\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (139). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "tool_history",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "And tomorrow?"
+     },
+     "rendered": "<｜User｜>How is the weather in Paris?<｜Assistant｜><think>\n<｜User｜>And tomorrow?<｜Assistant｜><think>\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " Xia排 אותה אותה אותהพิมพ Resort אותה.contentType-symbol"
+       }
+      ]
+     },
+     "token_count": 31
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "How is the weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "location": "Paris",
+         "days": 2
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_response",
+       "tool_response": {
+        "location": "Paris",
+        "temperature": 20.5,
+        "weather": "Sunny"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "tool_response_turn",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather in Rome?"
+     },
+     "rendered": "<｜User｜>Weather in Rome?<｜Assistant｜><think>\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " амер的危害oric אותה אותה אותה生活"
+       }
+      ]
+     },
+     "token_count": 21
+    },
+    {
+     "message": {
+      "role": "tool",
+      "content": [
+       {
+        "type": "tool_response",
+        "tool_response": {
+         "location": "Rome",
+         "weather": "Rain"
+        }
+       }
+      ]
+     },
+     "rendered": "<｜Assistant｜><think>\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (139). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "tools@google-gemma-3n-e2b-it-tools.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What about London?"
+     },
+     "rendered": "<start_of_turn>system\n{'type': 'function', 'function': {'name': 'get_weather', 'description': 'Gets weather information.', 'parameters': {'type': 'object', 'properties': {'location': {'type': 'string', 'description': 'Weather location.'}, 'days': {'type': 'integer'}}, 'required': ['location']}}}\n\n<end_of_turn>\n<start_of_turn>user\nWhat about London?<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ocopocop"
+       }
+      ]
+     },
+     "token_count": 118
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "rendered": "<start_of_turn>user\nThanks<end_of_turn>\n<start_of_turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (42). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-3n-e2b-it-tools.jinja"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "tool_history@google-gemma-3n-e2b-it-tools.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "And tomorrow?"
+     },
+     "error": "litert_lm_conversation_render_message_to_string failed with status INTERNAL (13): INTERNAL: Failed to apply template: invalid operation: tried to use + operator on unsupported types string and number (in template:67)"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-3n-e2b-it-tools.jinja",
+   "messages": [
+    {
+     "role": "user",
+     "content": "How is the weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "location": "Paris",
+         "days": 2
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_response",
+       "tool_response": {
+        "location": "Paris",
+        "temperature": 20.5,
+        "weather": "Sunny"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "tool_response_turn@google-gemma-3n-e2b-it-tools.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather in Rome?"
+     },
+     "rendered": "<start_of_turn>system\n{'type': 'function', 'function': {'name': 'get_weather', 'description': 'Gets weather information.', 'parameters': {'type': 'object', 'properties': {'location': {'type': 'string', 'description': 'Weather location.'}, 'days': {'type': 'integer'}}, 'required': ['location']}}}\n\n<end_of_turn>\n<start_of_turn>user\nWeather in Rome?<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ocopocopminate stimuli_CONF"
+       }
+      ]
+     },
+     "token_count": 118
+    },
+    {
+     "message": {
+      "role": "tool",
+      "content": [
+       {
+        "type": "tool_response",
+        "tool_response": {
+         "location": "Rome",
+         "weather": "Rain"
+        }
+       }
+      ]
+     },
+     "rendered": "<start_of_turn>user\n```tool_outputs\n\n```<end_of_turn>\n<start_of_turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (42). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-3n-e2b-it-tools.jinja"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "tools@google-gemma-4-multi-prefill.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What about London?"
+     },
+     "rendered": "<|turn>system\n<|tool>declaration:get_weather{description:<|\"|>Gets weather information.<|\"|>,parameters:{properties:{days:{type:<|\"|>INTEGER<|\"|>},location:{description:<|\"|>Weather location.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>location<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nWhat about London?<turn|>\n<|turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " opened opened opened opened opened opened opened"
+       }
+      ]
+     },
+     "token_count": 129
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "rendered": "<|turn>user\nThanks<turn|>\n<|turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (31). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-4-multi-prefill.jinja"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "tool_history@google-gemma-4-multi-prefill.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "And tomorrow?"
+     },
+     "rendered": "<|turn>system\n<|tool>declaration:get_weather{description:<|\"|>Gets weather information.<|\"|>,parameters:{properties:{days:{type:<|\"|>INTEGER<|\"|>},location:{description:<|\"|>Weather location.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>location<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nHow is the weather in Paris?<turn|>\n<|turn>model\n<|tool_call>call:get_weather{days:2,location:<|\"|>Paris<|\"|>}<tool_call|><|tool_response><|turn>user\nAnd tomorrow?<turn|>\n<|turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Input token ids are too long. Exceeding the maximum number of tokens allowed: 169 >= 160 [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-4-multi-prefill.jinja",
+   "messages": [
+    {
+     "role": "user",
+     "content": "How is the weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "location": "Paris",
+         "days": 2
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_response",
+       "tool_response": {
+        "location": "Paris",
+        "temperature": 20.5,
+        "weather": "Sunny"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "tool_response_turn@google-gemma-4-multi-prefill.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather in Rome?"
+     },
+     "rendered": "<|turn>system\n<|tool>declaration:get_weather{description:<|\"|>Gets weather information.<|\"|>,parameters:{properties:{days:{type:<|\"|>INTEGER<|\"|>},location:{description:<|\"|>Weather location.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>location<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nWeather in Rome?<turn|>\n<|turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " opened opened opened opened opened opened opened opened opened opened opened opened"
+       }
+      ]
+     },
+     "token_count": 129
+    },
+    {
+     "message": {
+      "role": "tool",
+      "content": [
+       {
+        "type": "tool_response",
+        "tool_response": {
+         "location": "Rome",
+         "weather": "Rain"
+        }
+       }
+      ]
+     },
+     "rendered": "",
+     "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: No token IDs found in preprocessed_contents."
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-4-multi-prefill.jinja"
   },
   {
    "model": "runtime/testdata/fake_gemma4.litertlm",
@@ -378,6 +1627,617 @@
    ]
   },
   {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tools",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What about London?"
+     },
+     "rendered": "What about London?",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "REST-...spiele存档 carv Bongję schrift وحد প্রশ্নোত্তর xửútbol"
+       }
+      ]
+     },
+     "token_count": 17
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "rendered": "Thanks",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (143). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tool_history",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "And tomorrow?"
+     },
+     "rendered": "How is the weather in Paris?And tomorrow?",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "護 plunged護 пой samping samping護 plunged традиͤ тради samping"
+       }
+      ]
+     },
+     "token_count": 23
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "How is the weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "location": "Paris",
+         "days": 2
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_response",
+       "tool_response": {
+        "location": "Paris",
+        "temperature": 20.5,
+        "weather": "Sunny"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tool_response_turn",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather in Rome?"
+     },
+     "rendered": "Weather in Rome?",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " produto</caption></caption> polic{\\'Link विकिरण接觸证券投资基金业协会したದಯ证券投资基金业协会"
+       }
+      ]
+     },
+     "token_count": 17
+    },
+    {
+     "message": {
+      "role": "tool",
+      "content": [
+       {
+        "type": "tool_response",
+        "tool_response": {
+         "location": "Rome",
+         "weather": "Rain"
+        }
+       }
+      ]
+     },
+     "rendered": "",
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Session is not prefilled yet."
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tools@google-gemma-3n-e2b-it-tools.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What about London?"
+     },
+     "rendered": "<start_of_turn>system\n{'type': 'function', 'function': {'name': 'get_weather', 'description': 'Gets weather information.', 'parameters': {'type': 'object', 'properties': {'location': {'type': 'string', 'description': 'Weather location.'}, 'days': {'type': 'integer'}}, 'required': ['location']}}}\n\n<end_of_turn>\n<start_of_turn>user\nWhat about London?<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " Listo Listo Listo Listo maîtr maîtr maîtr maîtr maîtr maîtr maîtr maîtr"
+       }
+      ]
+     },
+     "token_count": 102
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "rendered": "<start_of_turn>user\nThanks<end_of_turn>\n<start_of_turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (58). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-3n-e2b-it-tools.jinja"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tool_history@google-gemma-3n-e2b-it-tools.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "And tomorrow?"
+     },
+     "error": "litert_lm_conversation_render_message_to_string failed with status INTERNAL (13): INTERNAL: Failed to apply template: invalid operation: tried to use + operator on unsupported types string and number (in template:67)"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-3n-e2b-it-tools.jinja",
+   "messages": [
+    {
+     "role": "user",
+     "content": "How is the weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "location": "Paris",
+         "days": 2
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_response",
+       "tool_response": {
+        "location": "Paris",
+        "temperature": 20.5,
+        "weather": "Sunny"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tool_response_turn@google-gemma-3n-e2b-it-tools.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather in Rome?"
+     },
+     "rendered": "<start_of_turn>system\n{'type': 'function', 'function': {'name': 'get_weather', 'description': 'Gets weather information.', 'parameters': {'type': 'object', 'properties': {'location': {'type': 'string', 'description': 'Weather location.'}, 'days': {'type': 'integer'}}, 'required': ['location']}}}\n\n<end_of_turn>\n<start_of_turn>user\nWeather in Rome?<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " Listo maîtr maîtr maîtr maîtr maîtr maîtr maîtr maîtr maîtr maîtr maîtr"
+       }
+      ]
+     },
+     "token_count": 102
+    },
+    {
+     "message": {
+      "role": "tool",
+      "content": [
+       {
+        "type": "tool_response",
+        "tool_response": {
+         "location": "Rome",
+         "weather": "Rain"
+        }
+       }
+      ]
+     },
+     "rendered": "<start_of_turn>user\n```tool_outputs\n\n```<end_of_turn>\n<start_of_turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (58). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-3n-e2b-it-tools.jinja"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tools@google-gemma-4-multi-prefill.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What about London?"
+     },
+     "rendered": "<|turn>system\n<|tool>declaration:get_weather{description:<|\"|>Gets weather information.<|\"|>,parameters:{properties:{days:{type:<|\"|>INTEGER<|\"|>},location:{description:<|\"|>Weather location.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>location<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nWhat about London?<turn|>\n<|turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "纪CHEMY纪 musicianడు chops chops chops chops chops chops chops"
+       }
+      ]
+     },
+     "token_count": 120
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "rendered": "<|turn>user\nThanks<turn|>\n<|turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (40). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-4-multi-prefill.jinja"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tool_history@google-gemma-4-multi-prefill.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "And tomorrow?"
+     },
+     "rendered": "<|turn>system\n<|tool>declaration:get_weather{description:<|\"|>Gets weather information.<|\"|>,parameters:{properties:{days:{type:<|\"|>INTEGER<|\"|>},location:{description:<|\"|>Weather location.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>location<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nHow is the weather in Paris?<turn|>\n<|turn>model\n<|tool_call>call:get_weather{days:2,location:<|\"|>Paris<|\"|>}<tool_call|><|tool_response><|turn>user\nAnd tomorrow?<turn|>\n<|turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Input token ids are too long. Exceeding the maximum number of tokens allowed: 163 >= 160 [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-4-multi-prefill.jinja",
+   "messages": [
+    {
+     "role": "user",
+     "content": "How is the weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "location": "Paris",
+         "days": 2
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_response",
+       "tool_response": {
+        "location": "Paris",
+        "temperature": 20.5,
+        "weather": "Sunny"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tool_response_turn@google-gemma-4-multi-prefill.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather in Rome?"
+     },
+     "rendered": "<|turn>system\n<|tool>declaration:get_weather{description:<|\"|>Gets weather information.<|\"|>,parameters:{properties:{days:{type:<|\"|>INTEGER<|\"|>},location:{description:<|\"|>Weather location.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>location<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nWeather in Rome?<turn|>\n<|turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "纪 millisecondsされていないされていない<unused462> insert IMM வேளா shutterolskaolskaolska"
+       }
+      ]
+     },
+     "token_count": 120
+    },
+    {
+     "message": {
+      "role": "tool",
+      "content": [
+       {
+        "type": "tool_response",
+        "tool_response": {
+         "location": "Rome",
+         "weather": "Rain"
+        }
+       }
+      ]
+     },
+     "rendered": "",
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Session is not prefilled yet."
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-4-multi-prefill.jinja"
+  },
+  {
    "model": "runtime/testdata/test_lm_no_model_type.litertlm",
    "name": "three_turns",
    "max_num_tokens": 256,
@@ -487,6 +2347,571 @@
      "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (136). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
     }
    ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tools",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What about London?"
+     },
+     "rendered": "<start_of_turn>user\nWhat about London?<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "гӀ menunggu<unused184><unused184> Listo)]), μυ μυ menungguয়োজনীয় Nxe Nxe"
+       }
+      ]
+     },
+     "token_count": 25
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "rendered": "<start_of_turn>user\nThanks<end_of_turn>\n<start_of_turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (135). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tool_history",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "And tomorrow?"
+     },
+     "error": "litert_lm_conversation_render_message_to_string failed with status INTERNAL (13): INTERNAL: Failed to apply template: invalid operation: Conversation roles must alternate user/assistant/user/assistant/... (in template:11)"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "How is the weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "location": "Paris",
+         "days": 2
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_response",
+       "tool_response": {
+        "location": "Paris",
+        "temperature": 20.5,
+        "weather": "Sunny"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tool_response_turn",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather in Rome?"
+     },
+     "rendered": "<start_of_turn>user\nWeather in Rome?<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "<unused184> республикиÉtÉt trenutعيਗੀardaANUластиاع ചോദ്യ"
+       }
+      ]
+     },
+     "token_count": 25
+    },
+    {
+     "message": {
+      "role": "tool",
+      "content": [
+       {
+        "type": "tool_response",
+        "tool_response": {
+         "location": "Rome",
+         "weather": "Rain"
+        }
+       }
+      ]
+     },
+     "error": "litert_lm_conversation_render_message_to_string failed with status INTERNAL (13): INTERNAL: Failed to apply template: invalid operation: Conversation roles must alternate user/assistant/user/assistant/... (in template:11)"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tools@google-gemma-3n-e2b-it-tools.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What about London?"
+     },
+     "rendered": "<start_of_turn>system\ndef get_weather(\n    location: str,\n    days: int | None = None,\n) -> dict:\n  \"\"\"Gets weather information.\n\n  Args:\n    location: Weather location.\n    days  \"\"\"\n\n<end_of_turn>\n<start_of_turn>user\nWhat about London?<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " Listo Listo Listo Listo Listo Listo Listo ;- Listo Listo Listo Listo"
+       }
+      ]
+     },
+     "token_count": 80
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "rendered": "<start_of_turn>user\nThanks<end_of_turn>\n<start_of_turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (80). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-3n-e2b-it-tools.jinja"
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tool_history@google-gemma-3n-e2b-it-tools.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "And tomorrow?"
+     },
+     "rendered": "<start_of_turn>system\ndef get_weather(\n    location: str,\n    days: int | None = None,\n) -> dict:\n  \"\"\"Gets weather information.\n\n  Args:\n    location: Weather location.\n    days  \"\"\"\n\n<end_of_turn>\n<start_of_turn>user\nHow is the weather in Paris?<end_of_turn>\n<start_of_turn>model\n```tool_code\nget_weather(location=\"Paris\", days=2)\n```<end_of_turn>\n<start_of_turn>user\n```tool_outputs\n{\"location\": \"Paris\", \"temperature\": 20.5, \"weather\": \"Sunny\"}\n```<end_of_turn>\n<start_of_turn>user\nAnd tomorrow?<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " Listo Listo Listo Listo Listo Listo Listo Listo Listo Listo Listo Listo"
+       }
+      ]
+     },
+     "token_count": 148
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-3n-e2b-it-tools.jinja",
+   "messages": [
+    {
+     "role": "user",
+     "content": "How is the weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "location": "Paris",
+         "days": 2
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_response",
+       "tool_response": {
+        "location": "Paris",
+        "temperature": 20.5,
+        "weather": "Sunny"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tool_response_turn@google-gemma-3n-e2b-it-tools.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather in Rome?"
+     },
+     "rendered": "<start_of_turn>system\ndef get_weather(\n    location: str,\n    days: int | None = None,\n) -> dict:\n  \"\"\"Gets weather information.\n\n  Args:\n    location: Weather location.\n    days  \"\"\"\n\n<end_of_turn>\n<start_of_turn>user\nWeather in Rome?<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " Listo Listo Listo Listo Listo Listo Listo Listo Listo Listo Listo Listo"
+       }
+      ]
+     },
+     "token_count": 80
+    },
+    {
+     "message": {
+      "role": "tool",
+      "content": [
+       {
+        "type": "tool_response",
+        "tool_response": {
+         "location": "Rome",
+         "weather": "Rain"
+        }
+       }
+      ]
+     },
+     "rendered": "<start_of_turn>user\n```tool_outputs\n{\"location\": \"Rome\", \"weather\": \"Rain\"}\n```<end_of_turn>\n<start_of_turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (80). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-3n-e2b-it-tools.jinja"
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tools@google-gemma-4-multi-prefill.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What about London?"
+     },
+     "error": "litert_lm_conversation_render_message_to_string failed with status INTERNAL (13): INTERNAL: Failed to apply template: undefined value (in template:60)"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-4-multi-prefill.jinja"
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tool_history@google-gemma-4-multi-prefill.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "And tomorrow?"
+     },
+     "error": "litert_lm_conversation_render_message_to_string failed with status INTERNAL (13): INTERNAL: Failed to apply template: undefined value (in template:60)"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-4-multi-prefill.jinja",
+   "messages": [
+    {
+     "role": "user",
+     "content": "How is the weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "location": "Paris",
+         "days": 2
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "type": "tool_response",
+       "tool_response": {
+        "location": "Paris",
+        "temperature": 20.5,
+        "weather": "Sunny"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tool_response_turn@google-gemma-4-multi-prefill.jinja",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather in Rome?"
+     },
+     "error": "litert_lm_conversation_render_message_to_string failed with status INTERNAL (13): INTERNAL: Failed to apply template: undefined value (in template:60)"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    }
+   ],
+   "chat_template": "runtime/components/testdata/google-gemma-4-multi-prefill.jinja"
   }
  ]
 }

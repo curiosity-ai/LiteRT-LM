@@ -2,6 +2,7 @@
 // recorded by tools/golden/make_conversation_golden.py: per turn, the rendered prompt, the greedy reply and the number
 // of tokens in the session afterwards.
 using System.Text.Json.Nodes;
+using LiteRT.LM.Components;
 using LiteRT.LM.Conversation;
 using LiteRT.LM.Engine;
 using Litert.Lm.Proto;
@@ -33,8 +34,14 @@ public sealed class ConversationGoldenTests
             SamplerParams = new SamplerParameters { Type = SamplerParameters.Types.Type.TopP, K = 1, P = 0.95f, Temperature = 1.0f, Seed = 0 },
         };
         var config = new ConversationConfig { SessionConfig = sessionConfig };
-        if (c["system"] is JsonValue sys)
-            config.Preface = new JsonPreface { Messages = new JsonArray(new JsonObject { ["role"] = "system", ["content"] = (string)sys! }) };
+        var prefaceMessages = new JsonArray();
+        if (c["system"] is JsonValue sys) prefaceMessages.Add(new JsonObject { ["role"] = "system", ["content"] = (string)sys! });
+        if (c["messages"] is JsonArray history)
+            foreach (var m in history) prefaceMessages.Add(m!.DeepClone());
+        if (prefaceMessages.Count > 0 || c["tools"] is JsonArray)
+            config.Preface = new JsonPreface { Messages = prefaceMessages.Count > 0 ? prefaceMessages : null, Tools = c["tools"]?.DeepClone() };
+        if (c["chat_template"] is JsonValue tpl)
+            config.OverwritePromptTemplate = new PromptTemplate(File.ReadAllText(Path.Combine(TestData.Root, (string)tpl!)));
 
         if (c["create_error"] is JsonValue)
         {
@@ -57,14 +64,21 @@ public sealed class ConversationGoldenTests
         {
             var turn = (JsonObject)t!;
             var message = (JsonObject)turn["message"]!.DeepClone();
+            if (turn["rendered"] is null)
+            {
+                AssertUpstreamError((string)turn["error"]!, Assert.ThrowsAny<LiteRtLmException>(() => conversation.RenderMessageIntoString(message)));
+                break;
+            }
             Assert.Equal((string)turn["rendered"]!, conversation.RenderMessageIntoString(message));
             if (turn["error"] is JsonValue err)
             {
-                var e = Assert.ThrowsAny<LiteRtLmException>(() => conversation.SendMessage(message, new OptionalArgs { MaxOutputTokens = maxOutput, ExtraContext = [] }));
-                Assert.Equal(StatusCode.ResourceExhausted, e.Code);
-                Assert.Contains("RESOURCE_EXHAUSTED: " + e.Message, (string)err!);
-                // The failed turn is not part of the history.
-                Assert.Equal(conversation.History.Count, ((JsonArray)c["turns"]!).IndexOf(t) * 2);
+                int historyBefore = conversation.History.Count;
+                AssertUpstreamError((string)err!, Assert.ThrowsAny<LiteRtLmException>(() =>
+                    conversation.SendMessage(message, new OptionalArgs { MaxOutputTokens = maxOutput, ExtraContext = [] })));
+                // A turn whose input did not fit the context window is not part of the history; after any other error
+                // upstream keeps the message.
+                bool contextFull = ((string)err!).Contains("ContextLimitReached", StringComparison.Ordinal);
+                Assert.Equal(historyBefore + (contextFull ? 0 : 1), conversation.History.Count);
                 break;
             }
             var before = engine.Executor.ProcessedTokens.GetCopyOfTokens()[0];
@@ -77,13 +91,25 @@ public sealed class ConversationGoldenTests
             {
                 int[] bos = before.Length == 0 && conversation.Session.Config.StartTokenId >= 0 ? [conversation.Session.Config.StartTokenId] : [];
                 int[] context = [.. bos, .. before, .. engine.Tokenizer.TextToTokenIds(rendered)];
-                AssertGreedyDivergesAtNearTie(Path.Combine(TestData.Root, (string)c["model"]!), (int)c["max_num_tokens"]!, engine.Tokenizer, context,
-                    TextOf(turn["reply"]!), TextOf(reply), maxOutput);
+                string model = (string)c["model"]!;
+                AssertGreedyDivergesAtNearTie(Path.Combine(TestData.Root, model), (int)c["max_num_tokens"]!, engine.Tokenizer, context,
+                    TextOf(turn["reply"]!), TextOf(reply), maxOutput,
+                    model.Contains("/test_lm", StringComparison.Ordinal) ? CompositeNearTieTolerance : NearTieTolerance);
                 // The rest of the conversation continues from a different reply.
                 break;
             }
             Assert.Equal((int)turn["token_count"]!, conversation.GetTokenCount());
         }
+    }
+
+    /// <summary>Checks a port exception against the engine's error text ("... failed with status NAME (n): NAME: message").</summary>
+    private static void AssertUpstreamError(string upstream, LiteRtLmException e)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(upstream, @"status (\w+) \(\d+\): ");
+        Assert.True(m.Success, upstream);
+        string name = m.Groups[1].Value;
+        Assert.Equal(name.Replace("_", ""), e.Code.ToString(), ignoreCase: true);
+        Assert.Contains(name + ": " + e.Message, upstream);
     }
 
     private static string TextOf(JsonNode reply) =>
@@ -93,10 +119,15 @@ public sealed class ConversationGoldenTests
     /// (see SessionGoldenTests).</summary>
     private const double NearTieTolerance = 5e-3;
 
+    /// <summary>The test_lm models use odml.rms_norm composites, which upstream's XNNPACK delegate lowers to its own
+    /// ops while the port runs the composite's decomposition (to-do.md); on a 90-token prompt their logits differ from
+    /// the XNNPACK interpreter's by up to 1.4e-2.</summary>
+    private const double CompositeNearTieTolerance = 2e-2;
+
     /// <summary>Where a greedy reply differs, replays the decode from the same context with the executor and requires
-    /// that the engine's token at the first difference was within <see cref="NearTieTolerance"/> of the port's.</summary>
+    /// that the engine's token at the first difference was within <paramref name="tolerance"/> of the port's.</summary>
     private static void AssertGreedyDivergesAtNearTie(string model, int maxNumTokens, Tokenizer.Tokenizer tok, int[] context, string expected, string actual,
-        int maxOutputTokens)
+        int maxOutputTokens, double tolerance)
     {
         using var e = ExecutorTests.CreateExecutor(model, maxNumTokens: maxNumTokens);
         e.Prefill(context);
@@ -115,9 +146,9 @@ public sealed class ConversationGoldenTests
             }
             double best = double.PositiveInfinity;
             for (int t = 0; t < logits.Length; t++)
-                if (t != chosen && logits[chosen] - logits[t] <= NearTieTolerance && expected.StartsWith(Prefix([.. ids, t]), StringComparison.Ordinal))
+                if (t != chosen && logits[chosen] - logits[t] <= tolerance && expected.StartsWith(Prefix([.. ids, t]), StringComparison.Ordinal))
                     best = Math.Min(best, logits[chosen] - logits[t]);
-            Assert.True(best <= NearTieTolerance,
+            Assert.True(best <= tolerance,
                 $"step {step}: the engine's reply \"{expected}\" and the port's \"{actual}\" differ at a choice that is no near-tie.");
             return;
         }

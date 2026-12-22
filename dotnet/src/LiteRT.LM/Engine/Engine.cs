@@ -188,12 +188,12 @@ public sealed class Session
         bool isFirstTurn = _state == SessionState.Fresh;
         var type = Config.ApplyPromptTemplateInSession ? (isFirstTurn || _state == SessionState.Decoded ? ContentType.First : ContentType.Middle) : ContentType.NA;
         var ids = PreprocessContents(ApplyPromptTemplates(contents, type, isFirstTurn));
-        if (ids.Length > 0)
-        {
-            Tasks.Prefill(_engine.Executor, ids);
-            _lastPrefillTokenId = ids[^1];
-        }
+        // SessionAdvanced marks the session prefilled when it queues the task; the execution manager
+        // (ProcessAndCombineContents) then fails a prefill without any token.
         _state = SessionState.Prefilled;
+        if (ids.Length == 0) throw LiteRtLmException.InvalidArgument("No token IDs found in preprocessed_contents.");
+        Tasks.Prefill(_engine.Executor, ids);
+        _lastPrefillTokenId = ids[^1];
     }
 
     public void RunPrefill(string text) => RunPrefill([text]);

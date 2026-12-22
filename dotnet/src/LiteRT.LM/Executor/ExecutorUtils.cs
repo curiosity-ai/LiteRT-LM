@@ -92,10 +92,13 @@ public static class ExecutorUtils
     }
 
     /// <summary>Port of <c>GetPrefillRunnerSetFromModel</c>: prefill signatures by their sequence length.</summary>
+    /// <summary>SortedPrefillSignatureMap: an absl::btree_map ordered by std::greater, i.e. the longest prefill first.</summary>
+    public static SortedDictionary<int, string> NewPrefillSignatureMap() => new(Comparer<int>.Create((a, b) => b.CompareTo(a)));
+
     public static SortedDictionary<int, string> GetPrefillRunnerSetFromModel(Model model, CompiledModel compiled, string signatureNameBase,
         string inputPositionsName, IReadOnlyCollection<string>? selectedSignatures = null)
     {
-        var set = new SortedDictionary<int, string>();
+        var set = NewPrefillSignatureMap();
         foreach (var sig in model.Signatures)
         {
             if (selectedSignatures is { Count: > 0 } && !selectedSignatures.Contains(sig.Key)) continue;
