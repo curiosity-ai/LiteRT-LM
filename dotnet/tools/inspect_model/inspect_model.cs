@@ -47,6 +47,31 @@ foreach (var (name, fb) in models)
         }
     Console.WriteLine("  ops: " + string.Join(", ", counts.Select(kv => $"{kv.Key} x{kv.Value}")));
     Console.WriteLine(missing.Count == 0 ? "  all ops resolve" : "  MISSING: " + string.Join(", ", missing));
+    if (args.Contains("--weights"))
+    {
+        var wt = new SortedDictionary<string, int>();
+        for (int g = 0; g < m.Subgraphs.Length; g++)
+        {
+            var sg = m.Subgraphs[g];
+            for (int oi = 0; oi < sg.Operators.Length; oi++)
+            {
+                var op = sg.Operators[oi];
+                var oc = m.OperatorCodes[(int)op.OpcodeIndex];
+                var bop = (LiteRT.Schema.Tflite.BuiltinOperator)Math.Max((int)oc.DeprecatedBuiltinCode, (int)oc.BuiltinCode);
+                var ins = op.Inputs;
+                for (int q = 0; q < ins.Length; q++)
+                {
+                    int ti = ins[q];
+                    if (ti < 0) continue;
+                    var t = sg.Tensors[ti];
+                    if (m.Buffers[(int)t.Buffer].Data.Length == 0) continue;
+                    string key = $"{bop} input {q}: {t.Type}" + (!t.Quantization.IsNull && t.Quantization.Scale.Length > 0 ? $" q(scales={t.Quantization.Scale.Length})" : "");
+                    wt[key] = wt.GetValueOrDefault(key) + 1;
+                }
+            }
+        }
+        foreach (var kv in wt) Console.WriteLine($"  const {kv.Key} x{kv.Value}");
+    }
     if (allocate)
     {
         using var interp = new InterpreterBuilder(fb, resolver).Build();

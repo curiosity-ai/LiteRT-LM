@@ -1,0 +1,230 @@
+// Port of the text path of runtime/core/engine_advanced_impl.cc and runtime/core/session_advanced.cc, with the
+// session utilities of runtime/core/session_utils.cc. Port note: upstream schedules prefill / decode tasks on an
+// execution manager and switches executor contexts between sessions; this port runs the tasks synchronously
+// and gives the most recently created session the executor (creating a session resets the context).
+using Litert.Lm.Proto;
+using LiteRT.LM.Components;
+using LiteRT.LM.Executor;
+using LiteRT.LM.Schema;
+using LiteRT.LM.Tokenizer;
+
+namespace LiteRT.LM.Engine;
+
+/// <summary>Port of <c>EngineSettings</c> (the CPU text settings).</summary>
+public sealed class EngineSettings
+{
+    public string ModelPath { get; set; } = "";
+    public Backend Backend { get; set; } = Backend.Cpu;
+    /// <summary>The context size; 0 uses the model's.</summary>
+    public int MaxNumTokens { get; set; }
+    public int NumThreads { get; set; } = -1;
+}
+
+/// <summary>Port of <c>Engine</c> (EngineAdvancedImpl): loads a .litertlm model and creates sessions.</summary>
+public sealed class Engine : IDisposable
+{
+    private readonly LlmLiteRtCompiledModelExecutor _executor;
+    private Session? _activeSession;
+
+    public Tokenizer.Tokenizer Tokenizer { get; }
+    public LlmMetadata? LlmMetadata { get; }
+    public EngineSettings Settings { get; }
+
+    private Engine(EngineSettings settings, Tokenizer.Tokenizer tokenizer, LlmMetadata? metadata, LlmLiteRtCompiledModelExecutor executor)
+    {
+        Settings = settings;
+        Tokenizer = tokenizer;
+        LlmMetadata = metadata;
+        _executor = executor;
+    }
+
+    /// <summary>Creates an engine from a .litertlm file (port of <c>EngineFactory::CreateDefault</c> on the CPU).</summary>
+    public static Engine Create(EngineSettings settings)
+    {
+        string path = settings.ModelPath;
+        using var header = LitertlmHeader.Read(path, new ReadHeaderOptions { Verify = true });
+        LlmMetadata? metadata = null;
+        var mdSection = header.Sections.FirstOrDefault(s => s.DataType == AnySectionDataType.LlmMetadataProto);
+        if (mdSection != null) metadata = LlmMetadata.Parser.ParseFrom(LitertlmReader.ReadSectionBytes(path, mdSection));
+        Tokenizer.Tokenizer tokenizer;
+        var sp = header.Sections.FirstOrDefault(s => s.DataType == AnySectionDataType.SpTokenizer);
+        if (sp != null) tokenizer = SentencePieceTokenizer.CreateFromBuffer(LitertlmReader.ReadSectionBytes(path, sp));
+        else if (header.Sections.Any(s => s.DataType == AnySectionDataType.HfTokenizerZlib))
+            throw LiteRtLmException.Unimplemented("HuggingFace tokenizers are not ported yet.");
+        else throw LiteRtLmException.NotFound("The model has no tokenizer.");
+        if (metadata != null) ResolveTokenStrings(metadata, tokenizer);
+        // The prefill / decode model: the TFLite section of model type tf_lite_prefill_decode (or the only one).
+        var models = header.Sections.Where(s => s.DataType == AnySectionDataType.TFLiteModel).ToList();
+        var main = models.FirstOrDefault(s => s.Items.TryGetValue("model_type", out var t) &&
+                       string.Equals(t as string, "tf_lite_prefill_decode", StringComparison.OrdinalIgnoreCase))
+                   ?? (models.Count == 1 ? models[0] : throw LiteRtLmException.NotFound("No prefill / decode model in the file."));
+        var model = LiteRT.Model.CreateFromFile(path, (long)main.BeginOffset, (long)main.Size);
+        int maxNumTokens = settings.MaxNumTokens;
+        if (maxNumTokens == 0 && metadata is { MaxNumTokens: > 0 }) maxNumTokens = metadata.MaxNumTokens;
+        var executor = LlmLiteRtCompiledModelExecutor.Create(
+            new LlmExecutorSettings { Backend = settings.Backend, MaxNumTokens = maxNumTokens, NumThreads = settings.NumThreads },
+            LiteRT.Environment.Create(), model);
+        return new Engine(settings, tokenizer, metadata, executor);
+    }
+
+    /// <summary>Port of the token-string resolution of <c>EngineSettings::MaybeUpdateAndValidate</c>.</summary>
+    private static void ResolveTokenStrings(LlmMetadata metadata, Tokenizer.Tokenizer tokenizer)
+    {
+        void Resolve(TokenUnion t)
+        {
+            if (!t.HasTokenStr) return;
+            t.TokenIds ??= new TokenIds();
+            try { t.TokenIds.Ids.Add(tokenizer.TokenToId(t.TokenStr)); }
+            catch (LiteRtLmException) { t.TokenIds.Ids.Add(tokenizer.TextToTokenIds(t.TokenStr)); }
+        }
+        foreach (var s in metadata.StopTokens) Resolve(s);
+        if (metadata.StartToken != null) Resolve(metadata.StartToken);
+    }
+
+    public LlmLiteRtCompiledModelExecutor Executor => _executor;
+
+    /// <summary>Port of <c>Engine::CreateSession</c>.</summary>
+    public Session CreateSession(SessionConfig? config = null)
+    {
+        config ??= SessionConfig.CreateDefault();
+        config.MaybeUpdateAndValidate(LlmMetadata);
+        _executor.Reset();
+        _executor.UpdateRuntimeConfig(new RuntimeConfig { SamplerParams = config.SamplerParams, OutputHeads = config.NumOutputCandidates });
+        _activeSession = new Session(this, config);
+        return _activeSession;
+    }
+
+    internal void EnsureActive(Session s)
+    {
+        if (!ReferenceEquals(_activeSession, s))
+            throw LiteRtLmException.FailedPrecondition("Only the most recently created session can run (context switching is not ported yet).");
+    }
+
+    public void Dispose() => _executor.Dispose();
+}
+
+/// <summary>Port of <c>SessionAdvanced</c> for text input.</summary>
+public sealed class Session
+{
+    private enum SessionState { Fresh, Prefilled, Decoded }
+
+    private readonly Engine _engine;
+    private readonly StopTokenDetector _stopTokenDetector;
+    private readonly RandomState _randomState;
+    private SessionState _state = SessionState.Fresh;
+    private int _lastPrefillTokenId = -1;
+
+    public SessionConfig Config { get; }
+
+    internal Session(Engine engine, SessionConfig config)
+    {
+        _engine = engine;
+        Config = config;
+        _stopTokenDetector = new StopTokenDetector(config.NumOutputCandidates);
+        foreach (var s in config.StopTokenIds) _stopTokenDetector.AddStopTokenSequence(s);
+        _randomState = RandomState.FromSeed(config.SamplerParams.Seed);
+    }
+
+    private enum ContentType { NA, First, Middle, Last }
+
+    private string BosString => Config.StartTokenId >= 0 ? _engine.Tokenizer.TokenIdsToText([Config.StartTokenId]) : "";
+
+    /// <summary>Port of <c>ApplyPromptTemplates</c> for text contents.</summary>
+    private List<string> ApplyPromptTemplates(IReadOnlyList<string> contents, ContentType type, bool isFirstTurn)
+    {
+        string bos = BosString;
+        var templated = new List<string>();
+        if (!Config.ApplyPromptTemplateInSession)
+        {
+            if (isFirstTurn && bos.Length > 0) templated.Add(bos);
+            templated.AddRange(contents);
+            return templated;
+        }
+        if (isFirstTurn && bos.Length > 0) templated.Add(bos);
+        string prefix = Config.PromptTemplates?.User?.Prefix ?? "";
+        string suffix = (Config.PromptTemplates?.User?.Suffix ?? "") + (Config.PromptTemplates?.Model?.Prefix ?? "");
+        for (int i = 0; i < contents.Count; i++)
+        {
+            string raw = contents[i];
+            if (bos.Length > 0 && raw.StartsWith(bos, StringComparison.Ordinal))
+                throw LiteRtLmException.InvalidArgument("Input contains bos control token. Control token should not be included in the input.");
+            string text = i == 0 && type == ContentType.First ? prefix + raw : type == ContentType.Last ? raw + suffix : raw;
+            if (text.Length > 0) templated.Add(text);
+        }
+        return templated;
+    }
+
+    /// <summary>Port of <c>PreprocessContents</c> / <c>StringToProcessedInputText</c>: text to token ids.</summary>
+    private int[] PreprocessContents(IReadOnlyList<string> contents)
+    {
+        string bos = BosString;
+        var ids = new List<int>();
+        foreach (var c in contents)
+        {
+            if (c.Length == 0) continue;
+            string text = c;
+            bool bosFound = bos.Length > 0 && text.StartsWith(bos, StringComparison.Ordinal);
+            if (bosFound) text = text[bos.Length..];
+            var t = _engine.Tokenizer.TextToTokenIds(text);
+            if (bosFound) ids.Add(Config.StartTokenId);
+            ids.AddRange(t);
+        }
+        return [.. ids];
+    }
+
+    /// <summary>Port of <c>RunPrefill</c>.</summary>
+    public void RunPrefill(IReadOnlyList<string> contents)
+    {
+        if (contents.Count == 0) throw LiteRtLmException.InvalidArgument("Input is empty.");
+        _engine.EnsureActive(this);
+        bool isFirstTurn = _state == SessionState.Fresh;
+        var type = Config.ApplyPromptTemplateInSession ? (isFirstTurn || _state == SessionState.Decoded ? ContentType.First : ContentType.Middle) : ContentType.NA;
+        var ids = PreprocessContents(ApplyPromptTemplates(contents, type, isFirstTurn));
+        if (ids.Length > 0)
+        {
+            Tasks.Prefill(_engine.Executor, ids);
+            _lastPrefillTokenId = ids[^1];
+        }
+        _state = SessionState.Prefilled;
+    }
+
+    public void RunPrefill(string text) => RunPrefill([text]);
+
+    /// <summary>Port of <c>RunDecode</c>: decodes until a stop token, the output budget or the context limit.</summary>
+    public Responses RunDecode(int? maxOutputTokens = null, Action<Responses>? onStep = null, CancellationToken cancellation = default)
+    {
+        _engine.EnsureActive(this);
+        if (_state != SessionState.Prefilled) throw LiteRtLmException.Internal("Session is not prefilled yet.");
+        if (Config.ApplyPromptTemplateInSession)
+        {
+            var suffix = PreprocessContents(ApplyPromptTemplates([""], ContentType.Last, isFirstTurn: false));
+            if (suffix.Length > 0) Tasks.Prefill(_engine.Executor, suffix);
+        }
+        _state = SessionState.Decoded;
+        _stopTokenDetector.ResetBatch();
+        var r = Tasks.Decode(_engine.Executor, _engine.Tokenizer, _stopTokenDetector, Config.NumOutputCandidates, _randomState,
+            maxOutputTokens ?? Config.MaxOutputTokens, onStep, cancellation);
+        return r;
+    }
+
+    /// <summary>Port of <c>RunTextScoring</c>: log-likelihoods of the target texts after the prefilled context.</summary>
+    public Responses RunTextScoring(IReadOnlyList<string> targetTexts, bool storeTokenLengths = false)
+    {
+        _engine.EnsureActive(this);
+        if (targetTexts.Count == 0) throw LiteRtLmException.InvalidArgument("Target text must not be empty.");
+        if (targetTexts.Count > 1)
+        {
+            if (Config.NumOutputCandidates != 1)
+                throw LiteRtLmException.InvalidArgument("Scoring several target texts requires num_output_candidates == 1.");
+            if (!targetTexts.All(t => _engine.Tokenizer.TextToTokenIds(t).Length == 1))
+                throw LiteRtLmException.InvalidArgument("Target text size should be 1 unless every target text is a single token.");
+        }
+        // Upstream hardcodes the scoring temperature to 1 (TODO b/435040163).
+        var r = Tasks.Score(_engine.Executor, _engine.Tokenizer, targetTexts, 1.0f, _lastPrefillTokenId, storeTokenLengths);
+        r.Texts.AddRange(targetTexts);
+        return r;
+    }
+
+    /// <summary>Port of <c>GetCurrentStep</c>.</summary>
+    public int CurrentStep => _engine.Executor.CurrentStep;
+}

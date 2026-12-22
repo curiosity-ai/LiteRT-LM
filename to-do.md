@@ -47,9 +47,10 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] `sampling_cpu_util` (TopK, TopP, softmax with temperature) + `TopPSampler`; libstdc++ `std::sort` /
       heap algorithms reproduced (`Internal/StdAlgorithms.cs`) so ties resolve like upstream
 - [ ] `sampler_factory` (CPU only for now; GPU / WebGPU / Metal top-k samplers later)
-- [ ] k > 1024 top-k: upstream's `std::nth_element` order is implementation defined (port returns sorted ids)
-- [ ] `scoring_cpu_util`
-- [ ] `StopTokenDetector`
+- [x] k > 1024 top-k: libstdc++ `std::nth_element` (introselect) reproduced; `Sort` / `NthElement` checked against
+      g++ 13 results on tie-heavy inputs (`tools/golden/std_algorithms_golden.cc`)
+- [x] `StopTokenDetector`
+- [x] `scoring_cpu_util` (`ComputeLogLikelihood`); libstdc++ `nth_element` reproduced (k = vocab keeps id order)
 - [ ] `PromptTemplate` (jinja chat templates; upstream uses minja) and the noop template
 - [ ] `ModelResources` (litert_lm, task, hf_dir, streaming)
 - [ ] `EmbeddingLookup` (text embeddings from a TFLite embedder section)
@@ -70,15 +71,29 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [ ] `FakeLlmExecutor` (used by engine/session tests)
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
       greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
-- [ ] Executor-level golden test against those (needs the session port)
+- [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`): greedy tokens equal
+      and top-20 logits within 1e-5 of the builtin kernels on 3 prompts x 12 steps
+- [ ] **XNNPACK-compatible dynamic-range FULLY_CONNECTED / EMBEDDING_LOOKUP in the LiteRT port.** The engine runs
+      XNNPACK, whose qd8 (per-row dynamic int8 activations) x qc4w / qc8w kernels round differently from the builtin
+      hybrid kernels: on fake_gemma4 the logits differ by up to 2e-2 (port vs builtin: 2e-7), so engine text diverges
+      at near-ties (`SessionGoldenTests.DecodeMatchesUpstream` is skipped until then; text scoring matches). Port from
+      the XNNPACK commit upstream pins (3d9b1d60), like the int8 fp32-requantization default
 - [ ] Speculative decoding (MTP drafter, verifier) — later
 - [ ] Vision / audio executors — later
 
 ## Phase 5 — engine, session, conversation
 
-- [ ] `EngineSettings` / `SessionConfig`, engine factory, `Engine.CreateSession`
-- [ ] `Session`: `RunPrefill`, `RunDecode` (sync + streaming), `RunTextScoring`, cancellation
-- [ ] Golden test: greedy decode text and tokens on `fake_gemma4.litertlm` vs `litert-lm-api` 0.21.0
+- [x] `SessionConfig` (`MaybeUpdateAndValidate`, `MergeSamplerParams`, `ValidateSamplerParams`), `Engine.Create`
+      from a .litertlm (metadata, SentencePiece tokenizer, prefill/decode section), `Engine.CreateSession`
+- [x] `Session`: `RunPrefill` (BOS + prompt templates), `RunDecode` (stop tokens, output budget, streaming
+      callback, cancellation), `RunTextScoring`; tasks `Prefill` / `Decode` / `Score` (`Engine/Tasks.cs`),
+      `StopTokenDetector`, `StopTokenStreamFilter`, `BufferedStreamingDetokenizer`, `ComputeLogLikelihood`
+- [x] Golden: text scoring on `fake_gemma4.litertlm` vs `litert-lm-api` 0.21.0 (10 cases)
+- [ ] Golden: decode text vs the engine (blocked on XNNPACK-compatible hybrid FC, see Phase 4)
+- [ ] Several sessions on one engine (upstream's execution manager switches executor contexts; the port gives the
+      executor to the newest session), async API, session clone / checkpoints / rewind
+- [ ] External samplers, repetition penalty / no-repeat n-gram / suppress-tokens constraints, thinking budget
+- [ ] Ported `stop_token_detector_test.cc`, `buffered_streaming_detokenizer_test.cc`, `tasks_test.cc`, `session_advanced_test.cc`
 - [ ] `Conversation` (messages, chat template, tool use parsing)
 - [ ] `litert_lm_main`-style CLI and a benchmark (prefill / decode tokens per second vs upstream)
 

@@ -28,6 +28,11 @@ public static class SamplingCpuUtil
         public bool Less(in LogitIndex a, in LogitIndex b) => a.Logit != b.Logit ? a.Logit > b.Logit : a.Index < b.Index;
     }
 
+    private readonly struct DescLogit(float[] row) : IStdLess<int>
+    {
+        public bool Less(in int i1, in int i2) => row[i1] > row[i2];
+    }
+
     /// <summary>Port of <c>MaxElement</c>: the first index of the largest logit.</summary>
     public static int MaxElement(ReadOnlySpan<float> logits)
     {
@@ -94,15 +99,15 @@ public static class SamplingCpuUtil
         }
         else
         {
-            // Port note: upstream uses std::nth_element here, whose order of the k selected ids is implementation
-            // defined; the ids are returned by descending logit (ties: lower id first), one of the orders it allows.
+            // std::nth_element(indices, indices + k, end) on iota indices, by descending logit: libstdc++'s
+            // introselect is reproduced, so the order of the k ids matches upstream (k == vocab keeps id order).
             var indices = new int[vocab];
             for (int b = 0; b < batchSize; b++)
                 for (int s = 0; s < sequenceSize; s++)
                 {
                     var row = logits.Slice((b * sequenceSize + s) * vocab, vocab).ToArray();
                     for (int i = 0; i < vocab; i++) indices[i] = i;
-                    Array.Sort(indices, (x, y) => row[x] != row[y] ? row[y].CompareTo(row[x]) : x.CompareTo(y));
+                    StdAlgorithms.NthElement(indices.AsSpan(), k, new DescLogit(row));
                     Array.Copy(indices, 0, output[b], s * k, k);
                 }
         }

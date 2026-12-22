@@ -110,6 +110,37 @@ internal static class StdAlgorithms
         s[last] = val;
     }
 
+    /// <summary><c>std::nth_element(first, first + nth, last, comp)</c> (libstdc++ introselect).</summary>
+    public static void NthElement<T, TLess>(Span<T> s, int nth, TLess comp) where TLess : struct, IStdLess<T>
+    {
+        if (s.Length == 0 || nth == s.Length) return;
+        int first = 0, last = s.Length, depthLimit = 2 * Lg(s.Length);
+        while (last - first > 3)
+        {
+            if (depthLimit == 0)
+            {
+                // __heap_select(first, nth + 1, last) then iter_swap(first, nth).
+                var part = s[first..last];
+                int middle = nth + 1 - first;
+                MakeHeap(part[..middle], comp);
+                for (int i = middle; i < part.Length; i++)
+                    if (comp.Less(part[i], part[0]))
+                    {
+                        T value = part[i];
+                        part[i] = part[0];
+                        AdjustHeap(part[..middle], 0, middle, value, comp);
+                    }
+                (s[first], s[nth]) = (s[nth], s[first]);
+                return;
+            }
+            depthLimit--;
+            int cut = first + UnguardedPartitionPivot(s[first..last], comp);
+            if (cut <= nth) first = cut;
+            else last = cut;
+        }
+        InsertionSort(s[first..last], comp);
+    }
+
     public static void PushHeapHole<T, TLess>(Span<T> h, int hole, int top, T value, TLess comp) where TLess : struct, IStdLess<T>
     {
         int parent = (hole - 1) / 2;
