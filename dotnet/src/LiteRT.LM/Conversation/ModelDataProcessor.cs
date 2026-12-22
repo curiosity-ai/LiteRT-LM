@@ -1,10 +1,9 @@
 // Port of runtime/conversation/model_data_processor/model_data_processor.h, generic_data_processor.{h,cc},
-// generic_data_processor_config.h, data_utils.cc (NormalizeContent, NormalizeMessageContent) and
+// generic_data_processor_config.h, data_utils.cc (NormalizeContent, NormalizeMessageContent, ResponseTextToMessage) and
 // model_data_processor_factory.cc (CreateDataProcessorConfigFromLlmModelType, CreateModelDataProcessor).
 //
-// Port note: text only for now. Multimodal prompts (images / audio), tool-call parsing (upstream's Rust fc / json /
-// python parsers and the regex syntax) and the remaining model-specific processors (Qwen, FunctionGemma, LFM2,
-// MiniCPM, FastVLM) are not ported yet; creating a conversation that needs one fails with Unimplemented.
+// Port note: text prompts only. Multimodal prompts (images / audio) and the vision-only processors (MiniCPM-V,
+// FastVLM) are not ported yet; creating a conversation that needs one fails with Unimplemented.
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using LiteRT.LM.Components.ToolUse;
@@ -328,13 +327,19 @@ public static class ModelDataProcessorFactory
             case LlmModelType.ModelTypeOneofCase.Gemma4:
                 return Gemma4DataProcessor.CreateConfig(modelType, channels);
             case LlmModelType.ModelTypeOneofCase.Lfm2:
+                return Lfm2DataProcessor.CreateConfig(modelType);
             case LlmModelType.ModelTypeOneofCase.Minicpm5:
-            case LlmModelType.ModelTypeOneofCase.Minicpmv4:
+                return MiniCpm5DataProcessor.CreateConfig(modelType);
             case LlmModelType.ModelTypeOneofCase.Qwen4:
+                return Qwen4DataProcessor.CreateConfig(modelType, toolCallConfig);
             case LlmModelType.ModelTypeOneofCase.Qwen3:
             case LlmModelType.ModelTypeOneofCase.Qwen2P5:
-            case LlmModelType.ModelTypeOneofCase.FastVlm:
+                return Qwen3DataProcessor.CreateConfig(modelType);
             case LlmModelType.ModelTypeOneofCase.FunctionGemma:
+                return FunctionGemmaDataProcessor.CreateConfig(modelType);
+            case LlmModelType.ModelTypeOneofCase.Minicpmv4:
+            case LlmModelType.ModelTypeOneofCase.FastVlm:
+                // Vision-only processors (image prompts).
                 throw LiteRtLmException.Unimplemented($"The {c} data processor is not ported yet.");
             default:
                 throw LiteRtLmException.InvalidArgument("Unsupported model type");
@@ -347,6 +352,11 @@ public static class ModelDataProcessorFactory
         GenericDataProcessorConfig g => GenericDataProcessor.Create(g, preface),
         Gemma3DataProcessorConfig g3 => new Gemma3DataProcessor(g3, preface),
         Gemma4DataProcessorConfig g4 => new Gemma4DataProcessor(g4, preface),
+        FunctionGemmaDataProcessorConfig fg => new FunctionGemmaDataProcessor(fg, preface),
+        Qwen3DataProcessorConfig q3 => new Qwen3DataProcessor(q3, preface),
+        Qwen4DataProcessorConfig q4 => Qwen4DataProcessor.Create(q4, preface),
+        Lfm2DataProcessorConfig l => new Lfm2DataProcessor(l, preface),
+        MiniCpm5DataProcessorConfig m => new MiniCpm5DataProcessor(m, preface),
         _ => throw LiteRtLmException.Unimplemented("ModelDataProcessor for the requested model family is not registered or is disabled in this build."),
     };
 }

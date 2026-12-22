@@ -173,8 +173,15 @@ public sealed class Gemma4DataProcessor : ModelDataProcessor
             throw LiteRtLmException.InvalidArgument("Gemma4 LlmModelType is required to create Gemma4DataProcessorConfig.");
         var g = modelType.Gemma4;
         var config = new Gemma4DataProcessorConfig();
+        // proto3 fields override the defaults when they differ from the proto default.
         if (g.CodeFenceStart.Length > 0) config.CodeFenceStart = g.CodeFenceStart;
         if (g.CodeFenceEnd.Length > 0) config.CodeFenceEnd = g.CodeFenceEnd;
+        if (g.SyntaxType.Length > 0) config.SyntaxType = g.SyntaxType;
+        if (g.EscapeFenceStrings) config.EscapeFenceStrings = true;
+        if (g.ToolCodeRegex.Length > 0) config.ToolCodeRegex = g.ToolCodeRegex;
+        if (g.OpenQuote.Length > 0) config.OpenQuote = g.OpenQuote;
+        if (g.CloseQuote.Length > 0) config.CloseQuote = g.CloseQuote;
+        if (g.FunctionResponseStart.Length > 0) config.FunctionResponseStart = g.FunctionResponseStart;
         // As elsewhere, the first channel is the thinking channel.
         if (channels.Count > 0)
         {

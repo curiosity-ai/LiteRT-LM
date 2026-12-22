@@ -131,8 +131,10 @@ add discovered work. See `CLAUDE.md` for conventions.
       by ~3e-3 at 2 tokens and up to 1.4e-2 at 90 tokens, while exact mode matches the builtin kernels at 2 and 9
       tokens and fake_gemma4 matches XNNPACK to 1e-5. test_lm differs from fake_gemma4 by its 8 `odml.rms_norm`
       STABLEHLO_COMPOSITE ops, which the wheel's XNNPACK leaves undelegated (this repo's delegate source lowers them
-      in `VisitRmsNormCompositeNode`); which op causes the difference is not found yet. The conversation goldens allow
-      near-ties up to 2e-2 for the test_lm models until it is
+      in `VisitRmsNormCompositeNode`); which op causes the difference is not found yet. With the port's fully connected
+      layers forced to the builtin hybrid kernel the result equals the builtin kernels, not XNNPACK, so the delegated
+      partitions compute something else differently (the Python binding only lists subgraph 0's nodes, which hides
+      the decode partitions). The conversation goldens allow near-ties up to 2e-2 for the test_lm models until it is
 - [x] Prefill work groups: `SortedPrefillSignatureMap` is ordered longest first (`std::greater`); the port iterated
       shortest first and failed prompts that needed several signatures. Upstream's `GetOptimizedPrefillWorkGroups`
       tests are ported
@@ -150,8 +152,10 @@ add discovered work. See `CLAUDE.md` for conventions.
   token counts per turn, including the context-limit error, on the generic and DeepSeek test models.
 - [x] Gemma 3 / 3n and Gemma 4 data processors for text (conversation goldens on fake_gemma4 and
   test_lm_no_model_type match; one Gemma 3 reply diverges at a verified near-tie)
-- [ ] Model data processors: Qwen 3 / 4, FunctionGemma, LFM2, MiniCPM 5 / V, FastVLM; multimodal prompt processing
-  (images / audio) for all processors
+- [x] FunctionGemma, Qwen 3 / 2.5, Qwen 4 (regex tool calls), LFM2 and MiniCPM 5 data processors for text, with
+  their metadata configs (and Gemma 4's tool settings from the metadata); their processor tests and the factory
+  tests are ported
+- [ ] MiniCPM-V and FastVLM processors and multimodal prompt processing (images / audio / video) for all processors
 - [x] Tool calls (`Components/ToolUse`): upstream's Rust fc / python / json parsers (ANTLR-style lexers with the
   same longest-match and error-recovery rules), `ParseTextAndToolCalls` and the regex syntax, Python and FC tool /
   value formatting; wired into the generic, Gemma 3 and Gemma 4 processors (`ResponseTextToMessage`,
