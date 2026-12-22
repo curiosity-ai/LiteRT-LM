@@ -110,7 +110,12 @@ add discovered work. See `CLAUDE.md` for conventions.
       order) in the LiteRT port, the default there: fake_gemma4's logits match XNNPACK's to ~1e-7 (they differed by up
       to 2e-2 with the builtin hybrid kernels). EMBEDDING_LOOKUP needed no change (XNNPACK does not take it)
 - [ ] Speculative decoding (MTP drafter, verifier) — later
-- [ ] Vision / audio executors — later
+- [x] Vision executor (`Executor/Vision`): `VisionLiteRtCompiledModelExecutor` with the single-tensor and map-based
+      `Encode` (signature selection by patch count, mask / shrink-factor row counts, adapter feeding, grid sizes),
+      `GetVisionEncoderVariants`, `GetVisionExecutorPropertiesFromModelResources`. The dummy vision models' outputs
+      match the TFLite interpreter (`tools/golden/make_vision_golden.py`); upstream's executor tests that use them and
+      `GetVisionEncoderVariantsTest` (models from `tools/golden/make_vision_signature_models.py`) are ported
+- [ ] Audio executor
 
 ## Phase 5 — engine, session, conversation
 
@@ -193,5 +198,6 @@ add discovered work. See `CLAUDE.md` for conventions.
 ## Phase 6 — accelerators and modalities
 
 - [ ] GPU executor via `LiteRT.Gpu` (needs a real GPU to validate)
-- [ ] Vision and audio preprocessing + executors
+- [ ] Vision and audio preprocessing (image decoding and resizing, mel filterbanks), the audio executor, and image /
+      audio inputs in the engine (embedding the encoder outputs in the prefill)
 - [ ] Embedding engine
