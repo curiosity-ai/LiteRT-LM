@@ -214,7 +214,10 @@ add discovered work. See `CLAUDE.md` for conventions.
       `image_preprocessor_utils_test.cc` and `pixel_convert_test.cc` are ported
 - [x] stb_image_resize2 (`StbResize.cs`, the sRGB uint8 Catmull-Rom path `ResizeSrgbUint8` uses, RGBA included):
       byte-identical to a harness built from upstream's stb commit (`tools/golden/stb_harness.c`) on 104 cases
-- [ ] stb_image decoding (bit-exact against the same harness),
+- [x] stb_image decoding (`StbImage*.cs`: JPEG baseline / progressive with the SSE2 IDCT, PNG with stb's zlib, BMP,
+      GIF, TGA, PSD, PIC, HDR, PNM, format conversion, failure reasons): byte-identical to the harness on 149 images x
+      desired channels 0..4. Inputs where stb returns uninitialised memory (e.g. truncated progressive JPEGs) give zeros
+- [ ] `StbImagePreprocessor` (decode, EXIF orientation, resize, normalize, patchify),
       `StbImagePreprocessor`, audio preprocessing (mel filterbanks), and image / audio inputs in the engine (embedding
       the encoder outputs in the prefill; no test LLM in the repository takes embeddings)
 - [ ] Embedding engine
