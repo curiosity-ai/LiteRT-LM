@@ -47,10 +47,11 @@ add discovered work. See `CLAUDE.md` for conventions.
       `mt19937_64` reproduced bit-exactly (reference values in `SamplingTests`; libstdc++'s `minstd_rand0` kept too)
 - [x] `sampling_cpu_util` (TopK, TopP, softmax with temperature) + `TopPSampler`; libstdc++ `std::sort` /
       heap algorithms reproduced (`Internal/StdAlgorithms.cs`) so ties resolve like upstream
-- [ ] **libc++'s `std::sort`, `std::nth_element` and heap algorithms** (the released binaries use libc++, so their tie
-      orders, which only matter for exactly equal logits / probabilities, follow libc++, not the libstdc++ ports above).
-      libc++ 18 installs with `apt-get install libc++-dev`; the golden generator needs inputs from a portable LCG
-      (its `<random>` inputs differ between the two libraries) and a `clang++ -stdlib=libc++` build
+- [x] libc++'s `std::sort`, `std::nth_element` and heap algorithms (`Internal/LibcxxAlgorithms.cs`, ported from
+      LLVM 18's headers), used by the samplers: the released binaries are libc++ builds, and the two libraries order
+      ties differently (they disagree on 37-68 of 88 tie-heavy cases). Checked against libc++ 18 on those cases
+      (`tools/golden/libcxx_algorithms_golden.cc`, `LibcxxAlgorithmsTests`); the libstdc++ ports stay as a tested
+      reference. Not covered: introsort's heap-sort fallback after the depth limit (needs adversarial input)
 - [ ] `sampler_factory` (CPU only for now; GPU / WebGPU / Metal top-k samplers later)
 - [x] k > 1024 top-k: libstdc++ `std::nth_element` (introselect) reproduced; `Sort` / `NthElement` checked against
       g++ 13 results on tie-heavy inputs (`tools/golden/std_algorithms_golden.cc`)

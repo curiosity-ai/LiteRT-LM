@@ -1,4 +1,6 @@
 // libstdc++'s std::sort (introsort) and heap algorithms (make_heap / push_heap / pop_heap / __adjust_heap).
+// Port note: the samplers use the libc++ ports (LibcxxAlgorithms.cs), as LiteRT-LM's releases are libc++ builds; these
+// are kept, with their g++ goldens, for libstdc++ builds of upstream.
 // Port note: upstream's samplers order elements that compare equal however these algorithms leave them; they are
 // reproduced so that ties resolve identically (std::sort is not stable).
 namespace LiteRT.LM.Internal;

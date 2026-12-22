@@ -1,4 +1,6 @@
 // Port of runtime/components/sampling_cpu_util.{h,cc}: top-k selection, softmax and top-k/top-p sampling on CPU.
+// std::sort / nth_element / heap calls use the libc++ ports (Internal/LibcxxAlgorithms.cs) so that ties resolve as in
+// LiteRT-LM's released, libc++-built binaries.
 using System.Numerics.Tensors;
 using LiteRT.LM.Internal;
 
@@ -58,20 +60,20 @@ public static class SamplingCpuUtil
         var comp = new MinHeapLess(lowestIndexWinsTies);
         for (int i = 0; i < actualK; i++) minHeap[i] = new LogitIndex { Logit = logits[i], Index = i };
         var heap = minHeap[..actualK];
-        StdAlgorithms.MakeHeap(heap, comp);
+        LibcxxAlgorithms.MakeHeap(heap, comp);
         float threshold = heap[0].Logit;
         for (int i = actualK; i < logits.Length; i++)
         {
             float val = logits[i];
             if (val > threshold)
             {
-                StdAlgorithms.PopHeap(heap, comp);
+                LibcxxAlgorithms.PopHeap(heap, comp);
                 heap[^1] = new LogitIndex { Logit = val, Index = i };
-                StdAlgorithms.PushHeap(heap, comp);
+                LibcxxAlgorithms.PushHeap(heap, comp);
                 threshold = heap[0].Logit;
             }
         }
-        StdAlgorithms.Sort(heap, new LogitDescIndexAsc());
+        LibcxxAlgorithms.Sort(heap, new LogitDescIndexAsc());
         for (int idx = 0; idx < actualK; idx++) outIndices[idx] = heap[idx].Index;
     }
 
@@ -99,15 +101,15 @@ public static class SamplingCpuUtil
         }
         else
         {
-            // std::nth_element(indices, indices + k, end) on iota indices, by descending logit: libstdc++'s
-            // introselect is reproduced, so the order of the k ids matches upstream (k == vocab keeps id order).
+            // std::nth_element(indices, indices + k, end) on iota indices, by descending logit: libc++'s
+            // algorithm is reproduced, so the order of the k ids matches upstream's releases (k == vocab keeps id order).
             var indices = new int[vocab];
             for (int b = 0; b < batchSize; b++)
                 for (int s = 0; s < sequenceSize; s++)
                 {
                     var row = logits.Slice((b * sequenceSize + s) * vocab, vocab).ToArray();
                     for (int i = 0; i < vocab; i++) indices[i] = i;
-                    StdAlgorithms.NthElement(indices.AsSpan(), k, new DescLogit(row));
+                    LibcxxAlgorithms.NthElement(indices.AsSpan(), k, new DescLogit(row));
                     Array.Copy(indices, 0, output[b], s * k, k);
                 }
         }
@@ -219,7 +221,7 @@ public static class SamplingCpuUtil
             {
                 var pr = probabilities[b];
                 for (int i = 0; i < k; i++) indexOfTopk[i] = i;
-                StdAlgorithms.Sort(indexOfTopk.AsSpan(), new DescProb(pr, s * k));
+                LibcxxAlgorithms.Sort(indexOfTopk.AsSpan(), new DescProb(pr, s * k));
                 double cumulative = 0.0;
                 int finalSampleSize = 0;
                 for (int i = 0; i < k; i++)
