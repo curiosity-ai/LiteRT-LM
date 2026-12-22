@@ -219,6 +219,11 @@ add discovered work. See `CLAUDE.md` for conventions.
       desired channels 0..4. Inputs where stb returns uninitialised memory (e.g. truncated progressive JPEGs) give zeros
 - [x] `StbImagePreprocessor` (decode, EXIF orientation, resize, normalize, patchify, dry runs, header-only sizing with
       a port of `stbi_info_from_memory`, checked against the harness on all goldens): all 26 upstream tests pass
-- [ ] Audio preprocessing (mel filterbanks), and image / audio inputs in the engine (embedding the encoder outputs in
+- [x] Audio preprocessing (`AudioPreprocessorMiniAudio`, the runtime's default, with kissfft; `AudioPreprocessorPffft`;
+      mel filterbanks, framing / streaming utils, miniaudio's WAV / FLAC decoding and linear resampler; by-pass
+      preprocessor): all upstream tests ported and passing, and 42 goldens bit-exact against a harness that compiles
+      upstream's sources with kissfft 131.1.0, pffft and miniaudio 0.11.22 (`tools/golden/audio_preprocessor`).
+      MP3 / Wave64 / AIFF / ADPCM decoding are not ported (no upstream test uses them)
+- [ ] Image / audio inputs in the engine (embedding the encoder outputs in
       the prefill; no test LLM in the repository takes embeddings)
 - [ ] Embedding engine

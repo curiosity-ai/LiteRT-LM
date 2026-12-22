@@ -1,0 +1,641 @@
+{
+ "cases": [
+  {
+   "kind": "kissfft",
+   "name": "kissfft_28",
+   "fft_length": 28,
+   "input": {
+    "offset": 0,
+    "size": 336
+   },
+   "output": {
+    "offset": 336,
+    "size": 180
+   }
+  },
+  {
+   "kind": "kissfft",
+   "name": "kissfft_400",
+   "fft_length": 400,
+   "input": {
+    "offset": 516,
+    "size": 4800
+   },
+   "output": {
+    "offset": 5316,
+    "size": 2412
+   }
+  },
+  {
+   "kind": "kissfft",
+   "name": "kissfft_480",
+   "fft_length": 480,
+   "input": {
+    "offset": 7728,
+    "size": 5760
+   },
+   "output": {
+    "offset": 13488,
+    "size": 2892
+   }
+  },
+  {
+   "kind": "kissfft",
+   "name": "kissfft_512",
+   "fft_length": 512,
+   "input": {
+    "offset": 16380,
+    "size": 6144
+   },
+   "output": {
+    "offset": 22524,
+    "size": 3084
+   }
+  },
+  {
+   "kind": "kissfft",
+   "name": "kissfft_1024",
+   "fft_length": 1024,
+   "input": {
+    "offset": 25608,
+    "size": 12288
+   },
+   "output": {
+    "offset": 37896,
+    "size": 6156
+   }
+  },
+  {
+   "kind": "pffft",
+   "name": "pffft_480",
+   "fft_length": 480,
+   "input": {
+    "offset": 44052,
+    "size": 5760
+   },
+   "output": {
+    "offset": 49812,
+    "size": 2892
+   }
+  },
+  {
+   "kind": "pffft",
+   "name": "pffft_512",
+   "fft_length": 512,
+   "input": {
+    "offset": 52704,
+    "size": 6144
+   },
+   "output": {
+    "offset": 58848,
+    "size": 3084
+   }
+  },
+  {
+   "kind": "pffft",
+   "name": "pffft_1024",
+   "fft_length": 1024,
+   "input": {
+    "offset": 61932,
+    "size": 12288
+   },
+   "output": {
+    "offset": 74220,
+    "size": 6156
+   }
+  },
+  {
+   "kind": "mel",
+   "name": "mel_usm_kiss",
+   "config": "usm",
+   "fft": "kiss",
+   "input": {
+    "testdata": "decoded_audio_samples.bin",
+    "num_samples": 4000
+   },
+   "output": {
+    "offset": 80376,
+    "size": 11264
+   },
+   "full_output_floats": 73344,
+   "full_output_sha256": "aa112a5221a40f1aabf6db16cb73153dcef1ba98d2eaca3673fc479ef3063e0f"
+  },
+  {
+   "kind": "mel",
+   "name": "mel_gemma4_kiss",
+   "config": "gemma4",
+   "fft": "kiss",
+   "input": {
+    "testdata": "decoded_audio_samples.bin",
+    "num_samples": 4000
+   },
+   "output": {
+    "offset": 91640,
+    "size": 12800
+   },
+   "full_output_floats": 73600,
+   "full_output_sha256": "a768a7edbb38cacca8ae660f0eba0e30e359baa43ffc27eefab49bd2c23385d8"
+  },
+  {
+   "kind": "mel",
+   "name": "mel_slv1_kiss",
+   "config": "slv1",
+   "fft": "kiss",
+   "input": {
+    "testdata": "decoded_audio_samples.bin",
+    "num_samples": 4000
+   },
+   "output": {
+    "offset": 104440,
+    "size": 12800
+   },
+   "full_output_floats": 73600,
+   "full_output_sha256": "a768a7edbb38cacca8ae660f0eba0e30e359baa43ffc27eefab49bd2c23385d8"
+  },
+  {
+   "kind": "mel",
+   "name": "mel_usm_slaney_kiss",
+   "config": "usm_slaney",
+   "fft": "kiss",
+   "input": {
+    "testdata": "decoded_audio_samples.bin",
+    "num_samples": 4000
+   },
+   "output": {
+    "offset": 117240,
+    "size": 11264
+   },
+   "full_output_floats": 73344,
+   "full_output_sha256": "519c7bd917527f8cd005f96fcbe16994d0f7a1451137842dd600f6864cb7b45d"
+  },
+  {
+   "kind": "mel",
+   "name": "mel_usm_slaney_power_kiss",
+   "config": "usm_slaney_power",
+   "fft": "kiss",
+   "input": {
+    "testdata": "decoded_audio_samples.bin",
+    "num_samples": 4000
+   },
+   "output": {
+    "offset": 128504,
+    "size": 11264
+   },
+   "full_output_floats": 73344,
+   "full_output_sha256": "48212cf03a5b85fa35934b98117cf7f938ef4f7d372323e8f89488ac6dc0447c"
+  },
+  {
+   "kind": "mel",
+   "name": "mel_usm_pffft",
+   "config": "usm",
+   "fft": "pffft",
+   "input": {
+    "testdata": "decoded_audio_samples.bin",
+    "num_samples": 4000
+   },
+   "output": {
+    "offset": 139768,
+    "size": 11264
+   },
+   "full_output_floats": 73344,
+   "full_output_sha256": "4c2ee1f84a1b70dd4597f452d4e455901d06361a34d6aec4165c2c82a1df047c"
+  },
+  {
+   "kind": "mel",
+   "name": "mel_gemma4_pffft",
+   "config": "gemma4",
+   "fft": "pffft",
+   "input": {
+    "testdata": "decoded_audio_samples.bin",
+    "num_samples": 4000
+   },
+   "output": {
+    "offset": 151032,
+    "size": 12800
+   },
+   "full_output_floats": 73600,
+   "full_output_sha256": "f5d6fead573232ec92d1aaf547107ea1cdbe035b303b5a8e36943505b426b3e7"
+  },
+  {
+   "kind": "decode",
+   "name": "audio_sample_16000",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "testdata": "audio_sample.wav"
+   },
+   "frame_count": 92137,
+   "num_frames": 92137,
+   "sha256": "05fc287eca2348fa344fb51bcdf8276a0cd6d040acedbda28a4d9e7978198873",
+   "output_head": {
+    "offset": 163832,
+    "size": 4000
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "audio_sample_24000",
+   "sample_rate_hz": 24000,
+   "audio": {
+    "testdata": "audio_sample.wav"
+   },
+   "frame_count": 138205,
+   "num_frames": 138205,
+   "sha256": "9a0f13e2e54618b9797eabeac3977ec3fab129a8ab927f3b6ce2b8b8f5985a88",
+   "output_head": {
+    "offset": 167832,
+    "size": 4000
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "audio_sample_8000",
+   "sample_rate_hz": 8000,
+   "audio": {
+    "testdata": "audio_sample.wav"
+   },
+   "frame_count": 46069,
+   "num_frames": 46069,
+   "sha256": "db13f46731a5f2225a9fb5fcab82e89b27be746b487d2986c40c5b480d580bbd",
+   "output_head": {
+    "offset": 171832,
+    "size": 4000
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "audio_sample_44100",
+   "sample_rate_hz": 44100,
+   "audio": {
+    "testdata": "audio_sample.wav"
+   },
+   "frame_count": 253952,
+   "num_frames": 253952,
+   "sha256": "406366911c3d25c5a38043a6b289948050ad8fb49914a62f39f6d05efc796f2c",
+   "output_head": {
+    "offset": 175832,
+    "size": 4000
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "audio_sample_22050",
+   "sample_rate_hz": 22050,
+   "audio": {
+    "testdata": "audio_sample.wav"
+   },
+   "frame_count": 126976,
+   "num_frames": 126976,
+   "sha256": "77a645cd3acff1e194246374bf6779c9496a1e618f16b9201d2513d3a0b0c84c",
+   "output_head": {
+    "offset": 179832,
+    "size": 4000
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_s16_1ch",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 183832,
+    "size": 1458
+   },
+   "frame_count": 700,
+   "num_frames": 700,
+   "sha256": "e777be410ca94b56d86034c038b2f96e908a8a4f0a68371cecc793fb798a8a57",
+   "output_head": {
+    "offset": 185292,
+    "size": 2800
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_s16_1ch_to_24k",
+   "sample_rate_hz": 24000,
+   "audio": {
+    "offset": 188092,
+    "size": 1458
+   },
+   "frame_count": 1050,
+   "num_frames": 1050,
+   "sha256": "8f59654f65e92e00daad7b6994f5aa0c0edb0adb33abf0c2dd70c9d1ff688a77",
+   "output_head": {
+    "offset": 189552,
+    "size": 4200
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_s16_2ch",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 193752,
+    "size": 2858
+   },
+   "frame_count": 700,
+   "num_frames": 700,
+   "sha256": "a13a2f6cda11fac68175339f6155c9b2557043e19c03f09ba2d92da7c3db217d",
+   "output_head": {
+    "offset": 196612,
+    "size": 2800
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_s16_2ch_to_24k",
+   "sample_rate_hz": 24000,
+   "audio": {
+    "offset": 199412,
+    "size": 2858
+   },
+   "frame_count": 1050,
+   "num_frames": 1050,
+   "sha256": "0c87b4d58cb2f6a4e7c39521f264f9c0c0df2314ec369735902184586dedf8f9",
+   "output_head": {
+    "offset": 202272,
+    "size": 4200
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_s16_3ch",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 206472,
+    "size": 4258
+   },
+   "frame_count": 700,
+   "num_frames": 700,
+   "sha256": "4412efe4ab2d3974c18b36b0d93be01351241e8be9361c4ae17a9187da39f4d6",
+   "output_head": {
+    "offset": 210732,
+    "size": 2800
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_s16_3ch_to_24k",
+   "sample_rate_hz": 24000,
+   "audio": {
+    "offset": 213532,
+    "size": 4258
+   },
+   "frame_count": 1050,
+   "num_frames": 1050,
+   "sha256": "4144adebcbb102728c59e4dd140ad0afef7d903bb8a38bc75f40252e620dac1b",
+   "output_head": {
+    "offset": 217792,
+    "size": 4200
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_u8",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 221992,
+    "size": 758
+   },
+   "frame_count": 700,
+   "num_frames": 700,
+   "sha256": "8866c2e01a363c91a0aff0798bb2d97465b5748cbdce7bb058688b64c372c38b",
+   "output_head": {
+    "offset": 222752,
+    "size": 2800
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_s24",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 225552,
+    "size": 2158
+   },
+   "frame_count": 700,
+   "num_frames": 700,
+   "sha256": "7897561f9498b04b5d6982473a8424f719dabb08c3963ab8b9cae6d2567fb1a1",
+   "output_head": {
+    "offset": 227712,
+    "size": 2800
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_s32",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 230512,
+    "size": 2858
+   },
+   "frame_count": 700,
+   "num_frames": 700,
+   "sha256": "647805af26c68b467cdecbcdc5dfa6bdf22f4e556a9d75e5166fb7f28f693782",
+   "output_head": {
+    "offset": 233372,
+    "size": 2800
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_f32",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 236172,
+    "size": 2858
+   },
+   "frame_count": 700,
+   "num_frames": 700,
+   "sha256": "c568edb1a4d15a9cab7dfedb4460d66df89bafc5389a03813404cb9cff054fa4",
+   "output_head": {
+    "offset": 239032,
+    "size": 2800
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_f64",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 241832,
+    "size": 5658
+   },
+   "frame_count": 700,
+   "num_frames": 700,
+   "sha256": "c568edb1a4d15a9cab7dfedb4460d66df89bafc5389a03813404cb9cff054fa4",
+   "output_head": {
+    "offset": 247492,
+    "size": 2800
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_alaw",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 250292,
+    "size": 570
+   },
+   "frame_count": 512,
+   "num_frames": 512,
+   "sha256": "11118fe0148a5dfa291cded22040cc0b4d97379a6e5c6b03a7af2664c8b94692",
+   "output_head": {
+    "offset": 250864,
+    "size": 2048
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_mulaw",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 252912,
+    "size": 570
+   },
+   "frame_count": 512,
+   "num_frames": 512,
+   "sha256": "90cab2384f5a6de6f4832dafe1659bb9601c6b74cc73cf00af95f6a46a30bd67",
+   "output_head": {
+    "offset": 253484,
+    "size": 2048
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_extensible_s16",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 255532,
+    "size": 1482
+   },
+   "frame_count": 700,
+   "num_frames": 700,
+   "sha256": "93bac2b84f19a025aac7b3305efd633f24e33eb2be3bc666d639a02c5fefe584",
+   "output_head": {
+    "offset": 257016,
+    "size": 2800
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_rifx_s16",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 259816,
+    "size": 1458
+   },
+   "frame_count": 700,
+   "num_frames": 700,
+   "sha256": "93bac2b84f19a025aac7b3305efd633f24e33eb2be3bc666d639a02c5fefe584",
+   "output_head": {
+    "offset": 261276,
+    "size": 2800
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "wav_s16_48k_stereo_to_16k",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 264076,
+    "size": 6058
+   },
+   "frame_count": 500,
+   "num_frames": 500,
+   "sha256": "7164f4e4a63d8daf45fa0c971a47aa3fc27ce3789b4da512501d64e5685e850d",
+   "output_head": {
+    "offset": 270136,
+    "size": 2000
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "not_audio",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 272136,
+    "size": 17
+   },
+   "error_code": -10
+  },
+  {
+   "kind": "decode",
+   "name": "flac_mono_s16",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 272156,
+    "size": 13352
+   },
+   "frame_count": 3000,
+   "num_frames": 3000,
+   "sha256": "73f8665661af77ee6b1665284f103241c28c955639e19f5225daf6f2350ce16b",
+   "output_head": {
+    "offset": 285508,
+    "size": 12000
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "flac_stereo_s16",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 297508,
+    "size": 18371
+   },
+   "frame_count": 3000,
+   "num_frames": 3000,
+   "sha256": "db98632bfe7e1551f483bbb63553533e057f349f4185d6a809c8436858434f95",
+   "output_head": {
+    "offset": 315880,
+    "size": 12000
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "flac_stereo_s16_fixed",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 327880,
+    "size": 19578
+   },
+   "frame_count": 3000,
+   "num_frames": 3000,
+   "sha256": "a7665450b8ac9fd18ae808684c7be2b95938e4c18a694c53247fbecb3dc4ce36",
+   "output_head": {
+    "offset": 347460,
+    "size": 12000
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "flac_mono_s24",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 359460,
+    "size": 13355
+   },
+   "frame_count": 3000,
+   "num_frames": 3000,
+   "sha256": "73f8665661af77ee6b1665284f103241c28c955639e19f5225daf6f2350ce16b",
+   "output_head": {
+    "offset": 372816,
+    "size": 12000
+   }
+  },
+  {
+   "kind": "decode",
+   "name": "flac_stereo_44k",
+   "sample_rate_hz": 16000,
+   "audio": {
+    "offset": 384816,
+    "size": 18123
+   },
+   "frame_count": 1088,
+   "num_frames": 1088,
+   "sha256": "dea6fc4779a9e02bb95b29531d402d206dc250db9aaf69c750158eb0f9d0e3f7",
+   "output_head": {
+    "offset": 402940,
+    "size": 4352
+   }
+  }
+ ]
+}
