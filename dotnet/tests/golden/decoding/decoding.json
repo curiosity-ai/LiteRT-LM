@@ -1,0 +1,730 @@
+{
+ "cases": [
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "reply": "沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.3
+   },
+   "reply": "沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 2.0,
+    "window_size": 3
+   },
+   "reply": "沿fuck StädteVCπά dosage 素材 denominado mãi',' Städte tört weinig Waiver岀こそ"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "presence_penalty": 0.05
+   },
+   "reply": "沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "frequency_penalty": 0.02
+   },
+   "reply": "沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.1,
+    "presence_penalty": 0.01,
+    "frequency_penalty": 0.01,
+    "window_size": 5
+   },
+   "reply": "沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 1
+   },
+   "reply": "沿fuck StädteVCπά dosage 素材 denominado mãi',' tört handles rehabilitate前辈 toppingsguid"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 2
+   },
+   "reply": "沿沿 flair flair ACID ACID விளக்க விளக்க Chaplain Chaplain abbreviations abbreviations quoique quoique牫牫"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 1,
+    "window_size": 3
+   },
+   "reply": "沿fuck StädteVCπά dosage 素材 denominado mãi',' Städte tört weinig Waiver岀こそ"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 3,
+    "window_size": 4
+   },
+   "reply": "沿沿沿 flair flair flair ACID ACID ACID விளக்க விளக்க விளக்க Chaplain Chaplain Chaplain abbreviations"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "suppress_tokens": [
+    240341,
+    240341,
+    240341
+   ],
+   "reply": "fuck Städte Städte Städte Städte Städte Städte Казахстан Казахстан Казахстан Казахстан Казахстан Казахстан Казахстан Казахстан Казахстан"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.2
+   },
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 2
+   },
+   "suppress_tokens": [
+    240341,
+    240341,
+    240341
+   ],
+   "reply": "fuck Städte Städte градусовbowerشرينشرين maybe MAP flavoured flavouredchutz সাধারণত সাধারণত snapshots snapshots"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "reply": " விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள்indxAUTOAUTOAUTOAUTOAUTO"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.3
+   },
+   "reply": " விவசாயிகள்算出 participation 있었습니다್ಧ್ಧ್ಧ್ಧហើយហើយហើយហើយហើយហើយ fw fw"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 2.0,
+    "window_size": 3
+   },
+   "reply": " விவசாயிகள்算出 participation 있었습니다್ಧ..ហើយ垦nucleus Saigon পরিমাণkillers Comments mascot酞𝐧"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "presence_penalty": 0.05
+   },
+   "reply": " விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள்indxAUTOAUTOAUTOAUTOAUTO"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "frequency_penalty": 0.02
+   },
+   "reply": " விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள்indxហើយហើយហើយហើយហើយហើយហើយហើយហើយ"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.1,
+    "presence_penalty": 0.01,
+    "frequency_penalty": 0.01,
+    "window_size": 5
+   },
+   "reply": " விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள் விவசாயிகள்indxហើយហើយហើយហើយហើយហើយហើយហើយហើយហើយ"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 1
+   },
+   "reply": " விவசாயிகள்算出 participation 있었습니다್ಧ..ហើយ垦nucleus Saigon পরিমাণkillers Comments mascot酞𝐧"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 2
+   },
+   "reply": " விவசாயிகள் விவசாயிகள்算出 lanzar lanzar Zert Zert NE NE<unused3759><unused3759> descent descent띄띄豪華"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 1,
+    "window_size": 3
+   },
+   "reply": " விவசாயிகள்算出 participation 있었습니다್ಧ..ហើយ垦nucleus Saigon পরিমাণkillers Comments mascot酞𝐧"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 3,
+    "window_size": 4
+   },
+   "reply": " விவசாயிகள் விவசாயிகள் விவசாயிகள்indxហើយហើយហើយ hep hepហើយហើយហើយ<unused5055><unused5055><unused5055> fw"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "suppress_tokens": [
+    176022,
+    176022,
+    176022
+   ],
+   "reply": "ហើយហើយហើយហើយហើយហើយហើយហើយហើយហើយហើយហើយហើយហើយហើយហើយ"
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.2
+   },
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 2
+   },
+   "suppress_tokens": [
+    176022,
+    176022,
+    176022
+   ],
+   "reply": "ហើយហើយ ಕ್ಯಾ seascape APPE APPE بالن بالن Saigon configFile configFileávalávalmermaidmermaid पायलट"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "reply": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहेчие positiveTwйд"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.3
+   },
+   "reply": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहेчие positiveTwйд"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 2.0,
+    "window_size": 3
+   },
+   "reply": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहेчие positiveTwйд"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "presence_penalty": 0.05
+   },
+   "reply": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहेчие positiveTwйд"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "frequency_penalty": 0.02
+   },
+   "reply": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहेчие positiveTwйд"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.1,
+    "presence_penalty": 0.01,
+    "frequency_penalty": 0.01,
+    "window_size": 5
+   },
+   "reply": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहेчие positiveTwйд"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 1
+   },
+   "reply": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहेчие positiveTwйд"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 2
+   },
+   "reply": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहेчие positiveTwйд"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 1,
+    "window_size": 3
+   },
+   "reply": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहेчие positiveTwйд"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 3,
+    "window_size": 4
+   },
+   "reply": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहेчие positiveTwйд"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "suppress_tokens": [
+    237544,
+    5193,
+    55009
+   ],
+   "reply": "vij estimate CaOशियों investigación investigacióncored investigación SốТакже-_“pèce मुद्दा FRANCE investigación hipótes"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.2
+   },
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 2
+   },
+   "suppress_tokens": [
+    237544,
+    5193,
+    55009
+   ],
+   "reply": "vij estimate CaOशियों investigaciónଙ୍କ sekarakkhand错误Project commitlovedpèce是對<unused4902>cus"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "reply": "এলএলএলलाइन galiEl-... pagination-... baller baller baller জিনিসেরasingasingasing"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.3
+   },
+   "reply": "এলProgram કહ bolsa Angels-... :/齧 دارای व्ही אחרי Branches naselcirikolikotert"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 2.0,
+    "window_size": 3
+   },
+   "reply": "এলProgram કહ bolsa Angels-... :/齧 دارای-... correo થો MPSciri存档Diego"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "presence_penalty": 0.05
+   },
+   "reply": "এলএলलाइन gali結構𒄥El comprensión SushispieleNSIndexPath扳 vytváasing infantilnov"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "frequency_penalty": 0.02
+   },
+   "reply": "এলএলलाइन gali結構𒄥El comprensión SushispieleNSIndexPath扳 vytváasing infantilnov"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.1,
+    "presence_penalty": 0.01,
+    "frequency_penalty": 0.01,
+    "window_size": 5
+   },
+   "reply": "এলProgram કહ bolsa Angels-... :/齧 دارای व्ही אחרי Branches-...spielespiele𒄥"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 1
+   },
+   "reply": "এলProgram કહ bolsa Angels-... :/齧 دارای व्ही אחרי Branches naselcirikolikotert"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 2
+   },
+   "reply": "এলএলलाइन gali結構𒄥ElElumur galiهامspiele pagination greeted baller baller"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 1,
+    "window_size": 3
+   },
+   "reply": "এলProgram કહ bolsa Angels-... :/齧 دارای-... correo થો MPSciri存档Diego"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 3,
+    "window_size": 4
+   },
+   "reply": "এলএলএলलाइन galiEl-... pagination-... baller baller baller জিনিসেরasingasingasing"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "suppress_tokens": [
+    84012,
+    84012,
+    84012
+   ],
+   "reply": " Angels-...标记-...-... modified produto kenntimaximax ٹرسٹ făcut警察<unused2979> Contempor পড়"
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.2
+   },
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 2
+   },
+   "suppress_tokens": [
+    84012,
+    84012,
+    84012
+   ],
+   "reply": " Angels-...标记 NFC :/くらい sard SushiElलाइन<unused2085>DNN একেবারেই眙 मित्रों রাষ্ট্রপতি"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "reply": "PTH אותה queryset脱颖而出 prio prio🐢운동운동운동 prio운동.contentType"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.3
+   },
+   "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Invalid token id."
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 2.0,
+    "window_size": 3
+   },
+   "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Invalid token id."
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "presence_penalty": 0.05
+   },
+   "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Invalid token id."
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "frequency_penalty": 0.02
+   },
+   "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Invalid token id."
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.1,
+    "presence_penalty": 0.01,
+    "frequency_penalty": 0.01,
+    "window_size": 5
+   },
+   "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Invalid token id."
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 1
+   },
+   "reply": "PTH אותה queryset不好脱颖而出 prio운동 wohl pca低成本 Fant StevenenerIGN.FileReader العسكري"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 2
+   },
+   "reply": "PTH אותה queryset不好脱颖而出 prio운동 אותה운동운동\\admin운동 pca pca querysetエン"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 1,
+    "window_size": 3
+   },
+   "reply": "PTH אותה queryset不好脱颖而出 prio운동 אותה queryset unfairly pca措施 אותה winterener\\admin"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 3,
+    "window_size": 4
+   },
+   "reply": "PTH אותה queryset不好脱颖而出 prio운동 אותה운동운동운동 אותה queryset pca pca pca"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "suppress_tokens": [
+    25075,
+    129272,
+    39527
+   ],
+   "reply": "🐢toHave projeto projeto projeto projeto projetoلاحظรถย误区운동 prio prio운동운동운동"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Hello",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.2
+   },
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 2
+   },
+   "suppress_tokens": [
+    25075,
+    129272,
+    39527
+   ],
+   "reply": "🐢toHave projeto projeto profitable التونoric운동战士职业.strategy(\"^\r\n\t\t\r\ncía.sendRedirect Fant强壮"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "reply": "DIRECT אותה אותהamppcía数量밖에 Lêriasbelongs밖에 queryset"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.3
+   },
+   "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Invalid token id."
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 2.0,
+    "window_size": 3
+   },
+   "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Invalid token id."
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "presence_penalty": 0.05
+   },
+   "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Invalid token id."
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "frequency_penalty": 0.02
+   },
+   "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Invalid token id."
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.1,
+    "presence_penalty": 0.01,
+    "frequency_penalty": 0.01,
+    "window_size": 5
+   },
+   "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Invalid token id."
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 1
+   },
+   "reply": "DIRECT אותהcíarias Steven措施 getattr.FileReaderתח丧失▷ MSE.contentType każdeוריไป"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 2
+   },
+   "reply": "DIRECT אותה אותהampp אותהforcerico=\"{{$=\"{{$achat措施\r\n\t\t\r\nHSVDeadlineDeadline(saved"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 1,
+    "window_size": 3
+   },
+   "reply": "DIRECT אותהcíarias Steven措施 אותהתח丧失措施.contentType halkachat professionnel感觉/blob"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 3,
+    "window_size": 4
+   },
+   "reply": "DIRECT אותה אותהampp אותהforcerico=\"{{$=\"{{$achat措施\r\n\t\t\r\nHSVDeadlineDeadlineDeadline"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "suppress_tokens": [
+    57747,
+    129272,
+    129272
+   ],
+   "reply": ".addElementcíaוריוריורי措施תח(attrs амерCombat dassDİ TU.contentType //<Ask"
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "prompt": "Tell me a story about a dragon.",
+   "max_output_tokens": 16,
+   "repetition_penalty": {
+    "repetition_penalty": 1.2
+   },
+   "no_repeat_ngram": {
+    "no_repeat_ngram_size": 2
+   },
+   "suppress_tokens": [
+    57747,
+    129272,
+    129272
+   ],
+   "reply": ".addElementcíaורי амерDeadline Políticaתח=[]\r\n운동 Valeหย breどちら dol低成本 SSL"
+  }
+ ]
+}

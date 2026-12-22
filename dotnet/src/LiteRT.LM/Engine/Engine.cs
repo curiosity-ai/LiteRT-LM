@@ -199,8 +199,13 @@ public sealed class Session
     public void RunPrefill(string text) => RunPrefill([text]);
 
     /// <summary>Port of <c>RunDecode</c>: decodes until a stop token, the output budget or the context limit.</summary>
-    public Responses RunDecode(int? maxOutputTokens = null, Action<Responses>? onStep = null, CancellationToken cancellation = default)
+    public Responses RunDecode(int? maxOutputTokens = null, Action<Responses>? onStep = null, CancellationToken cancellation = default) =>
+        RunDecode(new DecodeConfig { MaxOutputTokens = maxOutputTokens }, onStep, cancellation);
+
+    /// <summary>Port of <c>RunDecode(decode_config)</c>: decodes with the config's output limit and decoding constraints.</summary>
+    public Responses RunDecode(DecodeConfig decodeConfig, Action<Responses>? onStep = null, CancellationToken cancellation = default)
     {
+        int? maxOutputTokens = decodeConfig.MaxOutputTokens;
         _engine.EnsureActive(this);
         if (_state != SessionState.Prefilled) throw LiteRtLmException.Internal("Session is not prefilled yet.");
         if (Config.ApplyPromptTemplateInSession)
@@ -211,7 +216,7 @@ public sealed class Session
         _state = SessionState.Decoded;
         _stopTokenDetector.ResetBatch();
         var r = Tasks.Decode(_engine.Executor, _engine.Tokenizer, _stopTokenDetector, Config.NumOutputCandidates, _randomState,
-            maxOutputTokens ?? Config.MaxOutputTokens, onStep, cancellation);
+            maxOutputTokens ?? Config.MaxOutputTokens, onStep, cancellation, decodeConfig);
         return r;
     }
 

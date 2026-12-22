@@ -81,8 +81,18 @@ internal static class Tasks
 
     /// <summary>Port of <c>Tasks::Decode</c> with the executor's internal sampler.</summary>
     public static Responses Decode(LlmLiteRtCompiledModelExecutor executor, Tokenizer.Tokenizer tokenizer, StopTokenDetector stopTokenDetector,
-        int numOutputCandidates, RandomState randomState, int maxOutputTokens, Action<Responses>? callback = null, CancellationToken cancellation = default)
+        int numOutputCandidates, RandomState randomState, int maxOutputTokens, Action<Responses>? callback = null, CancellationToken cancellation = default,
+        DecodeConfig? decodeConfig = null)
     {
+        // DecodeOneStep::Create: the enabled constraints, in upstream's order, over the tokenizer's vocabulary.
+        var composite = new Components.ConstrainedDecoding.CompositeConstraint();
+        if (decodeConfig?.RepetitionPenaltyConfig is { Enabled: true } rp)
+            composite.AddConstraint(new Components.ConstrainedDecoding.RepetitionPenaltyConstraint(tokenizer.VocabSize, rp));
+        if (decodeConfig?.NoRepeatNgramConfig is { Enabled: true } nr)
+            composite.AddConstraint(new Components.ConstrainedDecoding.NoRepeatNgramConstraint(tokenizer.VocabSize, nr));
+        if (decodeConfig?.SuppressTokensConfig is { Enabled: true } st)
+            composite.AddConstraint(new Components.ConstrainedDecoding.SuppressTokensConstraint(tokenizer.VocabSize, st));
+        var constrainedDecoder = composite.IsEmpty ? null : new Components.ConstrainedDecoding.ConstrainedDecoder(composite, numOutputCandidates);
         var finalTexts = Enumerable.Range(0, numOutputCandidates).Select(_ => new System.Text.StringBuilder()).ToArray();
         var finalTokenIds = Enumerable.Range(0, numOutputCandidates).Select(_ => new List<int>()).ToArray();
         int stepBefore = executor.CurrentStep;
@@ -93,7 +103,7 @@ internal static class Tasks
         {
             cancellation.ThrowIfCancellationRequested();
             // DecodeOneStep::Run with the internal sampling path: one token per candidate.
-            var tokenIds = executor.Decode(randomState);
+            var tokenIds = executor.Decode(randomState, constrainedDecoder);
             bool allDone = false;
             var stepTexts = new string[numOutputCandidates];
             var stepIds = new int[numOutputCandidates][];

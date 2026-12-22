@@ -28,6 +28,10 @@ public sealed class OptionalArgs
     public int? MaxOutputTokens { get; set; }
     /// <summary>Arguments for the model data processor.</summary>
     public DataProcessorArguments? Args { get; set; }
+    /// <summary>Decoding constraints for the reply.</summary>
+    public Components.ConstrainedDecoding.RepetitionPenaltyConfig? RepetitionPenaltyConfig { get; set; }
+    public Components.ConstrainedDecoding.NoRepeatNgramConfig? NoRepeatNgramConfig { get; set; }
+    public Components.ConstrainedDecoding.SuppressTokensConfig? SuppressTokensConfig { get; set; }
 }
 
 /// <summary>Configuration of a conversation (ConversationConfig). Set the properties, then call <see cref="Build"/>.</summary>
@@ -398,7 +402,15 @@ public sealed class Conversation
                 _checkpointAfterUserPrefill = true;
             }
         }
-        var final = _session.RunDecode(maxOutputTokens, internalCallback.OnResponses);
+        // CreateDecodeConfig.
+        var decodeConfig = new DecodeConfig
+        {
+            MaxOutputTokens = maxOutputTokens,
+            RepetitionPenaltyConfig = args.RepetitionPenaltyConfig,
+            NoRepeatNgramConfig = args.NoRepeatNgramConfig,
+            SuppressTokensConfig = args.SuppressTokensConfig,
+        };
+        var final = _session.RunDecode(decodeConfig, internalCallback.OnResponses);
         internalCallback.OnResponses(new Responses(final.TaskState));
     }
 

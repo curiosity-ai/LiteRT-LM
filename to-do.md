@@ -140,7 +140,12 @@ add discovered work. See `CLAUDE.md` for conventions.
       tests are ported
 - [ ] Several sessions on one engine (upstream's execution manager switches executor contexts; the port gives the
       executor to the newest session), async API, session clone / checkpoints / rewind
-- [ ] External samplers, repetition penalty / no-repeat n-gram / suppress-tokens constraints, thinking budget
+- [x] Decoding constraints (`Components/ConstrainedDecoding`): repetition / presence / frequency penalties,
+  no-repeat n-grams and suppressed tokens with upstream's logit masks, composite constraint and host-side
+  constrained decoder, through `DecodeConfig` / `OptionalArgs`. 72 engine goldens (`tools/golden/make_decoding_golden.py`)
+  match; the seven test_lm-family replies that differ diverge at near-ties of the constrained logits (test_lm's
+  known deviation)
+- [ ] External samplers, thinking budget constraint, LLGuidance constraints
 - [ ] Ported `stop_token_detector_test.cc`, `buffered_streaming_detokenizer_test.cc`, `tasks_test.cc`, `session_advanced_test.cc`
 - [x] `Conversation` core (`Conversation/`): `ConversationConfig` (prompt template, channels and data processor
   config from the metadata), single-turn and full-history prompt rendering (`prompt_utils`), the streaming callback
@@ -164,7 +169,7 @@ add discovered work. See `CLAUDE.md` for conventions.
   goldens with tools, tool-call history and tool-response turns (also under the Gemma 3n and Gemma 4 templates) match.
 - [ ] LLGuidance tool-call constraints (constrained decoding) and `CreateConstraint` per processor
 - [ ] Conversation leftovers: async API with task groups and cancellation, `Clone`, constrained decoding, positive
-  thinking budgets, repetition penalty / no-repeat n-gram / suppress tokens per message, benchmark info, executor
+  thinking budgets, benchmark info, executor
   stats in end-of-turn messages, `conversation_test.cc` port
 - [ ] `litert_lm_main`-style CLI and a benchmark (prefill / decode tokens per second vs upstream)
 

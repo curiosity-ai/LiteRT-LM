@@ -348,14 +348,26 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         return logits;
     }
 
-    private TensorBuffer DecodeLogitsImpl(ReadOnlySpan<int> inputTokenIds)
+    private TensorBuffer DecodeLogitsImpl(ReadOnlySpan<int> inputTokenIds, Components.ConstrainedDecoding.ConstrainedDecoder? constrainedDecoder = null)
     {
         var logits = _decodeOutputBuffers[_signatures.OutputLogits];
+        bool lastRunIsDecode = RuntimeState.RanDecode;
         PrepareFirstDecode();
         var stepAndToken = GetTokenToDecode(inputTokenIds);
         if (stepAndToken.Token.Count == 0) throw LiteRtLmException.FailedPrecondition("There is no token to decode: prefill first.");
         DecodeInternal(stepAndToken.Token, logits);
         ConsumePendingOrAddProcessedToken(stepAndToken.Token);
+        if (constrainedDecoder is not null)
+        {
+            // The constraint state only advances with decode ids: the token fed by the first step after a prefill
+            // comes from the prompt.
+            if (lastRunIsDecode) constrainedDecoder.UpdateState([.. stepAndToken.Token.Select(t => t.Id)]);
+            var dims = logits.TensorType.Layout.Dimensions;
+            if (dims.Length != 3 || dims[1] != 1) throw LiteRtLmException.Internal("Only support logits with dimensions [batch_size, 1, vocab_size].");
+            if (logits.TensorType.ElementType != ElementType.Float32)
+                throw LiteRtLmException.Unimplemented("Constrained decoding of non-float32 logits is not ported.");
+            constrainedDecoder.ProcessLogits(logits.AsSpan<float>(), dims[0], dims[2]);
+        }
         RuntimeState.CurrentStep++;
         return logits;
     }
@@ -364,10 +376,10 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     /// Port of <c>Decode(decode_params)</c> without speculation: decodes one step, samples the next token with the
     /// runtime config's sampler parameters and makes it the pending token. Returns the tokens per output head.
     /// </summary>
-    public int[][] Decode(RandomState? randomState = null)
+    public int[][] Decode(RandomState? randomState = null, Components.ConstrainedDecoding.ConstrainedDecoder? constrainedDecoder = null)
     {
         long start = Stopwatch.GetTimestamp();
-        var logits = DecodeLogitsImpl(default);
+        var logits = DecodeLogitsImpl(default, constrainedDecoder);
         var dims = logits.TensorType.Layout.Dimensions;
         if (dims.Length != 3) throw LiteRtLmException.Internal("Output logits must be (batch, seq, vocab)");
         var ids = new int[dims[0] * dims[1]];
