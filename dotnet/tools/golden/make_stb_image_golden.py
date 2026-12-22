@@ -11,7 +11,8 @@ that stb_image takes its SSE2 JPEG paths like upstream's build:
     gcc -O2 -I stb dotnet/tools/golden/stb_harness.c -lm -o /tmp/stb_harness
 
 `stb_harness decode <image> <desired_channels> <out.raw>` prints "w h channels_in_file" (or "error <reason>") and
-writes the decoded pixels.
+writes the decoded pixels; `stb_harness info <image>` prints what stbi_info_from_memory reads from the header
+("w h channels" or "error <reason>").
 
 Usage (Python with numpy + Pillow, and ImageMagick's `convert` on PATH):
 
@@ -19,7 +20,8 @@ Usage (Python with numpy + Pillow, and ImageMagick's `convert` on PATH):
 
 Writes <output dir>/<case>.<ext> (the encoded test images), <output dir>/cases.json and <output dir>/outputs.bin.gz
 (the harness's decoded pixels, concatenated; cases.json records, per case and desired channel count, either the dims
-with the byte offset/length in the uncompressed outputs.bin, or the failure reason).
+with the byte offset/length in the uncompressed outputs.bin, or the failure reason; and under "info" the
+stbi_info_from_memory result).
 """
 import gzip
 import io
@@ -654,7 +656,14 @@ def main():
                 results.append({"desired": dc, "width": w, "height": h, "channels": c, "offset": len(blob),
                                 "length": len(px)})
                 blob += px
-            meta.append({"name": name, "file": fname, "results": results})
+            r = subprocess.run([harness, "info", path], capture_output=True, check=True)
+            line = r.stdout.decode("latin-1").rstrip("\n")
+            if line.startswith("error "):
+                info = {"error": line[len("error "):]}
+            else:
+                w, h, c = map(int, line.split())
+                info = {"width": w, "height": h, "channels": c}
+            meta.append({"name": name, "file": fname, "results": results, "info": info})
     with open(os.path.join(out_dir, "cases.json"), "w") as f:
         f.write("[\n" + ",\n".join(json.dumps(m, separators=(",", ":")) for m in meta) + "\n]\n")
     with open(os.path.join(out_dir, "outputs.bin.gz"), "wb") as f:
@@ -663,7 +672,9 @@ def main():
     print("%d cases, outputs %d bytes raw, golden dir %d bytes" % (len(meta), len(blob), total))
     for m in meta:
         errs = sorted({r["error"] for r in m["results"] if "error" in r})
-        print(m["name"], "errors:" if errs else "ok", ", ".join(errs))
+        info = m["info"]
+        print(m["name"], "errors:" if errs else "ok", ", ".join(errs),
+              "| info: " + (info["error"] if "error" in info else "%(width)d %(height)d %(channels)d" % info))
 
 
 if __name__ == "__main__":

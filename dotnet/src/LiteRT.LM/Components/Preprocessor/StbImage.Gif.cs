@@ -1,7 +1,7 @@
 // Port of the decoders of stb_image.h (commit f58f558) that support/preprocessor/stb_image_preprocessor.cc uses.
 //
 // This file: the GIF decoder (stbi__gif_test, stbi__gif_header, stbi__process_gif_raster, stbi__gif_load_next,
-// stbi__gif_load). stbi_load returns the first frame only.
+// stbi__gif_load, stbi__gif_info). stbi_load returns the first frame only.
 using System.Runtime.InteropServices;
 
 namespace LiteRT.LM.Components.Preprocessor;
@@ -495,4 +495,24 @@ public static unsafe partial class StbImage
 
         return u;
     }
+
+    // Port note: stbi__gif_info_raw has no return statement on its success path (undefined behaviour); the builds
+    // tried (gcc -O2 as C and C++, clang++ -O2) all report success there, so the port returns 1.
+    private static int GifInfoRaw(Context* s, int* x, int* y, int* comp)
+    {
+        Gif* g = AllocGif();
+        if (g == null) return Err("outofmem");
+        if (GifHeader(s, g, comp, 1) == 0)
+        {
+            Free(g);
+            Rewind(s);
+            return 0;
+        }
+        if (x != null) *x = g->W;
+        if (y != null) *y = g->H;
+        Free(g);
+        return 1;
+    }
+
+    private static int GifInfo(Context* s, int* x, int* y, int* comp) => GifInfoRaw(s, x, y, comp);
 }

@@ -217,7 +217,8 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] stb_image decoding (`StbImage*.cs`: JPEG baseline / progressive with the SSE2 IDCT, PNG with stb's zlib, BMP,
       GIF, TGA, PSD, PIC, HDR, PNM, format conversion, failure reasons): byte-identical to the harness on 149 images x
       desired channels 0..4. Inputs where stb returns uninitialised memory (e.g. truncated progressive JPEGs) give zeros
-- [ ] `StbImagePreprocessor` (decode, EXIF orientation, resize, normalize, patchify),
-      `StbImagePreprocessor`, audio preprocessing (mel filterbanks), and image / audio inputs in the engine (embedding
-      the encoder outputs in the prefill; no test LLM in the repository takes embeddings)
+- [x] `StbImagePreprocessor` (decode, EXIF orientation, resize, normalize, patchify, dry runs, header-only sizing with
+      a port of `stbi_info_from_memory`, checked against the harness on all goldens): all 26 upstream tests pass
+- [ ] Audio preprocessing (mel filterbanks), and image / audio inputs in the engine (embedding the encoder outputs in
+      the prefill; no test LLM in the repository takes embeddings)
 - [ ] Embedding engine

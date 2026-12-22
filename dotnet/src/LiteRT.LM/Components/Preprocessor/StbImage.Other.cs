@@ -1,7 +1,7 @@
 // Port of the decoders of stb_image.h (commit f58f558) that support/preprocessor/stb_image_preprocessor.cc uses.
 //
 // This file: the remaining formats upstream's build compiles in and stbi__load_main probes: Photoshop PSD, Softimage
-// PIC, PNM (P5/P6), Radiance HDR (with stbi__hdr_to_ldr) and Targa TGA.
+// PIC, PNM (P5/P6), Radiance HDR (with stbi__hdr_to_ldr) and Targa TGA, each with its stbi__*_info.
 namespace LiteRT.LM.Components.Preprocessor;
 
 public static unsafe partial class StbImage
@@ -27,6 +27,86 @@ public static unsafe partial class StbImage
             case 32: return bitsPerPixel / 8;
             default: return 0;
         }
+    }
+
+    private static int TgaInfo(Context* s, int* x, int* y, int* comp)
+    {
+        int tgaW, tgaH, tgaComp, tgaImageType, tgaBitsPerPixel, tgaColormapBpp;
+        int sz, tgaColormapType;
+        Get8(s); // discard Offset
+        tgaColormapType = Get8(s); // colormap type
+        if (tgaColormapType > 1)
+        {
+            Rewind(s);
+            return 0; // only RGB or indexed allowed
+        }
+        tgaImageType = Get8(s); // image type
+        if (tgaColormapType == 1)
+        {
+            // colormapped (paletted) image
+            if (tgaImageType != 1 && tgaImageType != 9)
+            {
+                Rewind(s);
+                return 0;
+            }
+            Skip(s, 4); // skip index of first colormap entry and number of entries
+            sz = Get8(s); // check bits per palette color entry
+            if ((sz != 8) && (sz != 15) && (sz != 16) && (sz != 24) && (sz != 32))
+            {
+                Rewind(s);
+                return 0;
+            }
+            Skip(s, 4); // skip image x and y origin
+            tgaColormapBpp = sz;
+        }
+        else
+        {
+            // "normal" image w/o colormap - only RGB or grey allowed, +/- RLE
+            if ((tgaImageType != 2) && (tgaImageType != 3) && (tgaImageType != 10) && (tgaImageType != 11))
+            {
+                Rewind(s);
+                return 0; // only RGB or grey allowed, +/- RLE
+            }
+            Skip(s, 9); // skip colormap specification and image x/y origin
+            tgaColormapBpp = 0;
+        }
+        tgaW = Get16LE(s);
+        if (tgaW < 1)
+        {
+            Rewind(s);
+            return 0; // test width
+        }
+        tgaH = Get16LE(s);
+        if (tgaH < 1)
+        {
+            Rewind(s);
+            return 0; // test height
+        }
+        tgaBitsPerPixel = Get8(s); // bits per pixel
+        Get8(s); // ignore alpha bits
+        if (tgaColormapBpp != 0)
+        {
+            if ((tgaBitsPerPixel != 8) && (tgaBitsPerPixel != 16))
+            {
+                // when using a colormap, tga_bits_per_pixel is the size of the indexes
+                Rewind(s);
+                return 0;
+            }
+            tgaComp = TgaGetComp(tgaColormapBpp, 0, null);
+        }
+        else
+        {
+            tgaComp = TgaGetComp(tgaBitsPerPixel, (tgaImageType == 3) || (tgaImageType == 11) ? 1 : 0, null);
+        }
+        if (tgaComp == 0)
+        {
+            Rewind(s);
+            return 0;
+        }
+        if (x != null) *x = tgaW;
+        if (y != null) *y = tgaH;
+        if (comp != null) *comp = tgaComp;
+        return 1; // seems to have passed everything
     }
 
     private static int TgaTest(Context* s)
@@ -302,6 +382,46 @@ public static unsafe partial class StbImage
         int r = Get32BE(s) == 0x38425053 ? 1 : 0;
         Rewind(s);
         return r;
+    }
+
+    private static int PsdInfo(Context* s, int* x, int* y, int* comp)
+    {
+        int channelCount, dummy, depth;
+        if (x == null) x = &dummy;
+        if (y == null) y = &dummy;
+        if (comp == null) comp = &dummy;
+        if (Get32BE(s) != 0x38425053)
+        {
+            Rewind(s);
+            return 0;
+        }
+        if (Get16BE(s) != 1)
+        {
+            Rewind(s);
+            return 0;
+        }
+        Skip(s, 6);
+        channelCount = Get16BE(s);
+        if (channelCount < 0 || channelCount > 16)
+        {
+            Rewind(s);
+            return 0;
+        }
+        *y = (int)Get32BE(s);
+        *x = (int)Get32BE(s);
+        depth = Get16BE(s);
+        if (depth != 8 && depth != 16)
+        {
+            Rewind(s);
+            return 0;
+        }
+        if (Get16BE(s) != 3)
+        {
+            Rewind(s);
+            return 0;
+        }
+        *comp = 4;
+        return 1;
     }
 
     private static int PsdDecodeRle(Context* s, byte* p, int pixelCount)
@@ -780,6 +900,67 @@ public static unsafe partial class StbImage
         return r;
     }
 
+    private static int PicInfo(Context* s, int* x, int* y, int* comp)
+    {
+        int actComp = 0, numPackets = 0, chained, dummy;
+        PicPacket* packets = stackalloc PicPacket[10];
+
+        if (x == null) x = &dummy;
+        if (y == null) y = &dummy;
+        if (comp == null) comp = &dummy;
+
+        if (PicIs4(s, [0x53, 0x80, 0xF6, 0x34]) == 0)
+        {
+            Rewind(s);
+            return 0;
+        }
+
+        Skip(s, 88);
+
+        *x = Get16BE(s);
+        *y = Get16BE(s);
+        if (AtEof(s))
+        {
+            Rewind(s);
+            return 0;
+        }
+        if ((*x) != 0 && (1 << 28) / (*x) < (*y))
+        {
+            Rewind(s);
+            return 0;
+        }
+
+        Skip(s, 8);
+
+        do
+        {
+            if (numPackets == 10)
+                return 0; // (no rewind, as in stb)
+
+            PicPacket* packet = &packets[numPackets++];
+            chained = Get8(s);
+            packet->Size = Get8(s);
+            packet->Type = Get8(s);
+            packet->Channel = Get8(s);
+            actComp |= packet->Channel;
+
+            if (AtEof(s))
+            {
+                Rewind(s);
+                return 0;
+            }
+            if (packet->Size != 8)
+            {
+                Rewind(s);
+                return 0;
+            }
+        } while (chained != 0);
+
+        *comp = (actComp & 0x10) != 0 ? 4 : 3;
+
+        return 1;
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
     // Radiance RGBE HDR loader
 
@@ -1100,6 +1281,55 @@ public static unsafe partial class StbImage
         }
         Free(data);
         return output;
+    }
+
+    private static int HdrInfo(Context* s, int* x, int* y, int* comp)
+    {
+        byte* buffer = stackalloc byte[HdrBufLen];
+        byte* token;
+        int valid = 0;
+        int dummy;
+
+        if (x == null) x = &dummy;
+        if (y == null) y = &dummy;
+        if (comp == null) comp = &dummy;
+
+        if (HdrTest(s) == 0)
+        {
+            Rewind(s);
+            return 0;
+        }
+
+        for (;;)
+        {
+            token = HdrGetToken(s, buffer);
+            if (token[0] == 0) break;
+            if (StrCmp(token, "FORMAT=32-bit_rle_rgbe"u8) == 0) valid = 1;
+        }
+
+        if (valid == 0)
+        {
+            Rewind(s);
+            return 0;
+        }
+        token = HdrGetToken(s, buffer);
+        if (!StartsWith(token, "-Y "u8))
+        {
+            Rewind(s);
+            return 0;
+        }
+        token += 3;
+        *y = StrToL(token, out token);
+        while (*token == ' ') ++token;
+        if (!StartsWith(token, "+X "u8))
+        {
+            Rewind(s);
+            return 0;
+        }
+        token += 3;
+        *x = StrToL(token, out _);
+        *comp = 3;
+        return 1;
     }
 
     // ---------------------------------------------------------------------------------------------------------------

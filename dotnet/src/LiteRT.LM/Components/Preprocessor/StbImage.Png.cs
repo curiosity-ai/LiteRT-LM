@@ -1,7 +1,7 @@
 // Port of the decoders of stb_image.h (commit f58f558) that support/preprocessor/stb_image_preprocessor.cc uses.
 //
 // This file: stb's zlib decoder (stbi__zbuild_huffman, stbi__parse_zlib, ..., stbi_zlib_decode_malloc_guesssize_headerflag)
-// and the PNG decoder (stbi__parse_png_file, stbi__create_png_image*, stbi__do_png).
+// and the PNG decoder (stbi__parse_png_file, stbi__create_png_image*, stbi__do_png, stbi__png_info).
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -1165,5 +1165,25 @@ public static unsafe partial class StbImage
         int r = CheckPngHeader(s);
         Rewind(s);
         return r;
+    }
+
+    private static int PngInfoRaw(Png* p, int* x, int* y, int* comp)
+    {
+        if (ParsePngFile(p, ScanHeader, 0) == 0)
+        {
+            Rewind(p->S);
+            return 0;
+        }
+        if (x != null) *x = (int)p->S->ImgX;
+        if (y != null) *y = (int)p->S->ImgY;
+        if (comp != null) *comp = p->S->ImgN;
+        return 1;
+    }
+
+    private static int PngInfo(Context* s, int* x, int* y, int* comp)
+    {
+        Png p;
+        p.S = s;
+        return PngInfoRaw(&p, x, y, comp);
     }
 }

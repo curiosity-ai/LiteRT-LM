@@ -1,8 +1,9 @@
 // Golden tests of StbImage (the C# port of the stb_image decoders that support/preprocessor/stb_image_preprocessor.cc
 // uses): every image under tests/golden/stb_image is decoded for desired_channels 0..4 and compared byte for byte
 // (and dims / channels_in_file / failure reason) with stb_image.h at upstream's pinned commit
-// (tools/golden/make_stb_image_golden.py + tools/golden/stb_harness.c). Plus a randomized check that the SSE2 IDCT
-// and its scalar emulation agree, including on extreme coefficients where stb's SIMD and generic kernels differ.
+// (tools/golden/make_stb_image_golden.py + tools/golden/stb_harness.c), and its header is read with InfoFromMemory and
+// compared with stbi_info_from_memory. Plus a randomized check that the SSE2 IDCT and its scalar emulation agree,
+// including on extreme coefficients where stb's SIMD and generic kernels differ.
 using System.IO.Compression;
 using System.Text.Json.Nodes;
 using LiteRT.LM.Components.Preprocessor;
@@ -57,6 +58,36 @@ public sealed class StbImageTests
                 $"{name} desired={desired}: first difference at byte {mismatch} " +
                 (mismatch < expected.Length ? $"(expected {expected[mismatch]}, got {pixels[mismatch]})" : ""));
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(CaseNames))]
+    public void InfoMatchesStbImage(string name)
+    {
+        JsonNode c = Cases.Value.First(n => (string)n!["name"]! == name)!;
+        byte[] file = File.ReadAllBytes(Path.Combine(Dir, (string)c["file"]!));
+        JsonNode info = c["info"]!;
+        bool ok = StbImage.InfoFromMemory(file, out int w, out int h, out int channels);
+        if (info["error"] is { } error)
+        {
+            Assert.False(ok, $"{name}: expected failure '{error}', got {w}x{h}x{channels}");
+            Assert.Equal((string)error!, StbImage.FailureReason);
+            return;
+        }
+        Assert.True(ok, $"{name}: failed with '{StbImage.FailureReason}'");
+        Assert.Equal(((int)info["width"]!, (int)info["height"]!, (int)info["channels"]!), (w, h, channels));
+    }
+
+    [Fact]
+    public void InfoCoversHeadersOfImagesThatFailToDecode()
+    {
+        // stbi_info_from_memory reads only the header, so it succeeds on images whose pixel data is corrupt or truncated.
+        var names = Cases.Value
+            .Where(n => n!["info"]!["error"] == null && n["results"]!.AsArray().Any(r => r!["error"] != null))
+            .Select(n => (string)n!["name"]!).ToList();
+        Assert.True(names.Count >= 10, $"only {names.Count} cases: {string.Join(", ", names)}");
+        Assert.Contains("pnm_truncated", names);
+        Assert.Contains("png_truncated_idat", names);
     }
 
     [Fact]

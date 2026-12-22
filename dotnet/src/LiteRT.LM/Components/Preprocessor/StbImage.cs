@@ -8,7 +8,8 @@
 // (stbi_load_from_memory + stbi_failure_reason), including the SSE2 IDCT's 16-bit wrap-around and saturation.
 //
 // This file: the public API, the memory context (stbi__context / stbi__start_mem / stbi__get8 ...), the format
-// dispatch (stbi__load_main, stbi__load_and_postprocess_8bit), the 16->8-bit conversion and stbi__convert_format.
+// dispatch (stbi__load_main, stbi__load_and_postprocess_8bit, stbi_info_from_memory / stbi__info_main), the 16->8-bit
+// conversion and stbi__convert_format.
 // The decoders are in StbImage.Jpeg.cs, StbImage.Png.cs (with stb's zlib), StbImage.Bmp.cs, StbImage.Gif.cs and
 // StbImage.Other.cs (TGA, PSD, PIC, HDR, PNM).
 //
@@ -23,7 +24,7 @@ using System.Runtime.InteropServices;
 
 namespace LiteRT.LM.Components.Preprocessor;
 
-/// <summary>Port of stb_image's <c>stbi_load_from_memory</c> / <c>stbi_failure_reason</c>.</summary>
+/// <summary>Port of stb_image's <c>stbi_load_from_memory</c> / <c>stbi_info_from_memory</c> / <c>stbi_failure_reason</c>.</summary>
 public static unsafe partial class StbImage
 {
     private const int MaxDimensions = 1 << 24; // STBI_MAX_DIMENSIONS
@@ -66,6 +67,57 @@ public static unsafe partial class StbImage
         {
             FreeAll();
         }
+    }
+
+    /// <summary>
+    /// <c>stbi_info_from_memory(data, len, &amp;width, &amp;height, &amp;channels)</c>: reads the image's dimensions and
+    /// channel count from its header without decoding the pixels. Returns false on failure (see
+    /// <see cref="FailureReason"/>).
+    /// </summary>
+    /// <remarks>Port note: on failure stb leaves in the outputs whatever a format's probe wrote before it gave up
+    /// (callers ignore them); the port sets them to 0.</remarks>
+    public static bool InfoFromMemory(ReadOnlySpan<byte> data, out int width, out int height, out int channels)
+    {
+        int x = 0, y = 0, comp = 0;
+        int r;
+        try
+        {
+            fixed (byte* buffer = data)
+            {
+                Context s;
+                StartMem(&s, buffer, data.Length);
+                r = InfoMain(&s, &x, &y, &comp);
+            }
+        }
+        finally
+        {
+            FreeAll();
+        }
+        if (r == 0)
+        {
+            width = height = channels = 0;
+            return false;
+        }
+        width = x;
+        height = y;
+        channels = comp;
+        return true;
+    }
+
+    // stbi__info_main: note the probe order differs from stbi__load_main's.
+    private static int InfoMain(Context* s, int* x, int* y, int* comp)
+    {
+        if (JpegInfo(s, x, y, comp) != 0) return 1;
+        if (PngInfo(s, x, y, comp) != 0) return 1;
+        if (GifInfo(s, x, y, comp) != 0) return 1;
+        if (BmpInfo(s, x, y, comp) != 0) return 1;
+        if (PsdInfo(s, x, y, comp) != 0) return 1;
+        if (PicInfo(s, x, y, comp) != 0) return 1;
+        if (PnmInfo(s, x, y, comp) != 0) return 1;
+        if (HdrInfo(s, x, y, comp) != 0) return 1;
+        // test tga last because it's a crappy test!
+        if (TgaInfo(s, x, y, comp) != 0) return 1;
+        return Err("unknown image type");
     }
 
     // ---------------------------------------------------------------------------------------------------------------

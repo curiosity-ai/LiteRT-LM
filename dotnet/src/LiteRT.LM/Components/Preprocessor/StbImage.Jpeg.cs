@@ -1755,4 +1755,26 @@ public static unsafe partial class StbImage
         Free(j);
         return r;
     }
+
+    private static int JpegInfoRaw(Jpeg* j, int* x, int* y, int* comp)
+    {
+        if (DecodeJpegHeader(j, ScanHeader) == 0)
+        {
+            Rewind(j->S);
+            return 0;
+        }
+        if (x != null) *x = (int)j->S->ImgX;
+        if (y != null) *y = (int)j->S->ImgY;
+        if (comp != null) *comp = j->S->ImgN >= 3 ? 3 : 1;
+        return 1;
+    }
+
+    private static int JpegInfo(Context* s, int* x, int* y, int* comp)
+    {
+        Jpeg* j = AllocJpeg(s);
+        if (j == null) return Err("outofmem");
+        int result = JpegInfoRaw(j, x, y, comp);
+        Free(j);
+        return result;
+    }
 }

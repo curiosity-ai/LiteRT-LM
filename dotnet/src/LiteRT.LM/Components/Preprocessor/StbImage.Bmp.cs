@@ -1,6 +1,6 @@
 // Port of the decoders of stb_image.h (commit f58f558) that support/preprocessor/stb_image_preprocessor.cc uses.
 //
-// This file: the Microsoft/Windows BMP decoder (stbi__bmp_test, stbi__bmp_parse_header, stbi__bmp_load).
+// This file: the Microsoft/Windows BMP decoder (stbi__bmp_test, stbi__bmp_parse_header, stbi__bmp_load, stbi__bmp_info).
 namespace LiteRT.LM.Components.Preprocessor;
 
 public static unsafe partial class StbImage
@@ -433,5 +433,26 @@ public static unsafe partial class StbImage
         *y = (int)s->ImgY;
         if (comp != null) *comp = s->ImgN;
         return output;
+    }
+
+    private static int BmpInfo(Context* s, int* x, int* y, int* comp)
+    {
+        BmpData info = default;
+        info.AllA = 255;
+        if (!BmpParseHeader(s, &info))
+        {
+            Rewind(s);
+            return 0;
+        }
+        if (x != null) *x = (int)s->ImgX;
+        if (y != null) *y = (int)s->ImgY;
+        if (comp != null)
+        {
+            if (info.Bpp == 24 && info.Ma == 0xff000000)
+                *comp = 3;
+            else
+                *comp = info.Ma != 0 ? 4 : 3;
+        }
+        return 1;
     }
 }
