@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>LiteRT-LM for .NET: LLM engine, sessions, tokenizers and samplers on the C# LiteRT port (C# port of runtime/).</Description>
+    <RootNamespace>LiteRT.LM</RootNamespace>
+    <!-- Generated protobuf code is not documented / nullable-annotated. -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../LiteRT.LM.Schema/LiteRT.LM.Schema.csproj" />
+    <PackageReference Include="LiteRT" Version="$(LiteRTVersion)" />
+    <PackageReference Include="Google.Protobuf" Version="3.31.1" />
+    <PackageReference Include="Grpc.Tools" Version="2.72.0" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The upstream protos, compiled in place: their imports are relative to the repository root. -->
+    <Protobuf Include="$(LiteRtLmRoot)/runtime/proto/*.proto" ProtoRoot="$(LiteRtLmRoot)" GrpcServices="None" Access="Public" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="LiteRT.LM.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,24 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <TieredPGO>true</TieredPGO>
+    <!-- The C# LiteRT port (curiosity-ai/LiteRT, dotnet/) is consumed as NuGet packages. They are not published yet:
+         build.sh packs a local checkout into artifacts/packages with a unique 0.1.0-local.* version, and the
+         floating reference below picks the newest one. -->
+    <LiteRTVersion>0.1.0-*</LiteRTVersion>
+    <!-- Repository root (the upstream C++ sources, protos and test data are the specification). -->
+    <LiteRtLmRoot>$(MSBuildThisFileDirectory)..</LiteRtLmRoot>
+  </PropertyGroup>
+  <PropertyGroup>
+    <Version>0.1.0-preview</Version>
+    <Authors>LiteRT-LM .NET port contributors</Authors>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/curiosity-ai/LiteRT-LM</RepositoryUrl>
+  </PropertyGroup>
+</Project>

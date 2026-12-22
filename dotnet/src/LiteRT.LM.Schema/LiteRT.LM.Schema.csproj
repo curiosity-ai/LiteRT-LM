@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Reader for the LiteRT-LM .litertlm container (C# port of schema/core).</Description>
+    <RootNamespace>LiteRT.LM.Schema</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="LiteRT.Schema" Version="$(LiteRTVersion)" />
+    <PackageReference Include="LiteRT.Runtime" Version="$(LiteRTVersion)" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="LiteRT.LM" />
+    <InternalsVisibleTo Include="LiteRT.LM.Tests" />
+  </ItemGroup>
+</Project>

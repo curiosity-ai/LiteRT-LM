@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
+    <PackageReference Include="xunit" Version="2.*" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.*" PrivateAssets="all" />
+    <!-- Builds header FlatBuffers for the reader tests (upstream uses flatc's builder). -->
+    <PackageReference Include="Google.FlatBuffers" Version="25.*" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/LiteRT.LM/LiteRT.LM.csproj" />
+  </ItemGroup>
+</Project>
