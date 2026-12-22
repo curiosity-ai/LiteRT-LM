@@ -71,7 +71,18 @@ add discovered work. See `CLAUDE.md` for conventions.
       g++ 13 results on tie-heavy inputs (`tools/golden/std_algorithms_golden.cc`)
 - [x] `StopTokenDetector`
 - [x] `scoring_cpu_util` (`ComputeLogLikelihood`); libstdc++ `nth_element` reproduced (k = vocab keeps id order)
-- [ ] `PromptTemplate` (jinja chat templates; upstream uses minja) and the noop template
+- [x] `PromptTemplate` (`Components/PromptTemplate.cs`): upstream renders chat templates with the Rust minijinja 3.1.0
+  crate (`runtime/components/rust/minijinja_template.rs`); the port is a C# minijinja (`Components/Jinja/`: lexer,
+  parser, tree-walking interpreter, value model, builtin filters / tests / globals, `meta.rs` for undeclared
+  variables) with upstream's environment (trim_blocks, lstrip_blocks, keep_trailing_newline, strftime_now,
+  raise_exception, tojson, lstrip / rstrip, `none` test, `map.get`) and `EditTemplateForMinijinja`. Validated against
+  `tools/golden/jinja_golden` (upstream's Rust environment built against minijinja 3.1.0): all 23 chat templates in
+  the repository under 8 conversations each plus 86 feature snippets render identically, including error messages and
+  undeclared variables (`tests/golden/jinja`); `prompt_template_test.cc` is ported and passes.
+- [ ] Jinja leftovers: `groupby`, `indent`, `format`, `pprint`, `urlencode`, `debug`; auto-escaping inside
+  `{% autoescape %}` blocks; `{% include %}` / `{% import %}` (a single template has nothing to load). No template in
+  the repository uses them.
+- [ ] Noop prompt template (`prompt_template_noop.cc`, builds without Rust)
 - [ ] `ModelResources` (litert_lm, task, hf_dir, streaming)
 - [ ] `EmbeddingLookup` (text embeddings from a TFLite embedder section)
 - [ ] Constrained decoding (llguidance) — later
