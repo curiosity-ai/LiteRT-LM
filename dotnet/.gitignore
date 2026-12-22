@@ -1,4 +1,3 @@
 artifacts/
 bin/
 obj/
-*.xnnpack_cache

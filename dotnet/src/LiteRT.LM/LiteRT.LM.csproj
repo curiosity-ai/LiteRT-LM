@@ -14,6 +14,8 @@
   <ItemGroup>
     <!-- The upstream protos, compiled in place: their imports are relative to the repository root. -->
     <Protobuf Include="$(LiteRtLmRoot)/runtime/proto/*.proto" ProtoRoot="$(LiteRtLmRoot)" GrpcServices="None" Access="Public" />
+    <!-- sentencepiece_model.proto, copied verbatim from SentencePiece 0.2.3 (upstream fetches SentencePiece at build time). -->
+    <Protobuf Include="Tokenizer/SentencePiece/sentencepiece_model.proto" GrpcServices="None" Access="Public" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="LiteRT.LM.Tests" />

@@ -24,11 +24,20 @@ add discovered work. See `CLAUDE.md` for conventions.
 
 ## Phase 2 — tokenizers (runtime/components/tokenizer, support/tokenizer)
 
-- [ ] `Tokenizer` interface (`TextToTokenIds`, `TokenIdsToText`, `TokenToId`, bos/eos, merged byte tokens)
-- [ ] SentencePiece tokenizer (unigram + BPE, normalizer, byte fallback) — port or reuse, validated token-for-token
+- [x] `Tokenizer` interface (`TextToTokenIds`, `TokenIdsToText`, `TokenToId`, `MergeTokenIds`, `TokenIdsToTexts`)
+- [ ] `Tokenizer.TokenIdsToTensorBuffer` / `TensorBufferToTokenIds` (with the executor)
+- [x] SentencePiece port (`Tokenizer/SentencePiece/`, from SentencePiece 0.2.3 + LiteRT-LM's `sentencepiece.patch`):
+      unigram (Viterbi `EncodeOptimized`), BPE (libstdc++ heap order for ties), char, word; normalizer with the
+      precompiled Darts charsmap; byte fallback; decoder. Token-for-token equal to the sentencepiece wheel and the
+      engine on `sentencepiece.model` (unigram + NFKC), `gemma3_sentencepiece.model` (BPE, byte fallback,
+      user-defined symbols) and `fake_gemma4.litertlm` (goldens: `tools/golden/make_tokenizer_golden.py`)
+- [x] `SentencePieceTokenizer` + ported `sentencepiece_tokenizer_test.cc`
+- [ ] SentencePiece NBest / sampling encodings, extra options (bos/eos/reverse) — not used by LiteRT-LM
 - [ ] HuggingFace tokenizer (tokenizer.json: BPE / WordPiece / Unigram, pre-tokenizers, normalizers, decoders)
 - [ ] `BufferedStreamingDetokenizer` (incomplete UTF-8 across tokens)
-- [ ] Ported tokenizer tests + golden tokenization vs `litert-lm-api` on the testdata models
+- [ ] Ported `tokenizer_test.cc`, `buffered_streaming_detokenizer_test.cc`, `huggingface_tokenizer_test.cc`
+- Note: the engine's Python binding passes text as C strings, so engine goldens stop at the first NUL; the
+  sentencepiece-wheel goldens cover NUL bytes
 
 ## Phase 3 — components
 
