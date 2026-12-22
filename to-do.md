@@ -212,7 +212,9 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] Image preprocessing utilities (`Components/Preprocessor/ImagePreprocessorUtils.cs`): parameters, aspect-ratio
       sizing, patchify (incl. merged sub-patches), dry runs, Highway-matching pixel conversion, EXIF orientation;
       `image_preprocessor_utils_test.cc` and `pixel_convert_test.cc` are ported
-- [ ] stb_image decoding and stb_image_resize2 (bit-exact against a harness built from upstream's stb commit),
+- [x] stb_image_resize2 (`StbResize.cs`, the sRGB uint8 Catmull-Rom path `ResizeSrgbUint8` uses, RGBA included):
+      byte-identical to a harness built from upstream's stb commit (`tools/golden/stb_harness.c`) on 104 cases
+- [ ] stb_image decoding (bit-exact against the same harness),
       `StbImagePreprocessor`, audio preprocessing (mel filterbanks), and image / audio inputs in the engine (embedding
       the encoder outputs in the prefill; no test LLM in the repository takes embeddings)
 - [ ] Embedding engine
