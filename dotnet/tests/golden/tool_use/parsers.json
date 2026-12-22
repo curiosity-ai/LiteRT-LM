@@ -1,0 +1,2010 @@
+[
+ {
+  "syntax": "fc",
+  "text": "call:tool_name{x:1}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "tool_name",
+    "arguments": {
+     "x": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "[{\n                \"name\": \"tool_name\",\n                \"arguments\": {\n                  \"x\": 1\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:tool_name{text:<escape>hello world<escape>}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "tool_name",
+    "arguments": {
+     "text": "hello world"
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "[{\n                \"name\": \"tool_name\",\n                \"arguments\": {\n                  \"text\": \"hello world\"\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:tool_name{}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "tool_name",
+    "arguments": {}
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "[{\n                \"name\": \"tool_name\",\n                \"arguments\": {}\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:tool_name",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "tool_name",
+    "arguments": {}
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:tool_name{text:<|\"|>hello world<|\"|>}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "tool_name",
+    "arguments": {
+     "text": "hello world"
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:tool_name{text:<escape>foo 'bar' baz<escape>}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "tool_name",
+    "arguments": {
+     "text": "foo 'bar' baz"
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "[{\n                \"name\": \"tool_name\",\n                \"arguments\": {\n                  \"text\": \"foo 'bar' baz\"\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:tool_name{text:<escape>foo \"bar\" baz<escape>}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "tool_name",
+    "arguments": {
+     "text": "foo \"bar\" baz"
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "[{\n                \"name\": \"tool_name\",\n                \"arguments\": {\n                  \"text\": \"foo \\\"bar\\\" baz\"\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:tool_name{text:<escape>foo \\b\\a\\r baz<escape>}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "tool_name",
+    "arguments": {
+     "text": "foo \\b\\a\\r baz"
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "[{\n                \"name\": \"tool_name\",\n                \"arguments\": {\n                  \"text\": \"foo \\\\b\\\\a\\\\r baz\"\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:tool_name{text:<escape>\"foo \\\"bar\\\" baz\"<escape>}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "tool_name",
+    "arguments": {
+     "text": "\"foo \\\"bar\\\" baz\""
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "[{\n                \"name\": \"tool_name\",\n                \"arguments\": {\n                  \"text\": \"\\\"foo \\\\\\\"bar\\\\\\\" baz\\\"\"\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:empty_args_func{}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "empty_args_func",
+    "arguments": {}
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "[{\n                \"name\": \"empty_args_func\",\n                \"arguments\": {}\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:complex_func{\n  str_arg:<escape>value<escape>,\n  int_arg:123,\n  float_arg:-4.5,\n  bool_arg:false,\n  null_arg:null,\n  list_arg:[1,<escape>two<escape>,true,null,{nested_key:<escape>nested_val<escape>}],\n  obj_arg:{\n    nested_str:<escape>val1<escape>,\n    nested_int:-678,\n    nested_float:9.1,\n    nested_bool:true,\n    nested_null:null,\n    nested_list:[10,20],\n    nested_obj: {\n      key:<escape>val<escape>\n    }\n  }\n}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "complex_func",
+    "arguments": {
+     "str_arg": "value",
+     "int_arg": 123,
+     "float_arg": -4.5,
+     "bool_arg": false,
+     "null_arg": null,
+     "list_arg": [
+      1,
+      "two",
+      true,
+      null,
+      {
+       "nested_key": "nested_val"
+      }
+     ],
+     "obj_arg": {
+      "nested_str": "val1",
+      "nested_int": -678,
+      "nested_float": 9.1,
+      "nested_bool": true,
+      "nested_null": null,
+      "nested_list": [
+       10,
+       20
+      ],
+      "nested_obj": {
+       "key": "val"
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "[{\n                \"name\": \"complex_func\",\n                \"arguments\": {\n                  \"str_arg\": \"value\",\n                  \"int_arg\": 123,\n                  \"float_arg\": -4.5,\n                  \"bool_arg\": false,\n                  \"null_arg\": null,\n                  \"list_arg\": [\n                    1,\n                    \"two\",\n                    true,\n                    null,\n                    {\n                      \"nested_key\": \"nested_val\"\n                    }\n                  ],\n                  \"obj_arg\": {\n                    \"nested_str\": \"val1\",\n                    \"nested_int\": -678,\n                    \"nested_float\": 9.1,\n                    \"nested_bool\": true,\n                    \"nested_null\": null,\n                    \"nested_list\": [\n                      10,\n                      20\n                    ],\n                    \"nested_obj\": {\n                      \"key\": \"val\"\n                    }\n                  }\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:bad_tool_call{x:1,}",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:{x:1}",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:wrong_args[1,2,3]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:{1}",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "[]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "print{x:1}",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:print{text:\"hello\"}",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:foo{a:1,b:2,a:3}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "foo",
+    "arguments": {
+     "a": 1,
+     "b": 2
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "[{\n                \"name\": \"foo\",\n                \"arguments\": {\n                  \"a\": 1,\n                  \"b\": 2\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:tool.name-123{}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "tool.name-123",
+    "arguments": {}
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "[{\n                \"name\": \"tool.name-123\",\n                \"arguments\": {}\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:tool_name{param.name-123:1}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "tool_name",
+    "arguments": {
+     "param.name-123": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "[{\n                \"name\": \"tool_name\",\n                \"arguments\": {\n                  \"param.name-123\": 1\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "[{\n        \"name\": \"tool_name\",\n        \"arguments\": {\n          \"x\": 1\n        }\n      }]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "License",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "AS IS",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "nlohmann/json.hpp",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "positive_int",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "1000",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "negative_int",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "-678",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "zero",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "0",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "float_with_zero_fraction",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "1000.0",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "float",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "3.14",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "exponent",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "1e3",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "large_int_above_2_53",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "9007199254740993",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:test_tool{value:",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "}",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "arguments",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "value",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "]]]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "[[[call:tool_name{x:1}]]]",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "UTF-8",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:tool_name{text:<escape>é",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {}
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {}
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:1}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:-0.5e3,b:0,c:007}",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:<escape>x<|\"|>}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": "x"
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:<escape>}",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:<escape>multi\nline<escape>,b:[1,[2,{c:null}]]}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": "multi\nline",
+     "b": [
+      1,
+      [
+       2,
+       {
+        "c": null
+       }
+      ]
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:1,a:2}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:a.b-c{x_y:true,z:false}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "a.b-c",
+    "arguments": {
+     "x_y": true,
+     "z": false
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "  call : f { a : 1 }  ",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:1,}",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:1}call:g{}",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:1} trailing",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:12345678901234567890}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": 1.2345678901234567e+19
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:1e400}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": null
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:.5}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": 0.5
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:-.5}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": -0.5
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:-e5}",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{trueish:truex}",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:callx{}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "callx",
+    "arguments": {}
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:call{}",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:@1}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:<escape>😀<escape>}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": "😀"
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:[]}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": []
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:{}}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": {}
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "callf",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "",
+  "ok": true,
+  "tool_calls": []
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:<|\"|>quote<|\"|>,b:<escape>e<escape>}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": "quote",
+     "b": "e"
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:1.}",
+  "ok": false
+ },
+ {
+  "syntax": "fc",
+  "text": "call:f{a:0x10}",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": \"hello\"\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"func_1\",\n                \"arguments\": {\n                  \"x\": \"hello\"\n                }\n              },\n              {\n                \"name\": \"func_2\",\n                \"arguments\": {\n                  \"y\": 2\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "func_1(x='hello')\nfunc_2(y=2)",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "func_1",
+    "arguments": {
+     "x": "hello"
+    }
+   },
+   {
+    "name": "func_2",
+    "arguments": {
+     "y": 2
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "[]",
+  "ok": true,
+  "tool_calls": []
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {}\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": 1\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": -1\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": 1.1\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": -1.1\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": -0.1\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": true\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": [1, 2, 3]\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": [1, 2, \"hello\"]\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": [[1, 2], [3, 4]]\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": []\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": {\"hello\": \"world\", \"foo\": \"bar\"}\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": {\"outer\": {\"hello\": \"world\", \"foo\": \"bar\"}}\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": {}\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": null\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": \"None\"\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": {\n                    \"__type__\": \"Obj\",\n                    \"hello\": \"world\",\n                    \"foo\": 1\n                  }\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n                \"name\": \"function_name\",\n                \"arguments\": {\n                  \"x\": [\n                    {\n                      \"hello\": \"world\",\n                      \"foo\": \"bar\"\n                    },\n                    {\n                      \"foo\": 1,\n                      \"bar\": 2\n                    }\n                  ]\n                }\n              }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[{\n        \"name\": \"function_name\",\n        \"arguments\": {\n          \"x\": 1\n        }\n      }]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "License",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "AS IS",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "nlohmann/json.hpp",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x='hello')",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": "hello"
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "[func_1(x='hello'), func_2(y=2)]",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "func_1",
+    "arguments": {
+     "x": "hello"
+    }
+   },
+   {
+    "name": "func_2",
+    "arguments": {
+     "y": 2
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "invalid_tool_call",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "function_name()",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {}
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x=1)",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x=-1)",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": -1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x=1.1)",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": 1.1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x=-1.1)",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": -1.1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x=-.1)",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": -0.1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x=True)",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": true
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x=[1, 2, 3])",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": [
+      1,
+      2,
+      3
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x=[1, 2, 'hello'])",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": [
+      1,
+      2,
+      "hello"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x=[[1, 2], [3, 4]])",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": [
+      [
+       1,
+       2
+      ],
+      [
+       3,
+       4
+      ]
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x=[])",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": []
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x={'hello': 'world', 'foo': 'bar'})",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": {
+      "hello": "world",
+      "foo": "bar"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x={'outer': {'hello': 'world', 'foo': 'bar'}})",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": {
+      "outer": {
+       "hello": "world",
+       "foo": "bar"
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x={})",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": {}
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x=None)",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": null
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x=\"None\")",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": "None"
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x=Obj(hello='world', foo=1))",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": {
+      "__type__": "Obj",
+      "hello": "world",
+      "foo": 1
+     }
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x=[{'hello': 'world', 'foo': 'bar'}, ",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "{'foo': 1, 'bar': 2}])",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x='hello',)",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": "hello"
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "[func_1(x='hello'), func_2(y=2),]",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "func_1",
+    "arguments": {
+     "x": "hello"
+    }
+   },
+   {
+    "name": "func_2",
+    "arguments": {
+     "y": 2
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x=[1, 2, 3,])",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": [
+      1,
+      2,
+      3
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x={'hello': 'world', 'foo': 'bar',})",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "function_name",
+    "arguments": {
+     "x": {
+      "hello": "world",
+      "foo": "bar"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(1, 2, 3)",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(a=dadssadasd)",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(a=2*2)",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "]]]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "[[[function_name(x=1)]]]",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "UTF-8",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "function_name(x='é",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "f()",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {}
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "f(a=1)",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "f(a=1, b='x', c=\"y\", d=True, e=None, f=1.5, g=-2, h=[1, 2,], i={'k': 1,}, j=Obj(x=1))",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": 1,
+     "b": "x",
+     "c": "y",
+     "d": true,
+     "e": null,
+     "f": 1.5,
+     "g": -2,
+     "h": [
+      1,
+      2
+     ],
+     "i": {
+      "k": 1
+     },
+     "j": {
+      "__type__": "Obj",
+      "x": 1
+     }
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "[f(), g(a=1)]",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {}
+   },
+   {
+    "name": "g",
+    "arguments": {
+     "a": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "[f(),]",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {}
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "f()g()",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {}
+   },
+   {
+    "name": "g",
+    "arguments": {}
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "f(), g()",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "f(a=1, a=2)",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "f(a=Obj(x=1, x=2))",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "f(a={'k': 1, 'k': 2})",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": {
+      "k": 1
+     }
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "f(a='es\\'c', b=\"es\\\"c\", c='\\n')",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": "es\\'c",
+     "b": "es\\\"c",
+     "c": "\\n"
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "f(a=1.)",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": 1.0
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "f(a=.5)",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": 0.5
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "f(a=-.5)",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": -0.5
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "f(a=99999999999999999999)",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "f(a=1e5)",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "f(a=Nested())",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": {
+      "__type__": "Nested"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "f(a=[Obj(), 'x', [None]])",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": [
+      {
+       "__type__": "Obj"
+      },
+      "x",
+      [
+       null
+      ]
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "f(a='multi\nline')",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": "multi\nline"
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "f(\n  a=1,\n)",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "default_api.f(a=1)",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "default_api",
+    "arguments": {
+     "a": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "f(a=1",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "f",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "print(f(a=1))",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "f(a=True1)",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "f(a=TrueX)",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "f(a=-)",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "f(a='😀')",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": "😀"
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "python",
+  "text": "",
+  "ok": true,
+  "tool_calls": []
+ },
+ {
+  "syntax": "python",
+  "text": "  ",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "f(a={1: 2})",
+  "ok": false
+ },
+ {
+  "syntax": "python",
+  "text": "f(a={'k': Obj(y=[1])})",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": {
+      "k": {
+       "__type__": "Obj",
+       "y": [
+        1
+       ]
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "{\n                \"name\": \"print\",\n                \"arguments\": {\n                  \"x\": 1\n                }\n              }",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "print",
+    "arguments": {
+     "x": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "[{\n                \"name\": \"print\",\n                \"arguments\": {\n                  \"x\": 1\n                }\n              }]",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "print",
+    "arguments": {
+     "x": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "[\n                {\n                  \"name\": \"func1\",\n                  \"arguments\": {\n                    \"a\": \"hello\"\n                  }\n                },\n                {\n                  \"name\": \"func2\",\n                  \"arguments\": {\n                    \"b\": true,\n                    \"c\": null\n                  }\n                }\n              ]",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "func1",
+    "arguments": {
+     "a": "hello"
+    }
+   },
+   {
+    "name": "func2",
+    "arguments": {
+     "b": true,
+     "c": null
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "{\n                \"name\": \"empty_args_func\",\n                \"arguments\": {}\n              }",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "empty_args_func",
+    "arguments": {}
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "[{\n                \"name\": \"empty_args_func\",\n                \"arguments\": {}\n              }]",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "empty_args_func",
+    "arguments": {}
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "{\n                \"name\": \"complex_func\",\n                \"arguments\": {\n                  \"str_arg\": \"value\",\n                  \"int_arg\": 123,\n                  \"float_arg\": -4.5,\n                  \"bool_arg\": false,\n                  \"null_arg\": null,\n                  \"list_arg\": [1, \"two\", true, null, {\"nested_key\": \"nested_val\"}],\n                  \"obj_arg\": {\n                    \"key1\": \"val1\",\n                    \"key2\": [10, 20]\n                  }\n                }\n              }",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "complex_func",
+    "arguments": {
+     "str_arg": "value",
+     "int_arg": 123,
+     "float_arg": -4.5,
+     "bool_arg": false,
+     "null_arg": null,
+     "list_arg": [
+      1,
+      "two",
+      true,
+      null,
+      {
+       "nested_key": "nested_val"
+      }
+     ],
+     "obj_arg": {
+      "key1": "val1",
+      "key2": [
+       10,
+       20
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "[{\n                \"name\": \"complex_func\",\n                \"arguments\": {\n                  \"str_arg\": \"value\",\n                  \"int_arg\": 123,\n                  \"float_arg\": -4.5,\n                  \"bool_arg\": false,\n                  \"null_arg\": null,\n                  \"list_arg\": [\n                    1,\n                    \"two\",\n                    true,\n                    null,\n                    {\n                      \"nested_key\": \"nested_val\"\n                    }\n                  ],\n                  \"obj_arg\": {\n                    \"key1\": \"val1\",\n                    \"key2\": [\n                      10,\n                      20\n                    ]\n                  }\n                }\n              }]",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "complex_func",
+    "arguments": {
+     "str_arg": "value",
+     "int_arg": 123,
+     "float_arg": -4.5,
+     "bool_arg": false,
+     "null_arg": null,
+     "list_arg": [
+      1,
+      "two",
+      true,
+      null,
+      {
+       "nested_key": "nested_val"
+      }
+     ],
+     "obj_arg": {
+      "key1": "val1",
+      "key2": [
+       10,
+       20
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "{\n                \"name\": \"bad_tool_call\",\n                \"arguments\": {\n                  \"x\": 1, // Missing closing brace\n              }",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "{\n                \"arguments\": { \"x\": 1 }\n              }",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "{\n                \"name\": \"wrong_args\",\n                \"arguments\": [1, 2, 3]\n              }",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "{\"name\":\"print\",\"arguments\":{\"x\":1}}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "print",
+    "arguments": {
+     "x": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "[{\n        \"name\": \"print\",\n        \"arguments\": {\n          \"x\": 1\n        }\n      }]",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "print",
+    "arguments": {
+     "x": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "[[[{\"name\":\"print\",\"arguments\":{\"x\":1}}]]]",
+  "ok": true,
+  "tool_calls": []
+ },
+ {
+  "syntax": "json",
+  "text": "License",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "AS IS",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "nlohmann/json.hpp",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "[]",
+  "ok": true,
+  "tool_calls": []
+ },
+ {
+  "syntax": "json",
+  "text": "]]]",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "UTF-8",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "{\"name\":\"é",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "{\"name\": \"f\", \"arguments\": {\"a\": 1}}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "[{\"name\": \"f\"}, {\"name\": \"g\", \"args\": {\"b\": [1, 2.5, null]}}]",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {}
+   },
+   {
+    "name": "g",
+    "arguments": {
+     "b": [
+      1,
+      2.5,
+      null
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "{\"name\": \"f\", \"arguments\": null}",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "{\"name\": \"f\", \"arguments\": [1]}",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "{\"arguments\": {}}",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "[1, \"x\", {\"name\": \"f\"}]",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {}
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "{\"name\": \"\"}",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "{\"name\": 1}",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "{\"name\": \"f\", \"arguments\": {\"a\": 1, \"a\": 2, \"b\": 3}}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": 2,
+     "b": 3
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "{\"name\": \"f\", \"arguments\": {\"big\": 12345678901234567890, \"f\": 1.0, \"e\": 1e2, \"n\": -0}}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "big": 1.2345678901234567e+19,
+     "f": 1.0,
+     "e": 100.0,
+     "n": -0.0
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "{}",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "null",
+  "ok": true,
+  "tool_calls": []
+ },
+ {
+  "syntax": "json",
+  "text": "\"x\"",
+  "ok": true,
+  "tool_calls": []
+ },
+ {
+  "syntax": "json",
+  "text": "{\"name\": \"f\",}",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "{name: \"f\"}",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": " {\"name\": \"f\"} ",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {}
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "{\"name\": \"f\"} x",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "",
+  "ok": false
+ },
+ {
+  "syntax": "json",
+  "text": "{\"name\": \"f\", \"args\": {}, \"arguments\": {\"a\": 1}}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "a": 1
+    }
+   }
+  ]
+ },
+ {
+  "syntax": "json",
+  "text": "{\"name\": \"f\", \"arguments\": {\"s\": \"\\u00e9\\n\\\"\"}}",
+  "ok": true,
+  "tool_calls": [
+   {
+    "name": "f",
+    "arguments": {
+     "s": "é\n\""
+    }
+   }
+  ]
+ }
+]
