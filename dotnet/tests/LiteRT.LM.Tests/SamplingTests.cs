@@ -1,6 +1,7 @@
 // Ports of runtime/components/random_state_test.cc, sampling_uniforms_test.cc and sampler_params_util_test.cc.
-// Reference values: libstdc++ (g++ 13) std::default_random_engine + uniform_real_distribution<double>(0, 1)
-// and std::mt19937_64, recorded with a small C++ program.
+// Reference values: std::minstd_rand0 (libstdc++'s default_random_engine), std::minstd_rand (libc++'s, which the
+// port's sessions use) + uniform_real_distribution<double>(0, 1), and std::mt19937_64, recorded with a small C++
+// program (g++ 13; minstd_rand is the same engine with the same 64-bit uint_fast32_t result type in libc++ on Linux).
 using Litert.Lm.Proto;
 using LiteRT.LM.Components;
 using Xunit;
@@ -24,11 +25,27 @@ public class SamplingTests
         Assert.Equal(next, rng.Next());
     }
 
+    [Theory]
+    [InlineData(42, new[] { 0.571362853f, 0.447673649f, 0.966970444f, 0.716352284f, 0.227522969f, 0.536377013f }, 974199846UL)]
+    [InlineData(3, new[] { 0.255097359f, 0.674833834f, 0.569069326f, 0.194025159f, 0.230537355f, 0.681169808f }, 1603502594UL)]
+    [InlineData(0, new[] { 0.0850324482f, 0.891611278f, 0.18968977f, 0.398008376f, 0.743512452f, 0.560389936f }, 1250328747UL)]
+    [InlineData(-1, new[] { 0.255097359f, 0.674833834f, 0.569069326f, 0.194025159f, 0.230537355f, 0.681169808f }, 1603502594UL)]
+    [InlineData(7, new[] { 0.595227122f, 0.241278946f, 0.327828407f, 0.786058724f, 0.204587162f, 0.922729492f }, 162366641UL)]
+    [InlineData(123456789, new[] { 0.132060856f, 0.303906262f, 0.135809585f, 0.600608945f, 0.847322524f, 0.137712106f }, 1076054807UL)]
+    public void DrawUniformsMatchesLibcxxDefaultEngine(int seed, float[] expected, ulong next)
+    {
+        var rng = RandomState.FromSeed(seed).Sampling;
+        var u = new float[6];
+        SamplerParamsUtil.DrawUniforms(rng, u);
+        Assert.Equal(expected, u);
+        Assert.Equal(next, rng.Next());
+    }
+
     [Fact]
     public void RandomStateFromSeed()
     {
         var s = RandomState.FromSeed(42);
-        Assert.Equal(new MinstdRand0(42).Next(), s.Sampling.Clone().Next());
+        Assert.Equal(new MinstdRand(42).Next(), s.Sampling.Clone().Next());
         Assert.Equal(5961106551227631073UL, s.DrafterLenience.Next());
         Assert.Equal(16253889352391323056UL, s.DrafterLenience.Next());
         Assert.Equal(7960201250422429318UL, s.DrafterLenience.Next());

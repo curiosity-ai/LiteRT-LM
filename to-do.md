@@ -41,11 +41,16 @@ add discovered work. See `CLAUDE.md` for conventions.
 
 ## Phase 3 — components
 
-- [x] `SamplerParameters` util, `RandomState`, `sampling_uniforms`: libstdc++'s `minstd_rand0`
-      (`std::default_random_engine`), `generate_canonical<double, 53>` and `mt19937_64` reproduced bit-exactly
-      (reference values from g++ 13 in `SamplingTests`)
+- [x] `SamplerParameters` util, `RandomState`, `sampling_uniforms`: `std::default_random_engine` is libc++'s
+      `minstd_rand` (multiplier 48271), as in LiteRT-LM's released binaries (clang + libc++; the `litert-lm-api`
+      wheel's seeded draws match it, not libstdc++'s `minstd_rand0`), with `generate_canonical<double, 53>` and
+      `mt19937_64` reproduced bit-exactly (reference values in `SamplingTests`; libstdc++'s `minstd_rand0` kept too)
 - [x] `sampling_cpu_util` (TopK, TopP, softmax with temperature) + `TopPSampler`; libstdc++ `std::sort` /
       heap algorithms reproduced (`Internal/StdAlgorithms.cs`) so ties resolve like upstream
+- [ ] **libc++'s `std::sort`, `std::nth_element` and heap algorithms** (the released binaries use libc++, so their tie
+      orders, which only matter for exactly equal logits / probabilities, follow libc++, not the libstdc++ ports above).
+      libc++ 18 installs with `apt-get install libc++-dev`; the golden generator needs inputs from a portable LCG
+      (its `<random>` inputs differ between the two libraries) and a `clang++ -stdlib=libc++` build
 - [ ] `sampler_factory` (CPU only for now; GPU / WebGPU / Metal top-k samplers later)
 - [x] k > 1024 top-k: libstdc++ `std::nth_element` (introselect) reproduced; `Sort` / `NthElement` checked against
       g++ 13 results on tie-heavy inputs (`tools/golden/std_algorithms_golden.cc`)
@@ -71,13 +76,13 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [ ] `FakeLlmExecutor` (used by engine/session tests)
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
       greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
-- [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`): greedy tokens equal
-      and top-20 logits within 1e-5 of the builtin kernels on 3 prompts x 12 steps
-- [ ] **XNNPACK-compatible dynamic-range FULLY_CONNECTED / EMBEDDING_LOOKUP in the LiteRT port.** The engine runs
-      XNNPACK, whose qd8 (per-row dynamic int8 activations) x qc4w / qc8w kernels round differently from the builtin
-      hybrid kernels: on fake_gemma4 the logits differ by up to 2e-2 (port vs builtin: 2e-7), so engine text diverges
-      at near-ties (`SessionGoldenTests.DecodeMatchesUpstream` is skipped until then; text scoring matches). Port from
-      the XNNPACK commit upstream pins (3d9b1d60), like the int8 fp32-requantization default
+- [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`, 5 prompts x 12
+      greedy steps): with XNNPACK (the default) greedy tokens equal and top-20 logits within 1e-5; with the builtin
+      kernels (exact mode, `LlmExecutorSettings.ExactRequantization`) within 5e-3, because the reference wheel's builtin
+      float GEMM is built without FMA and dynamic quantization amplifies the 1-ULP differences
+- [x] XNNPACK-compatible dynamic-range FULLY_CONNECTED (qd8 activations x qc4w / qc8w weights) and float SUM (rsum
+      order) in the LiteRT port, the default there: fake_gemma4's logits match XNNPACK's to ~1e-7 (they differed by up
+      to 2e-2 with the builtin hybrid kernels). EMBEDDING_LOOKUP needed no change (XNNPACK does not take it)
 - [ ] Speculative decoding (MTP drafter, verifier) — later
 - [ ] Vision / audio executors — later
 
@@ -89,7 +94,13 @@ add discovered work. See `CLAUDE.md` for conventions.
       callback, cancellation), `RunTextScoring`; tasks `Prefill` / `Decode` / `Score` (`Engine/Tasks.cs`),
       `StopTokenDetector`, `StopTokenStreamFilter`, `BufferedStreamingDetokenizer`, `ComputeLogLikelihood`
 - [x] Golden: text scoring on `fake_gemma4.litertlm` vs `litert-lm-api` 0.21.0 (10 cases)
-- [ ] Golden: decode text vs the engine (blocked on XNNPACK-compatible hybrid FC, see Phase 4)
+- [x] Golden: decode text vs the engine (15 cases: greedy, seeded top-k, top-p): 13 equal the engine's text; the
+      other 2 (`DecodeMatchesUpstream` 1 and 20) diverge where the engine's token was a near-tie under the port's
+      logits (checked by replaying the decode: the engine's choice must be reachable by logits within 5e-3)
+- [ ] Find the last float differences to the engine's CPU path (the engine runs LiteRT's CompiledModel CPU
+      accelerator, whose XNNPACK / YNNPACK configuration may differ from `ai-edge-litert`'s interpreter, against
+      which the executor goldens match to 1e-5): candidates are XNNPACK's float GEMM / RSQRT / softmax / GELU
+      orders (see the LiteRT port's to-do, Phase 6)
 - [ ] Several sessions on one engine (upstream's execution manager switches executor contexts; the port gives the
       executor to the newest session), async API, session clone / checkpoints / rewind
 - [ ] External samplers, repetition penalty / no-repeat n-gram / suppress-tokens constraints, thinking budget

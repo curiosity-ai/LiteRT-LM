@@ -9,12 +9,12 @@ public class ExecutorTests
 {
     internal static string FakeGemma4 => TestData.Runtime("fake_gemma4.litertlm");
 
-    internal static LlmLiteRtCompiledModelExecutor CreateExecutor(string path, int maxNumTokens = 0)
+    internal static LlmLiteRtCompiledModelExecutor CreateExecutor(string path, int maxNumTokens = 0, bool? exact = null)
     {
         using var h = LitertlmHeader.Read(path);
         var s = h.Sections.First(x => x.DataType == AnySectionDataType.TFLiteModel);
         var model = LiteRT.Model.CreateFromFile(path, (long)s.BeginOffset, (long)s.Size);
-        return LlmLiteRtCompiledModelExecutor.Create(new LlmExecutorSettings { MaxNumTokens = maxNumTokens }, LiteRT.Environment.Create(), model);
+        return LlmLiteRtCompiledModelExecutor.Create(new LlmExecutorSettings { MaxNumTokens = maxNumTokens, ExactRequantization = exact }, LiteRT.Environment.Create(), model);
     }
 
     private static int[] GreedyDecode(LlmLiteRtCompiledModelExecutor e, int[] prompt, int n)

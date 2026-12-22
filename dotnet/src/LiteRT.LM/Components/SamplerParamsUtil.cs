@@ -41,7 +41,7 @@ public static class SamplerParamsUtil
         new() { Type = SamplerParameters.Types.Type.TopP, K = 1, P = 0.0f, Temperature = 1.0f, Seed = 0 };
 
     /// <summary>Port of <c>DrawUniforms</c>: one uniform in [0, 1) per row, clamped below 1 as a float.</summary>
-    public static void DrawUniforms(MinstdRand0 rng, Span<float> uniforms)
+    public static void DrawUniforms(MinstdEngine rng, Span<float> uniforms)
     {
         const float maxUniform = 0.99999994f; // 0x1.fffffep-1f
         for (int i = 0; i < uniforms.Length; i++) uniforms[i] = Math.Min((float)rng.UniformReal(0.0, 1.0), maxUniform);
@@ -51,7 +51,7 @@ public static class SamplerParamsUtil
     public static bool SamplingDrawsUniforms(SamplerParameters p) => p.Type != SamplerParameters.Types.Type.Greedy && p.K > 1;
 
     /// <summary>Port of <c>DrawSamplingUniforms</c>.</summary>
-    public static void DrawSamplingUniforms(SamplerParameters p, MinstdRand0? rng, Span<float> uniforms)
+    public static void DrawSamplingUniforms(SamplerParameters p, MinstdEngine? rng, Span<float> uniforms)
     {
         if (!SamplingDrawsUniforms(p))
         {

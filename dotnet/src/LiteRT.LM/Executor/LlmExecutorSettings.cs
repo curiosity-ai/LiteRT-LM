@@ -25,6 +25,12 @@ public sealed class LlmExecutorSettings
     /// <summary>The token prefill pads with (upstream <c>GetPadTokenId</c>; -1 pads with 0).</summary>
     public int PadTokenId { get; set; } = -1;
     public IReadOnlyCollection<string> SelectedSignatures { get; set; } = [];
+    /// <summary>
+    /// Port option: run the C# LiteRT kernels in exact mode (TFLite's builtin kernels, bit for bit) instead of the
+    /// default, which reproduces XNNPACK, the kernels LiteRT-LM's CPU engine runs (dynamically quantized fully
+    /// connected layers, fp32 requantization). Null keeps the process default.
+    /// </summary>
+    public bool? ExactRequantization { get; set; }
     public AdvancedSettings? AdvancedSettings { get; set; }
 }
 

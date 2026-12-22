@@ -1,5 +1,11 @@
 // Executor golden tests: greedy decoding of fake_gemma4's prefill/decode model compared with upstream's TFLite
-// interpreter running the builtin kernels (tools/golden/make_executor_golden.py), which the C# LiteRT port follows.
+// interpreter (tools/golden/make_executor_golden.py) with XNNPACK (the port's default, what LiteRT-LM's CPU engine
+// runs) and with the builtin kernels (the port's exact mode).
+//
+// Default mode is checked to 1e-5. Exact mode gets a looser bound: the reference wheel's builtin float GEMM (Eigen,
+// built without FMA) multiplies and adds separately while the port uses FMA (as XNNPACK does), and the model's
+// dynamically quantized fully connected layers can amplify such 1-ULP differences to ~1e-3 in the logits; where the
+// greedy tokens then differ, the step must be a near-tie.
 using System.Text.Json;
 using LiteRT.LM.Components;
 using Xunit;
@@ -8,27 +14,39 @@ namespace LiteRT.LM.Tests;
 
 public class ExecutorGoldenTests
 {
-    public static TheoryData<int> Cases() => [0, 1, 2];
+    public static TheoryData<int, bool> Cases()
+    {
+        var d = new TheoryData<int, bool>();
+        foreach (int i in new[] { 0, 1, 2, 3, 4 })
+            foreach (bool exact in new[] { false, true }) d.Add(i, exact);
+        return d;
+    }
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void GreedyDecodeMatchesBuiltinKernels(int index)
+    public void GreedyDecodeMatchesUpstreamKernels(int index, bool exact)
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(TestData.Root, "dotnet", "tests", "golden", "executor", "fake_gemma4.json")));
         var c = doc.RootElement.GetProperty("cases")[index];
         var prompt = c.GetProperty("prompt").EnumerateArray().Select(e => e.GetInt32()).ToArray();
-        using var e = ExecutorTests.CreateExecutor(ExecutorTests.FakeGemma4);
+        using var e = ExecutorTests.CreateExecutor(ExecutorTests.FakeGemma4, exact: exact);
         e.Prefill(prompt);
         var logits = e.DecodeLogits();
+        float tol = exact ? 5e-3f : 1e-5f;
         int step = 0;
-        foreach (var s in c.GetProperty("builtin").EnumerateArray())
+        foreach (var s in c.GetProperty(exact ? "builtin" : "xnnpack").EnumerateArray())
         {
             var l = logits.AsSpan<float>();
             var ids = s.GetProperty("top_ids").EnumerateArray().Select(x => x.GetInt32()).ToArray();
             var values = s.GetProperty("top_logits").EnumerateArray().Select(x => x.GetSingle()).ToArray();
             for (int i = 0; i < ids.Length; i++)
-                Assert.True(Math.Abs(l[ids[i]] - values[i]) <= 1e-5f + 1e-5f * Math.Abs(values[i]), $"step {step} id {ids[i]}: expected {values[i]} got {l[ids[i]]}");
+                Assert.True(Math.Abs(l[ids[i]] - values[i]) <= tol + 1e-5f * Math.Abs(values[i]), $"step {step} id {ids[i]}: expected {values[i]} got {l[ids[i]]}");
             int next = SamplingCpuUtil.MaxElement(l);
+            if (exact && next != ids[0])
+            {
+                Assert.True(l[next] - l[ids[0]] <= tol, $"step {step}: greedy token {next} instead of {ids[0]} is no near-tie");
+                return;
+            }
             Assert.Equal(ids[0], next);
             logits = e.DecodeLogits([next]);
             step++;

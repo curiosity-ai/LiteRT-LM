@@ -89,6 +89,11 @@ python3 -m venv /tmp/lmvenv && /tmp/lmvenv/bin/pip install litert-lm-api numpy
   test data in `runtime/testdata`, `schema/testdata`, `support/tokenizer/testdata`).
 - End-to-end paths get golden tests against `litert-lm-api` outputs (tokens,
   greedy decode, scores). Never edit golden outputs by hand.
+- Where upstream's results depend on the C++ standard library (`std::default_random_engine`, sort / heap tie
+  orders), follow libc++: LiteRT-LM's released binaries (and the `litert-lm-api` wheel the goldens come from)
+  are built with clang and libc++.
+- The LiteRT port's default kernels reproduce XNNPACK (the engine's CPU path); its exact mode
+  (`LlmExecutorSettings.ExactRequantization`) reproduces TFLite's builtin kernels instead.
 - No per-token heap allocations on the prefill/decode hot path.
 - Warnings are errors. Nullable enabled.
 - Do not modify upstream C++ sources on this branch. Fixes needed in the

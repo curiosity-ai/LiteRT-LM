@@ -64,6 +64,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
             throw LiteRtLmException.Unimplemented($"Backend {settings.Backend} is not ported yet; use the CPU.");
         var options = new Options { HardwareAccelerators = HardwareAccelerator.Cpu };
         options.Cpu.NumThreads = settings.NumThreads;
+        if (settings.ExactRequantization is bool exact) options.Cpu.ExactRequantization = exact;
         var compiled = CompiledModel.Create(env, model, options);
         try
         {
