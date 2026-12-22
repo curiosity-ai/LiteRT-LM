@@ -41,8 +41,13 @@ add discovered work. See `CLAUDE.md` for conventions.
 
 ## Phase 3 — components
 
-- [ ] `SamplerParameters` util, `RandomState`, `sampling_uniforms`
-- [ ] `sampling_cpu_util` (TopK, TopP, softmax with temperature) + `TopPCpuSampler`
+- [x] `SamplerParameters` util, `RandomState`, `sampling_uniforms`: libstdc++'s `minstd_rand0`
+      (`std::default_random_engine`), `generate_canonical<double, 53>` and `mt19937_64` reproduced bit-exactly
+      (reference values from g++ 13 in `SamplingTests`)
+- [x] `sampling_cpu_util` (TopK, TopP, softmax with temperature) + `TopPSampler`; libstdc++ `std::sort` /
+      heap algorithms reproduced (`Internal/StdAlgorithms.cs`) so ties resolve like upstream
+- [ ] `sampler_factory` (CPU only for now; GPU / WebGPU / Metal top-k samplers later)
+- [ ] k > 1024 top-k: upstream's `std::nth_element` order is implementation defined (port returns sorted ids)
 - [ ] `scoring_cpu_util`
 - [ ] `StopTokenDetector`
 - [ ] `PromptTemplate` (jinja chat templates; upstream uses minja) and the noop template
@@ -53,7 +58,8 @@ add discovered work. See `CLAUDE.md` for conventions.
 
 ## Phase 4 — executor (runtime/executor)
 
-- [ ] `LlmExecutorSettings`, io types, processed tokens, `ExecutorStats`
+- [x] `ProcessedTokens` + ported `llm_executor_processed_tokens_test.cc`
+- [ ] `LlmExecutorSettings`, io types, `ExecutorStats`
 - [ ] `LlmLiteRtCompiledModelExecutor` on the C# `CompiledModel`: prefill / decode signatures,
       KV cache buffers (`llm_litert_compiled_model_cache_utils`), input/output buffer binding
 - [ ] Magic-number configs helper, model signature utils
