@@ -171,7 +171,11 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [ ] Conversation leftovers: async API with task groups and cancellation, `Clone`, constrained decoding, positive
   thinking budgets, benchmark info, executor
   stats in end-of-turn messages, `conversation_test.cc` port
-- [ ] `litert_lm_main`-style CLI and a benchmark (prefill / decode tokens per second vs upstream)
+- [x] Benchmark (`tools/benchmark/benchmark.cs`, measured like upstream's `litert_lm.Benchmark`): on fake_gemma4
+  with 4 threads (upstream's CPU default), runs interleaved with upstream's engine on this shared 4-core machine give
+  prefill 14-18k vs 15-19k tok/s (96 tokens) and decode 606-696 vs 616-651 tok/s: on par within the noise. Decode
+  is dominated by the 262144 x 144 int4 logits layer (~680 of ~800 us per step)
+- [ ] `litert_lm_main`-style CLI
 
 ## Phase 6 — accelerators and modalities
 
