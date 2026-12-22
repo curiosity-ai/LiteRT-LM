@@ -45,6 +45,11 @@ public sealed class EmbeddingLookupText : IDisposable
         return Create(CompiledModel.Create(env, model, options), model, signatureKey);
     }
 
+    /// <summary>Create(env, compiled_model, signature_key): an already compiled embedder (the signatures are the compiled
+    /// model's).</summary>
+    public static EmbeddingLookupText Create(LiteRT.Environment env, CompiledModel compiled, string? signatureKey = null) =>
+        Create(compiled, compiled.Model, signatureKey);
+
     /// <summary>Create(env, compiled_model, signature_key) / Initialize.</summary>
     public static EmbeddingLookupText Create(CompiledModel compiled, Model model, string? signatureKey = null)
     {
@@ -143,12 +148,19 @@ public sealed class EmbeddingLookupText : IDisposable
         LookupInternal(tokens[^1], System.Runtime.InteropServices.MemoryMarshal.AsBytes(output), tokens[..^1]);
     }
 
+    /// <summary>LookupPrefill(token, vector).</summary>
+    public void LookupPrefill(int token, Span<float> output) => LookupPrefill([token], output);
+
     /// <summary>LookupDecode(tokens, vector): the same as prefill for text embeddings.</summary>
     public void LookupDecode(ReadOnlySpan<int> tokens, Span<float> output) => LookupPrefill(tokens, output);
 
+    /// <summary>LookupDecode(token, vector).</summary>
+    public void LookupDecode(int token, Span<float> output) => LookupPrefill([token], output);
+
     /// <summary>LookupDecode(token, tensor): the embedding of one token into a tensor shaped like the embedder's output.</summary>
-    public void LookupDecode(int token, TensorBuffer output)
+    public void LookupDecode(int token, TensorBuffer? output)
     {
+        if (output is null) throw LiteRtLmException.InvalidArgument("Decode output tensor buffer is null.");
         var dims = output.TensorType.Layout.Dimensions;
         var expected = OutputBufferType.Layout.Dimensions;
         if (dims.Length != expected.Length)
@@ -163,8 +175,9 @@ public sealed class EmbeddingLookupText : IDisposable
 
     /// <summary>LookupPrefill(tokens, tensor, byte_offset, preceding_tokens): the tokens' embeddings from
     /// <paramref name="byteOffset"/> on, and the default embedding for the rest of the tensor's tokens.</summary>
-    public void LookupPrefill(ReadOnlySpan<int> tokens, TensorBuffer output, long byteOffset, ReadOnlySpan<int> preceding = default)
+    public void LookupPrefill(ReadOnlySpan<int> tokens, TensorBuffer? output, long byteOffset, ReadOnlySpan<int> preceding = default)
     {
+        if (output is null) throw LiteRtLmException.InvalidArgument("Prefill output tensor buffer is null.");
         var dims = output.TensorType.Layout.Dimensions;
         var expected = OutputBufferType.Layout.Dimensions;
         if (dims.Length != expected.Length)

@@ -121,8 +121,12 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] `EmbeddingLookupText` (single-token and windowed embedders, default embedding padding); matches the TFLite
       interpreter on test_embedding's embedder. (Upstream's Python EmbeddingEngine fails on that model: its tokenizer
       produces ids beyond the 100-token embedder.)
-- [ ] `EmbeddingLookupManager`, multimodal / end-of-multimodal lookups, `input_embeddings` prefill in the LLM executor,
-      the embedding engine; LoRA loading (`LoraManager`)
+- [x] `EmbeddingLookupManager`, `EmbeddingLookupMultiModal`, `EndOfMultiModalEmbedding`: 107 of upstream's 110
+      embedding lookup tests are ported and pass (the windowed cast embedders are rebuilt by
+      `tools/golden/make_windowed_cast_embedder_models.py`); the 3 others need external weight scoped files / in-memory
+      weight maps, which the LiteRT port's Options do not have
+- [ ] `input_embeddings` prefill in the LLM executor, the embedding engine; LoRA loading (`LoraManager`); external
+      weight scoped files and in-memory weight maps in the LiteRT Options
 
 ## Phase 5 — engine, session, conversation
 
