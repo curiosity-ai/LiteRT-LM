@@ -106,6 +106,45 @@ public sealed class Engine : IDisposable
     /// <summary>Port of <c>ResourceManager::AcquireExecutorWithContextHandler</c>: gives the executor to
     /// <paramref name="s"/>, saving the context of the session that had it (unless it was closed) and restoring
     /// <paramref name="s"/>'s.</summary>
+    /// <summary>Serializes the work of the engine's sessions, like upstream's execution manager runs one task at a
+    /// time on the shared executor.</summary>
+    internal SemaphoreSlim Gate { get; } = new(1, 1);
+
+    /// <summary>Runs <paramref name="work"/> on the thread pool once the engine is free. Cancelling while the work
+    /// waits fails it with Cancelled ("Task cancelled") before it starts.</summary>
+    internal async Task<T> RunSerializedAsync<T>(Func<T> work, CancellationToken cancellation)
+    {
+        try
+        {
+            await Gate.WaitAsync(cancellation).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new LiteRtLmException(StatusCode.Cancelled, "Task cancelled");
+        }
+        try
+        {
+            return await Task.Run(work, CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+
+    internal T RunSerialized<T>(Func<T> work)
+    {
+        Gate.Wait();
+        try
+        {
+            return work();
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+
     internal void EnsureActive(Session s)
     {
         if (s.IsClosed) throw LiteRtLmException.FailedPrecondition("The session is closed.");

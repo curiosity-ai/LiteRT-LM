@@ -291,14 +291,64 @@ public sealed class Conversation
     public int GetTokenCount() => _session.CurrentStep;
 
     /// <summary>SendMessage: sends a message and returns the reply (or the end-of-turn message of an appended message).</summary>
-    public JsonObject SendMessage(JsonObject message, OptionalArgs? args = null)
+    public JsonObject SendMessage(JsonObject message, OptionalArgs? args = null) =>
+        _engine.RunSerialized(() => SendMessageCore(message, args, CancellationToken.None));
+
+    /// <summary>SendMessageAsync: like <see cref="SendMessage"/>, run after the engine's other work. Cancelling fails the
+    /// turn with Cancelled and removes it from the history, like <c>CancelProcess</c>.</summary>
+    public Task<JsonObject> SendMessageAsync(JsonObject message, OptionalArgs? args = null, CancellationToken cancellation = default)
+    {
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _cancelAll.Token);
+        return Track(_engine.RunSerializedAsync(() => SendMessageCore(message, args, linked.Token), linked.Token), linked);
+    }
+
+    /// <summary>SendMessageAsync with streaming: yields the reply's chunks and finally the end-of-turn message.</summary>
+    public async IAsyncEnumerable<JsonObject> SendMessageStreamAsync(JsonObject message, OptionalArgs? args = null,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellation = default)
+    {
+        var channel = System.Threading.Channels.Channel.CreateUnbounded<JsonObject>(new() { SingleReader = true, SingleWriter = true });
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _cancelAll.Token);
+        var run = Track(_engine.RunSerializedAsync(() =>
+        {
+            SendMessageStreamCore(message, m => channel.Writer.TryWrite(m), args, linked.Token);
+            return true;
+        }, linked.Token), linked);
+        _ = run.ContinueWith(t => channel.Writer.TryComplete(t.Exception?.InnerException), TaskScheduler.Default);
+        await foreach (var m in channel.Reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false)) yield return m;
+        await run.ConfigureAwait(false);
+    }
+
+    private CancellationTokenSource _cancelAll = new();
+
+    private static async Task<T> Track<T>(Task<T> task, CancellationTokenSource linked)
+    {
+        try
+        {
+            return await task.ConfigureAwait(false);
+        }
+        finally
+        {
+            linked.Dispose();
+        }
+    }
+
+    /// <summary>CancelProcess: cancels the conversation's running and queued messages.</summary>
+    public void CancelProcess()
+    {
+        var old = _cancelAll;
+        _cancelAll = new CancellationTokenSource();
+        old.Cancel();
+        old.Dispose();
+    }
+
+    private JsonObject SendMessageCore(JsonObject message, OptionalArgs? args, CancellationToken cancellation)
     {
         args ??= new OptionalArgs();
         JsonObject? endOfTurn = null;
-        SendMessageStream(message, m =>
+        SendMessageStreamCore(message, m =>
         {
             if (EndOfTurn.IsEndOfTurnMessage(m)) endOfTurn = m;
-        }, args);
+        }, args, cancellation);
         if (args.HasPendingMessage) return endOfTurn!;
         if (_history.Count == 0) throw LiteRtLmException.Internal("History is empty after SendMessage");
         var response = (JsonObject)_history[^1].DeepClone();
@@ -312,7 +362,14 @@ public sealed class Conversation
 
     /// <summary>SendMessageAsync, run synchronously: <paramref name="callback"/> receives the streamed chunks and finally
     /// the end-of-turn message.</summary>
-    public void SendMessageStream(JsonObject message, Action<JsonObject> callback, OptionalArgs? args = null)
+    public void SendMessageStream(JsonObject message, Action<JsonObject> callback, OptionalArgs? args = null) =>
+        _engine.RunSerialized(() =>
+        {
+            SendMessageStreamCore(message, callback, args, CancellationToken.None);
+            return true;
+        });
+
+    private void SendMessageStreamCore(JsonObject message, Action<JsonObject> callback, OptionalArgs? args, CancellationToken cancellation)
     {
         args ??= new OptionalArgs();
         bool prevIsAppending = _isAppendingMessage;
@@ -382,6 +439,12 @@ public sealed class Conversation
         var internalCallback = new InternalCallback(_processor, processorArgs, Channels, callback, RemoveTurnFromHistory, CompleteMessage,
             openChannelName, _config.ReturnErrorOnMaxTokensReached, _config.StreamToolCalls, _config.StreamToolCallsChannelName);
 
+        if (cancellation.IsCancellationRequested)
+        {
+            // The execution manager does not start a cancelled task (TaskState kCancelled): the turn is removed.
+            RemoveTurnFromHistory();
+            throw new LiteRtLmException(StatusCode.Cancelled, "Task cancelled");
+        }
         if (sessionInputs.Count > 0)
         {
             try
@@ -410,7 +473,17 @@ public sealed class Conversation
             NoRepeatNgramConfig = args.NoRepeatNgramConfig,
             SuppressTokensConfig = args.SuppressTokensConfig,
         };
-        var final = _session.RunDecode(decodeConfig, internalCallback.OnResponses);
+        Responses final;
+        try
+        {
+            final = _session.RunDecode(decodeConfig, internalCallback.OnResponses, cancellation);
+        }
+        catch (LiteRtLmException e) when (e.Code == StatusCode.Cancelled)
+        {
+            // The internal callback's cancel callback: a cancelled turn is not part of the conversation.
+            RemoveTurnFromHistory();
+            throw;
+        }
         internalCallback.OnResponses(new Responses(final.TaskState));
     }
 

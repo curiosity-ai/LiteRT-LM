@@ -101,7 +101,7 @@ internal static class Tasks
         var filter = new StopTokenStreamFilter(stopTokenDetector, numOutputCandidates);
         while (true)
         {
-            cancellation.ThrowIfCancellationRequested();
+            if (cancellation.IsCancellationRequested) throw new LiteRtLmException(StatusCode.Cancelled, "Process cancelled.");
             // DecodeOneStep::Run with the internal sampling path: one token per candidate.
             var tokenIds = executor.Decode(randomState, constrainedDecoder);
             bool allDone = false;
