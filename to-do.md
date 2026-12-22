@@ -183,7 +183,9 @@ add discovered work. See `CLAUDE.md` for conventions.
   with 4 threads (upstream's CPU default), runs interleaved with upstream's engine on this shared 4-core machine give
   prefill 14-18k vs 15-19k tok/s (96 tokens) and decode 606-696 vs 616-651 tok/s: on par within the noise. Decode
   is dominated by the 262144 x 144 int4 logits layer (~680 of ~800 us per step)
-- [ ] `litert_lm_main`-style CLI
+- [x] `litert_lm_main`-style CLI: `dotnet/tools/litert_lm_main/litert_lm_main.cs` (CPU only; prints the token counts, time to
+      first token and decode rate instead of upstream's BenchmarkInfo). `litert_lm_advanced_main` options (sessions,
+      multimodal input, benchmark params) are not ported
 
 ## Phase 6 — accelerators and modalities
 
