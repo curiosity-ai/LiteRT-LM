@@ -428,6 +428,27 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         RuntimeState.CurrentStep = newStep;
     }
 
+    /// <summary>The saved context of the executor (LlmProcessedContext): processed tokens and decode state.</summary>
+    public sealed class SavedContext
+    {
+        internal ProcessedTokens Tokens = new();
+        internal bool RanDecode;
+    }
+
+    /// <summary>Port of <c>SaveContext</c>.</summary>
+    /// <remarks>Port note: upstream also clones local (sliding-window) and recurrent state; the port's executor has
+    /// neither (global-attention KV caches keep entries before the step intact, so restoring the step is enough).</remarks>
+    public SavedContext SaveContext() => new() { Tokens = _processedTokens.Clone(), RanDecode = RuntimeState.RanDecode };
+
+    /// <summary>Port of <c>RestoreContext(ProcessedContext)</c>.</summary>
+    public void RestoreContext(SavedContext context)
+    {
+        _processedTokens = context.Tokens.Clone();
+        RuntimeState.CurrentStep = _processedTokens.TokenCount;
+        RuntimeState.RanDecode = context.RanDecode;
+        _forcePrepareNeeded = false;
+    }
+
     /// <summary>Port of <c>Reset</c>.</summary>
     public void Reset()
     {

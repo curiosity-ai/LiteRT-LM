@@ -1,0 +1,470 @@
+// Port of runtime/conversation/conversation.{h,cc}: ConversationConfig (CreateInternal), OptionalArgs and Conversation
+// (Create, SendMessage / SendMessageAsync, the single-turn and full-history prompt rendering, channel-content
+// filtering from the KV cache, RenderMessageIntoString, RenderPrefaceIntoString, CountTokens).
+//
+// Port notes:
+// - The engine runs one session at a time on the calling thread, so SendMessageAsync's prefill / decode tasks run
+//   synchronously: SendMessage returns when the turn is done and SendMessageStream calls back on the calling thread.
+// - Not ported yet: constrained decoding and constraint providers, repetition penalty / no-repeat n-gram / suppress
+//   tokens per message, positive thinking budgets, tool choice, benchmark info, cloning, task groups and cancellation,
+//   multimodal inputs and the fallback for templates that fail with Unimplemented (only the noop template does).
+using System.Text.Json.Nodes;
+using Litert.Lm.Proto;
+using LiteRT.LM.Components;
+using LiteRT.LM.Engine;
+
+namespace LiteRT.LM.Conversation;
+
+/// <summary>Optional arguments of a message (OptionalArgs).</summary>
+public sealed class OptionalArgs
+{
+    /// <summary>Only prefill the message and wait for more (templates that support single turns only).</summary>
+    public bool HasPendingMessage { get; set; }
+    /// <summary>Extra template variables for this message.</summary>
+    public JsonObject? ExtraContext { get; set; }
+    /// <summary>Overrides the conversation's thinking configuration for this message.</summary>
+    public ThinkingConfig? ThinkingConfig { get; set; }
+    /// <summary>The maximum number of output tokens of the reply.</summary>
+    public int? MaxOutputTokens { get; set; }
+    /// <summary>Arguments for the model data processor.</summary>
+    public DataProcessorArguments? Args { get; set; }
+}
+
+/// <summary>Configuration of a conversation (ConversationConfig). Set the properties, then call <see cref="Build"/>.</summary>
+public sealed class ConversationConfig
+{
+    public SessionConfig SessionConfig { get; set; } = SessionConfig.CreateDefault();
+    public JsonPreface? Preface { get; set; }
+    public PromptTemplate? OverwritePromptTemplate { get; set; }
+    public DataProcessorConfig? OverwriteProcessorConfig { get; set; }
+    public bool PrefillPrefaceOnInit { get; set; }
+    public List<Channel>? Channels { get; set; }
+    public bool FilterChannelContentFromKvCache { get; set; } = true;
+    public bool ReturnErrorOnParseFailure { get; set; } = true;
+    public bool ReturnErrorOnMaxTokensReached { get; set; }
+    public ThinkingConfig? ThinkingConfig { get; set; }
+    public bool StreamToolCalls { get; set; }
+    public string StreamToolCallsChannelName { get; set; } = "tool_call";
+    public bool? EnableRewinding { get; set; }
+
+    // Resolved by Build.
+    internal SessionConfig ResolvedSessionConfig { get; private set; } = SessionConfig.CreateDefault();
+    internal JsonPreface ResolvedPreface { get; private set; } = new();
+    internal PromptTemplate ResolvedPromptTemplate { get; private set; } = new("");
+    internal DataProcessorConfig ResolvedProcessorConfig { get; private set; } = new GenericDataProcessorConfig();
+    internal List<Channel> ResolvedChannels { get; private set; } = [];
+    internal bool ResolvedEnableRewinding { get; private set; }
+    internal bool Built { get; private set; }
+
+    public static ConversationConfig CreateDefault(Engine.Engine engine) => new ConversationConfig().Build(engine);
+
+    /// <summary>ConversationConfig::CreateInternal: validates the settings against the engine and resolves the
+    /// prompt template, channels and data processor config from the model's metadata.</summary>
+    public ConversationConfig Build(Engine.Engine engine)
+    {
+        if (Preface is not null) PromptUtils.ValidatePreface(Preface);
+        var session = CloneSessionConfig(SessionConfig);
+        session.ApplyPromptTemplateInSession = false;
+        session.MaybeUpdateAndValidate(engine.LlmMetadata);
+
+        var metadata = engine.LlmMetadata;
+        PromptTemplate template;
+        if (OverwritePromptTemplate is not null) template = OverwritePromptTemplate;
+        else if (metadata is not null)
+        {
+            if (metadata.HasJinjaPromptTemplate) template = new PromptTemplate(metadata.JinjaPromptTemplate);
+            else if (metadata.PromptTemplates is not null)
+                template = new PromptTemplate(DefaultPromptTemplates.Get(metadata.PromptTemplates, metadata.LlmModelType ?? new LlmModelType()));
+            else throw LiteRtLmException.InvalidArgument("Failed to select jinja prompt template from llm metadata.");
+        }
+        else throw LiteRtLmException.InvalidArgument("Failed to select jinja prompt template. No llm metadata provided.");
+
+        List<Channel> channels;
+        if (Channels is not null) channels = [.. Channels];
+        else
+        {
+            channels = [];
+            if (metadata is not null)
+                foreach (var c in metadata.Channels) channels.Add(new Channel(c.ChannelName, c.Start, c.End, c.IsReasoningChannel));
+        }
+        foreach (var c in channels)
+            if (c.ChannelName.Length == 0) throw LiteRtLmException.InvalidArgument("Custom channel must have a non-empty channel_name.");
+
+        DataProcessorConfig processorConfig = OverwriteProcessorConfig ?? ModelDataProcessorFactory.CreateDataProcessorConfigFromLlmModelType(
+            metadata?.LlmModelType ?? new LlmModelType { GenericModel = new GenericModel() }, metadata?.ToolCallConfig, channels, metadata?.TextContentConfig);
+
+        ResolvedSessionConfig = session;
+        ResolvedPreface = Preface?.Clone() ?? new JsonPreface();
+        ResolvedPromptTemplate = template;
+        ResolvedProcessorConfig = processorConfig;
+        ResolvedChannels = channels;
+        // ShouldEnableRewindingByDefault: false on CPU (and GPU / NPU), where contexts are saved and restored instead.
+        ResolvedEnableRewinding = EnableRewinding ?? engine.Settings.Backend is not (Executor.Backend.Cpu or Executor.Backend.Gpu or Executor.Backend.Npu);
+        Built = true;
+        return this;
+    }
+
+    private static SessionConfig CloneSessionConfig(SessionConfig c) => new()
+    {
+        SamplerParams = c.SamplerParams.Clone(),
+        MaxOutputTokens = c.MaxOutputTokens,
+        ApplyPromptTemplateInSession = c.ApplyPromptTemplateInSession,
+        StartTokenId = c.StartTokenId,
+        StopTokenIds = [.. c.StopTokenIds],
+        NumOutputCandidates = c.NumOutputCandidates,
+        PromptTemplates = c.PromptTemplates,
+        SuppressTokens = [.. c.SuppressTokens],
+    };
+}
+
+/// <summary>A multi-turn conversation with a model (Conversation).</summary>
+public sealed class Conversation
+{
+    private const string ChannelContentCheckpoint = "channel_content_checkpoint";
+
+    private readonly Engine.Engine _engine;
+    private readonly Session _session;
+    private readonly ModelDataProcessor _processor;
+    private readonly JsonPreface _preface;
+    private readonly PromptTemplate _promptTemplate;
+    private readonly ConversationConfig _config;
+    private readonly List<JsonObject> _history = [];
+    private bool _isAppendingMessage;
+    private int? _checkpointMessageIndex;
+    private bool _checkpointAfterUserPrefill;
+
+    private Conversation(Engine.Engine engine, Session session, ModelDataProcessor processor, ConversationConfig config)
+    {
+        _engine = engine;
+        _session = session;
+        _processor = processor;
+        _preface = config.ResolvedPreface;
+        _promptTemplate = config.ResolvedPromptTemplate;
+        _config = config;
+    }
+
+    /// <summary>The messages of the conversation so far (without the preface).</summary>
+    public IReadOnlyList<JsonObject> History => _history;
+
+    /// <summary>The session the conversation runs on.</summary>
+    public Session Session => _session;
+
+    private IReadOnlyList<Channel> Channels => _config.ResolvedChannels;
+
+    /// <summary>Conversation::Create.</summary>
+    public static Conversation Create(Engine.Engine engine, ConversationConfig? config = null)
+    {
+        config ??= ConversationConfig.CreateDefault(engine);
+        if (!config.Built) config.Build(engine);
+        PromptUtils.ValidatePreface(config.ResolvedPreface);
+        var session = engine.CreateSession(config.ResolvedSessionConfig);
+        var processor = ModelDataProcessorFactory.CreateModelDataProcessor(config.ResolvedProcessorConfig, config.ResolvedPreface);
+        processor.ReturnErrorOnParseFailure = config.ReturnErrorOnParseFailure;
+        var conversation = new Conversation(engine, session, processor, config);
+        if (config.PrefillPrefaceOnInit && !IsEmptyPreface(config.ResolvedPreface))
+        {
+            string text;
+            if (conversation._promptTemplate.Capabilities.SupportsSingleTurn)
+            {
+                JsonObject? extra = config.ThinkingConfig is null ? null : new JsonObject { ["enable_thinking"] = config.ThinkingConfig.EnableThinking };
+                text = PromptUtils.RenderSingleTurnTemplate(processor, [], config.ResolvedPreface, null, conversation._promptTemplate, false, false, extra).Text;
+            }
+            else
+            {
+                var input = new PromptTemplateInput();
+                PromptUtils.FillPrefaceForPromptTemplateInput(config.ResolvedPreface, processor, input);
+                if (config.ThinkingConfig is not null) PromptUtils.SetExtra(input, "enable_thinking", config.ThinkingConfig.EnableThinking);
+                input.AddGenerationPrompt = false;
+                text = conversation.ApplyTemplate(input);
+            }
+            var inputs = processor.ToInputDataVector(text, config.ResolvedPreface.Messages as JsonArray ?? [], new DataProcessorArguments());
+            if (inputs.Count > 0) session.RunPrefill(inputs);
+        }
+        return conversation;
+    }
+
+    private static bool IsEmptyPreface(JsonPreface p) =>
+        (p.Messages is null || p.Messages is JsonArray { Count: 0 }) && (p.Tools is null || p.Tools is JsonArray { Count: 0 })
+        && (p.ExtraContext is null || p.ExtraContext is JsonObject { Count: 0 });
+
+    private ThinkingConfig? ResolveThinkingConfig(OptionalArgs args) => args.ThinkingConfig ?? _config.ThinkingConfig;
+
+    private string ApplyTemplate(PromptTemplateInput input)
+    {
+        PromptUtils.StripBlobsFromTemplateInput(input);
+        return _promptTemplate.Apply(input);
+    }
+
+    private static JsonArray BuildMessagesForConversion(JsonPreface preface, IEnumerable<JsonObject> messages, bool includePreface)
+    {
+        var rv = new JsonArray();
+        if (includePreface && preface.Messages is JsonArray pm)
+            foreach (var m in pm) rv.Add(m?.DeepClone());
+        foreach (var m in messages) rv.Add(m.DeepClone());
+        return rv;
+    }
+
+    private string GetSingleTurnTextFromSingleTurnTemplate(JsonObject message, OptionalArgs args)
+    {
+        var extra = args.ExtraContext is null ? new JsonObject() : (JsonObject)args.ExtraContext.DeepClone();
+        var thinking = ResolveThinkingConfig(args);
+        if (thinking is not null && !extra.ContainsKey("enable_thinking")) extra["enable_thinking"] = thinking.EnableThinking;
+        var result = PromptUtils.RenderSingleTurnTemplate(_processor, _history, _config.PrefillPrefaceOnInit ? new JsonPreface() : _preface, message,
+            _promptTemplate, _isAppendingMessage, args.HasPendingMessage, extra);
+        _isAppendingMessage = result.IsAppendingMessage;
+        return result.Text;
+    }
+
+    private string GetSingleTurnTextFromFullHistory(JsonObject message, OptionalArgs args)
+    {
+        var oldInput = new PromptTemplateInput();
+        PromptUtils.FillPrefaceForPromptTemplateInput(_preface, _processor, oldInput);
+        var thinking = ResolveThinkingConfig(args);
+        if (thinking is not null) PromptUtils.SetExtra(oldInput, "enable_thinking", thinking.EnableThinking);
+        if (args.ExtraContext is not null)
+            foreach (var (k, v) in args.ExtraContext) PromptUtils.SetExtra(oldInput, k, v?.DeepClone());
+        foreach (var h in _history) PromptUtils.AddMessage(oldInput, _processor.MessageToTemplateInput(h));
+        var messageInput = _processor.MessageToTemplateInput(message);
+        if (_history.Count == 0 && !_config.PrefillPrefaceOnInit)
+        {
+            PromptUtils.AddMessage(oldInput, messageInput);
+            oldInput.AddGenerationPrompt = true;
+            return ApplyTemplate(oldInput);
+        }
+        string oldString = "";
+        if (!IsEmptyPreface(_preface) || _history.Count > 0)
+        {
+            oldInput.AddGenerationPrompt = false;
+            oldString = ApplyTemplate(CloneInput(oldInput));
+        }
+        PromptUtils.AddMessage(oldInput, messageInput);
+        oldInput.AddGenerationPrompt = true;
+        string newString = ApplyTemplate(oldInput);
+        if (!newString.StartsWith(oldString, StringComparison.Ordinal))
+            throw LiteRtLmException.Internal("The new rendered template string does not start with the previous rendered template string. \n"
+                + $"old_string: {oldString}\nnew_string: {newString}");
+        return newString[oldString.Length..];
+    }
+
+    private static PromptTemplateInput CloneInput(PromptTemplateInput i) => new()
+    {
+        Messages = i.Messages?.DeepClone(),
+        Tools = i.Tools?.DeepClone(),
+        AddGenerationPrompt = i.AddGenerationPrompt,
+        ExtraContext = i.ExtraContext?.DeepClone(),
+        Now = i.Now,
+        BosToken = i.BosToken?.DeepClone(),
+        EosToken = i.EosToken?.DeepClone(),
+    };
+
+    private string GetSingleTurnText(JsonObject message, OptionalArgs args)
+    {
+        bool singleTurn = _promptTemplate.Capabilities.SupportsSingleTurn;
+        if (!singleTurn && args.HasPendingMessage)
+            throw LiteRtLmException.InvalidArgument("The prompt template does not support single turn template, but has_pending_message is true. "
+                + "`has_pending_message` is only valid for model templates and ModelDataProcessor that supports single turn prompt rendering.");
+        return singleTurn ? GetSingleTurnTextFromSingleTurnTemplate(message, args) : GetSingleTurnTextFromFullHistory(message, args);
+    }
+
+    /// <summary>RenderMessageIntoString: the prompt text the message would be prefilled with.</summary>
+    public string RenderMessageIntoString(JsonObject message, OptionalArgs? args = null) => GetSingleTurnText(message, args ?? new OptionalArgs());
+
+    /// <summary>RenderPrefaceIntoString.</summary>
+    public string RenderPrefaceIntoString(OptionalArgs? args = null)
+    {
+        args ??= new OptionalArgs();
+        var input = new PromptTemplateInput();
+        PromptUtils.FillPrefaceForPromptTemplateInput(_preface, _processor, input);
+        var thinking = ResolveThinkingConfig(args);
+        if (thinking is not null) PromptUtils.SetExtra(input, "enable_thinking", thinking.EnableThinking);
+        if (args.ExtraContext is not null)
+            foreach (var (k, v) in args.ExtraContext) PromptUtils.SetExtra(input, k, v?.DeepClone());
+        input.AddGenerationPrompt = false;
+        return ApplyTemplate(input);
+    }
+
+    /// <summary>GetTokenCount: the number of tokens in the session.</summary>
+    public int GetTokenCount() => _session.CurrentStep;
+
+    /// <summary>SendMessage: sends a message and returns the reply (or the end-of-turn message of an appended message).</summary>
+    public JsonObject SendMessage(JsonObject message, OptionalArgs? args = null)
+    {
+        args ??= new OptionalArgs();
+        JsonObject? endOfTurn = null;
+        SendMessageStream(message, m =>
+        {
+            if (EndOfTurn.IsEndOfTurnMessage(m)) endOfTurn = m;
+        }, args);
+        if (args.HasPendingMessage) return endOfTurn!;
+        if (_history.Count == 0) throw LiteRtLmException.Internal("History is empty after SendMessage");
+        var response = (JsonObject)_history[^1].DeepClone();
+        if (endOfTurn is not null)
+        {
+            foreach (string key in new[] { EndOfTurn.FinishReasonKey, EndOfTurn.ExecutorStatsKey })
+                if (endOfTurn.ContainsKey(key)) response[key] = endOfTurn[key]?.DeepClone();
+        }
+        return response;
+    }
+
+    /// <summary>SendMessageAsync, run synchronously: <paramref name="callback"/> receives the streamed chunks and finally
+    /// the end-of-turn message.</summary>
+    public void SendMessageStream(JsonObject message, Action<JsonObject> callback, OptionalArgs? args = null)
+    {
+        args ??= new OptionalArgs();
+        bool prevIsAppending = _isAppendingMessage;
+        string singleTurnText = GetSingleTurnText(message, args);
+        string? openChannelName = ChannelUtil.GetOpenChannelName(singleTurnText, Channels);
+        bool wasHistoryEmpty = _history.Count == 0;
+        _history.Add((JsonObject)message.DeepClone());
+        bool isAppending = _isAppendingMessage;
+
+        void RemoveTurnFromHistory()
+        {
+            if (_history.Count > 0) _history.RemoveAt(_history.Count - 1);
+            _isAppendingMessage = prevIsAppending;
+            _checkpointMessageIndex = null;
+            _checkpointAfterUserPrefill = false;
+        }
+
+        if (_config.FilterChannelContentFromKvCache && Channels.Count > 0 && !isAppending && openChannelName is not null)
+        {
+            SaveCheckpoint();
+            _checkpointMessageIndex = _history.Count - 1;
+            _checkpointAfterUserPrefill = false;
+        }
+
+        var messagesForConversion = BuildMessagesForConversion(_preface, [message], wasHistoryEmpty && !_config.PrefillPrefaceOnInit);
+        var processorArgs = args.Args ?? new DataProcessorArguments();
+        var sessionInputs = _processor.ToInputDataVector(singleTurnText, messagesForConversion, processorArgs);
+
+        if (isAppending)
+        {
+            if (sessionInputs.Count > 0)
+            {
+                try
+                {
+                    Prefill(sessionInputs);
+                }
+                catch (LiteRtLmException e) when (e.Code == StatusCode.ResourceExhausted || e.Code == StatusCode.Cancelled)
+                {
+                    RemoveTurnFromHistory();
+                    throw;
+                }
+            }
+            callback(EndOfTurn.CreateEndOfTurnMessage(FinishReason.Appended));
+            return;
+        }
+
+        int? maxOutputTokens = args.MaxOutputTokens;
+        // CreateDecodeConfig: thinking budgets other than unlimited (-1) and none (0) need the thinking budget
+        // constraint, which is not ported.
+        var thinking = ResolveThinkingConfig(args);
+        if (thinking is { EnableThinking: true } && thinking.ThinkingTokenBudget is not (-1 or 0))
+            throw LiteRtLmException.Unimplemented("Positive thinking token budgets are not ported yet.");
+
+        void CompleteMessage(JsonObject complete)
+        {
+            _history.Add(complete);
+            if (!_config.FilterChannelContentFromKvCache || !complete.ContainsKey(ChannelUtil.ChannelsKey))
+            {
+                _checkpointMessageIndex = null;
+                _checkpointAfterUserPrefill = false;
+                return;
+            }
+            var refill = RewindAndGetInputDataVector(args);
+            if (refill.Count > 0) Prefill(refill);
+        }
+
+        var internalCallback = new InternalCallback(_processor, processorArgs, Channels, callback, RemoveTurnFromHistory, CompleteMessage,
+            openChannelName, _config.ReturnErrorOnMaxTokensReached, _config.StreamToolCalls, _config.StreamToolCallsChannelName);
+
+        if (sessionInputs.Count > 0)
+        {
+            try
+            {
+                Prefill(sessionInputs);
+            }
+            catch (LiteRtLmException e) when (e.Code == StatusCode.ResourceExhausted)
+            {
+                RemoveTurnFromHistory();
+                throw;
+            }
+            if (_config.FilterChannelContentFromKvCache && Channels.Count > 0 && openChannelName is null)
+            {
+                SaveCheckpoint();
+                _checkpointMessageIndex = _history.Count;
+                _checkpointAfterUserPrefill = true;
+            }
+        }
+        var final = _session.RunDecode(maxOutputTokens, internalCallback.OnResponses);
+        internalCallback.OnResponses(new Responses(final.TaskState));
+    }
+
+    private void Prefill(List<string> inputs) => _session.RunPrefill(inputs);
+
+    private void SaveCheckpoint()
+    {
+        if (_config.ResolvedEnableRewinding) _session.SaveCheckpoint(ChannelContentCheckpoint);
+        else _session.SaveContext(ChannelContentCheckpoint);
+    }
+
+    /// <summary>RewindAndGetInputDataVector: rewinds to the checkpoint saved before the reply and renders the turn again
+    /// without the channel content.</summary>
+    private List<string> RewindAndGetInputDataVector(OptionalArgs args)
+    {
+        if (_checkpointMessageIndex is not int index) return [];
+        bool addGenerationPromptToOld = _checkpointAfterUserPrefill;
+        if (_config.ResolvedEnableRewinding) _session.RewindToCheckpoint(ChannelContentCheckpoint);
+        else _session.RestoreContext(ChannelContentCheckpoint);
+        var inputs = GetInputDataVectorForMessages(_history.GetRange(0, index), _history.GetRange(index, _history.Count - index), args,
+            !_config.PrefillPrefaceOnInit, addGenerationPromptToOld);
+        _checkpointMessageIndex = null;
+        _checkpointAfterUserPrefill = false;
+        return inputs;
+    }
+
+    private string GetPrefillTextForMessages(List<JsonObject> oldMessages, List<JsonObject> newMessages, OptionalArgs args, bool includePreface,
+        bool addGenerationPromptToOld = false)
+    {
+        var oldContext = new PromptTemplateInput { AddGenerationPrompt = addGenerationPromptToOld };
+        PromptUtils.FillPrefaceForPromptTemplateInput(_preface, _processor, oldContext);
+        var thinking = ResolveThinkingConfig(args);
+        if (thinking is not null) PromptUtils.SetExtra(oldContext, "enable_thinking", thinking.EnableThinking);
+        if (args.ExtraContext is not null)
+            foreach (var (k, v) in args.ExtraContext) PromptUtils.SetExtra(oldContext, k, v?.DeepClone());
+        foreach (var m in oldMessages) PromptUtils.AddMessage(oldContext, _processor.MessageToTemplateInput(m));
+        string oldString = "";
+        if (oldMessages.Count > 0 || !includePreface) oldString = ApplyTemplate(CloneInput(oldContext));
+        var newContext = CloneInput(oldContext);
+        newContext.AddGenerationPrompt = false;
+        foreach (var m in newMessages) PromptUtils.AddMessage(newContext, _processor.MessageToTemplateInput(m));
+        string newString = ApplyTemplate(newContext);
+        if (oldString.Length > newString.Length)
+            throw LiteRtLmException.Internal($"The new rendered string is shorter than the previous rendered string. \nold_string: {oldString}\nnew_string: {newString}");
+        if (!newString.StartsWith(oldString, StringComparison.Ordinal))
+            throw LiteRtLmException.Internal($"The new rendered string does not start with the previous rendered string. \nold_string: {oldString}\nnew_string: {newString}");
+        return newString[oldString.Length..];
+    }
+
+    private List<string> GetInputDataVectorForMessages(List<JsonObject> oldMessages, List<JsonObject> newMessages, OptionalArgs args,
+        bool includePreface, bool addGenerationPromptToOld)
+    {
+        string text = GetPrefillTextForMessages(oldMessages, newMessages, args, includePreface, addGenerationPromptToOld);
+        var conversion = BuildMessagesForConversion(_preface, newMessages, oldMessages.Count == 0 && includePreface);
+        return _processor.ToInputDataVector(text, conversion, args.Args ?? new DataProcessorArguments());
+    }
+
+    /// <summary>CountTokens: the number of tokens <paramref name="messages"/> would add to the conversation.</summary>
+    public int CountTokens(IReadOnlyList<JsonObject> messages, OptionalArgs? args = null)
+    {
+        args ??= new OptionalArgs();
+        if (messages.Count == 0) return 0;
+        var dryRun = _processor.WithDryRun(args.Args ?? new DataProcessorArguments());
+        bool includePreface = _history.Count == 0 && !_config.PrefillPrefaceOnInit;
+        string text = GetPrefillTextForMessages(_history, [.. messages], args, includePreface);
+        var inputs = _processor.ToInputDataVector(text, BuildMessagesForConversion(_preface, messages, includePreface), dryRun);
+        int n = 0;
+        foreach (var s in inputs) n += _engine.Tokenizer.TextToTokenIds(s).Length;
+        return n;
+    }
+}

@@ -131,7 +131,20 @@ add discovered work. See `CLAUDE.md` for conventions.
       executor to the newest session), async API, session clone / checkpoints / rewind
 - [ ] External samplers, repetition penalty / no-repeat n-gram / suppress-tokens constraints, thinking budget
 - [ ] Ported `stop_token_detector_test.cc`, `buffered_streaming_detokenizer_test.cc`, `tasks_test.cc`, `session_advanced_test.cc`
-- [ ] `Conversation` (messages, chat template, tool use parsing)
+- [x] `Conversation` core (`Conversation/`): `ConversationConfig` (prompt template, channels and data processor
+  config from the metadata), single-turn and full-history prompt rendering (`prompt_utils`), the streaming callback
+  (`internal_callback_util`: text, channels, text-content blocks, tool-call fences), channel extraction and the
+  KV-cache rewind / refill of channel content (session `SaveContext` / `RestoreContext` / checkpoints), end-of-turn
+  messages, `RenderMessageIntoString`, `RenderPrefaceIntoString`, `CountTokens`. Generic data processor (text).
+  Missing model types are inferred and default Jinja templates filled like `EngineSettings::MaybeUpdateAndValidate`.
+  Validated against `litert-lm-api` conversations (`tests/golden/conversation`): rendered prompts, greedy replies and
+  token counts per turn, including the context-limit error, on the generic and DeepSeek test models.
+- [ ] Model data processors: Gemma 3 / 3n, Gemma 4 (fake_gemma4 and test_lm_no_model_type need them), Qwen 3 / 4,
+  FunctionGemma, LFM2, MiniCPM 5 / V, FastVLM; multimodal prompt processing
+- [ ] Tool-call parsing (upstream's Rust fc / json / python parsers, regex syntax), `FormatTools` per model
+- [ ] Conversation leftovers: async API with task groups and cancellation, `Clone`, constrained decoding, positive
+  thinking budgets, repetition penalty / no-repeat n-gram / suppress tokens per message, benchmark info, executor
+  stats in end-of-turn messages, `conversation_test.cc` port
 - [ ] `litert_lm_main`-style CLI and a benchmark (prefill / decode tokens per second vs upstream)
 
 ## Phase 6 — accelerators and modalities

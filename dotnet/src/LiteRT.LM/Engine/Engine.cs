@@ -52,7 +52,11 @@ public sealed class Engine : IDisposable
         else if (header.Sections.FirstOrDefault(s => s.DataType == AnySectionDataType.HfTokenizerZlib) is { } hf)
             tokenizer = HuggingFaceTokenizer.CreateFromJson(LitertlmReader.ReadHfTokenizerJson(path, hf));
         else throw LiteRtLmException.NotFound("The model has no tokenizer.");
-        if (metadata != null) ResolveTokenStrings(metadata, tokenizer);
+        if (metadata != null)
+        {
+            ResolveTokenStrings(metadata, tokenizer);
+            Conversation.ModelTypeUtils.FillMetadataDefaults(metadata, tokenizer);
+        }
         // The prefill / decode model: the TFLite section of model type tf_lite_prefill_decode (or the only one).
         var models = header.Sections.Where(s => s.DataType == AnySectionDataType.TFLiteModel).ToList();
         var main = models.FirstOrDefault(s => s.Items.TryGetValue("model_type", out var t) &&
@@ -231,4 +235,52 @@ public sealed class Session
 
     /// <summary>Port of <c>GetCurrentStep</c>.</summary>
     public int CurrentStep => _engine.Executor.CurrentStep;
+
+    private sealed record Checkpoint(int Step, SessionState State, int LastPrefillTokenId, LlmLiteRtCompiledModelExecutor.SavedContext? Context);
+
+    private readonly Dictionary<string, Checkpoint> _checkpoints = new(StringComparer.Ordinal);
+
+    private void DropCheckpointsAfter(int step)
+    {
+        foreach (var k in _checkpoints.Where(p => p.Value.Step > step).Select(p => p.Key).ToList()) _checkpoints.Remove(k);
+    }
+
+    /// <summary>Port of <c>SaveCheckpoint</c>: remembers the current step under <paramref name="label"/>.</summary>
+    public void SaveCheckpoint(string label)
+    {
+        _engine.EnsureActive(this);
+        _checkpoints[label] = new Checkpoint(CurrentStep, _state, _lastPrefillTokenId, null);
+    }
+
+    /// <summary>Port of <c>RewindToCheckpoint</c>.</summary>
+    public void RewindToCheckpoint(string label)
+    {
+        _engine.EnsureActive(this);
+        if (!_checkpoints.TryGetValue(label, out var cp)) throw LiteRtLmException.NotFound($"Checkpoint not found: {label}");
+        _state = cp.State;
+        _lastPrefillTokenId = cp.LastPrefillTokenId;
+        DropCheckpointsAfter(cp.Step);
+        _engine.Executor.SetCurrentStep(cp.Step);
+    }
+
+    /// <summary>Port of <c>SaveContext</c>: saves the executor context under <paramref name="label"/>.</summary>
+    public void SaveContext(string label)
+    {
+        _engine.EnsureActive(this);
+        _checkpoints[label] = new Checkpoint(CurrentStep, _state, _lastPrefillTokenId, _engine.Executor.SaveContext());
+    }
+
+    /// <summary>Port of <c>RestoreContext</c>.</summary>
+    public void RestoreContext(string label)
+    {
+        _engine.EnsureActive(this);
+        if (!_checkpoints.TryGetValue(label, out var cp)) throw LiteRtLmException.NotFound($"Checkpoint not found: {label}");
+        if (cp.Context is null) throw LiteRtLmException.FailedPrecondition($"Checkpoint does not contain context: {label}");
+        _state = cp.State;
+        _lastPrefillTokenId = cp.LastPrefillTokenId;
+        _checkpoints.Remove(label);
+        DropCheckpointsAfter(cp.Step);
+        _engine.Executor.SetCurrentStep(cp.Step);
+        _engine.Executor.RestoreContext(cp.Context);
+    }
 }

@@ -1,0 +1,492 @@
+{
+ "cases": [
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "three_turns",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "rendered": "Hello",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "沿沿沿沿沿沿沿沿沿沿沿沿"
+       }
+      ]
+     },
+     "token_count": 14
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "What is 2+2?"
+     },
+     "rendered": "What is 2+2?",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " flair flair flair flair flair flair flair殚殚殚殚殚"
+       }
+      ]
+     },
+     "token_count": 33
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me more."
+     },
+     "rendered": "Tell me more.",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " gasto gasto gasto gasto gasto gasto gasto gasto gasto gasto gasto gasto"
+       }
+      ]
+     },
+     "token_count": 49
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "system",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": "You are a helpful assistant.",
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hi there"
+     },
+     "rendered": "You are a helpful assistant.Hi there",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " best best best best best冰箱冰箱冰箱冰箱冰箱冰箱冰箱"
+       }
+      ]
+     },
+     "token_count": 21
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "rendered": "Thanks",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "いくついくついくついくついくついくついくついくついくついくついくついくつ"
+       }
+      ]
+     },
+     "token_count": 34
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "content_list",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Hello"
+       },
+       {
+        "type": "text",
+        "text": " world"
+       }
+      ]
+     },
+     "rendered": "Hello world",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " fx fx fx fx Eduardo Eduardo Eduardo Eduardo Eduardo Eduardo Eduardo Eduardo"
+       }
+      ]
+     },
+     "token_count": 15
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Again"
+     },
+     "rendered": "Again",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": ".'%.'%.'%.'%.'%.'%.'%.'%.'%.'%.'%.'%"
+       }
+      ]
+     },
+     "token_count": 28
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "three_turns",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "rendered": "<｜User｜>Hello<｜Assistant｜><think>\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "PTH אותה queryset脱颖而出 prio prio🐢운동운동운동"
+       }
+      ]
+     },
+     "token_count": 18
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "What is 2+2?"
+     },
+     "rendered": "<｜User｜>What is 2+2?<｜Assistant｜><think>\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (142). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "system",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": "You are a helpful assistant.",
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hi there"
+     },
+     "rendered": "You are a helpful assistant.<｜User｜>Hi there<｜Assistant｜><think>\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "вали\tPreparedStatement prio prio אותה אותה운동 prio"
+       }
+      ]
+     },
+     "token_count": 25
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "rendered": "<｜User｜>Thanks<｜Assistant｜><think>\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (135). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "content_list",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Hello"
+       },
+       {
+        "type": "text",
+        "text": " world"
+       }
+      ]
+     },
+     "rendered": "<｜User｜>Hello world<｜Assistant｜><think>\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "PTH[]{であるrias амер getattrener"
+       }
+      ]
+     },
+     "token_count": 19
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Again"
+     },
+     "rendered": "<｜User｜>Again<｜Assistant｜><think>\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (141). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "three_turns",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "rendered": "Hello",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहे"
+       }
+      ]
+     },
+     "token_count": 14
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "What is 2+2?"
+     },
+     "rendered": "What is 2+2?",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (146). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "system",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": "You are a helpful assistant.",
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hi there"
+     },
+     "rendered": "You are a helpful assistant.Hi there",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "-...-...K bombshellheriZig aliquam 中心⛲ämm пласти"
+       }
+      ]
+     },
+     "token_count": 21
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "rendered": "Thanks",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (139). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "content_list",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Hello"
+       },
+       {
+        "type": "text",
+        "text": " world"
+       }
+      ]
+     },
+     "rendered": "Hello world",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "lost massif massif证券投资基金业协会 Conductivityவியில்POS सीबीआई membuka ജ ജ králov"
+       }
+      ]
+     },
+     "token_count": 15
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Again"
+     },
+     "rendered": "Again",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (145). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "three_turns",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "rendered": "<start_of_turn>user\nHello<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "<unused184>ன்பது Nxe Nxe Nxevasivevasive marbles marbles marbles marbles marbles"
+       }
+      ]
+     },
+     "token_count": 22
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "What is 2+2?"
+     },
+     "rendered": "<start_of_turn>user\nWhat is 2+2?<end_of_turn>\n<start_of_turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (138). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "system",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": "You are a helpful assistant.",
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hi there"
+     },
+     "rendered": "<start_of_turn>user\nYou are a helpful assistant.\n\nHi there<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " Listo dwieவிலான Listo hizo hizowoocommerce کیا۔<unused553> morphology morphology morphology"
+       }
+      ]
+     },
+     "token_count": 30
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "rendered": "<start_of_turn>user\nThanks<end_of_turn>\n<start_of_turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (130). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "content_list",
+   "max_num_tokens": 256,
+   "max_output_tokens": 12,
+   "system": null,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Hello"
+       },
+       {
+        "type": "text",
+        "text": " world"
+       }
+      ]
+     },
+     "rendered": "<start_of_turn>user\nHelloworld<end_of_turn>\n<start_of_turn>model\n",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "<unused184> Listo ballervelopp<unused184> Listo marbles Listo コード marblesʎன்பது"
+       }
+      ]
+     },
+     "token_count": 24
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Again"
+     },
+     "rendered": "<start_of_turn>user\nAgain<end_of_turn>\n<start_of_turn>model\n",
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (136). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ]
+  }
+ ]
+}
