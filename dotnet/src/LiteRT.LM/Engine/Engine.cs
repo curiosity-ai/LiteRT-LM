@@ -49,8 +49,8 @@ public sealed class Engine : IDisposable
         Tokenizer.Tokenizer tokenizer;
         var sp = header.Sections.FirstOrDefault(s => s.DataType == AnySectionDataType.SpTokenizer);
         if (sp != null) tokenizer = SentencePieceTokenizer.CreateFromBuffer(LitertlmReader.ReadSectionBytes(path, sp));
-        else if (header.Sections.Any(s => s.DataType == AnySectionDataType.HfTokenizerZlib))
-            throw LiteRtLmException.Unimplemented("HuggingFace tokenizers are not ported yet.");
+        else if (header.Sections.FirstOrDefault(s => s.DataType == AnySectionDataType.HfTokenizerZlib) is { } hf)
+            tokenizer = HuggingFaceTokenizer.CreateFromJson(LitertlmReader.ReadHfTokenizerJson(path, hf));
         else throw LiteRtLmException.NotFound("The model has no tokenizer.");
         if (metadata != null) ResolveTokenStrings(metadata, tokenizer);
         // The prefill / decode model: the TFLite section of model type tf_lite_prefill_decode (or the only one).
@@ -73,9 +73,13 @@ public sealed class Engine : IDisposable
         void Resolve(TokenUnion t)
         {
             if (!t.HasTokenStr) return;
-            t.TokenIds ??= new TokenIds();
-            try { t.TokenIds.Ids.Add(tokenizer.TokenToId(t.TokenStr)); }
-            catch (LiteRtLmException) { t.TokenIds.Ids.Add(tokenizer.TextToTokenIds(t.TokenStr)); }
+            // Read the string first: token_str and token_ids are a oneof, so setting the ids clears it.
+            string str = t.TokenStr;
+            int[] ids;
+            try { ids = [tokenizer.TokenToId(str)]; }
+            catch (LiteRtLmException) { ids = tokenizer.TextToTokenIds(str); }
+            t.TokenIds = new TokenIds();
+            t.TokenIds.Ids.Add(ids);
         }
         foreach (var s in metadata.StopTokens) Resolve(s);
         if (metadata.StartToken != null) Resolve(metadata.StartToken);

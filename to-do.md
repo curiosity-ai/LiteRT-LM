@@ -33,7 +33,21 @@ add discovered work. See `CLAUDE.md` for conventions.
       user-defined symbols) and `fake_gemma4.litertlm` (goldens: `tools/golden/make_tokenizer_golden.py`)
 - [x] `SentencePieceTokenizer` + ported `sentencepiece_tokenizer_test.cc`
 - [ ] SentencePiece NBest / sampling encodings, extra options (bos/eos/reverse) — not used by LiteRT-LM
-- [ ] HuggingFace tokenizer (tokenizer.json: BPE / WordPiece / Unigram, pre-tokenizers, normalizers, decoders)
+- [x] HuggingFace tokenizer (`Tokenizer/HuggingFaceTokenizer.cs`, `Tokenizer/HuggingFace/`): a port of what upstream
+      uses of the Rust `tokenizers` crate 0.21.0 (through mlc-ai's tokenizers-cpp shim): added vocabulary (leftmost-
+      longest matching, lstrip / rstrip / single_word / normalized, ids assigned like `add_tokens`), normalizers
+      (NFC/NFD/NFKC/NFKD, Lowercase, Strip, StripAccents, Nmt, Replace, Prepend, ByteLevel, BertNormalizer, Sequence),
+      pre-tokenizers (ByteLevel, Split, Digits, Metaspace, Whitespace, WhitespaceSplit, Punctuation, BertPreTokenizer,
+      CharDelimiterSplit, Sequence), models (BPE with byte_fallback / fuse_unk / ignore_merges / affixes, WordPiece,
+      WordLevel, Unigram), decoders (ByteLevel, Metaspace, Replace, ByteFallback, Fuse, Strip, WordPiece, BPEDecoder,
+      CTC, Sequence), truncation / padding. Goldens from the `tokenizers` 0.21.0 wheel on 11 tokenizers (the test
+      tokenizer.json, the two `.litertlm` HF sections, and trained ones covering each component family;
+      `tools/golden/make_hf_tokenizer_golden.py`), plus the ported `huggingface_tokenizer_test.cc`. `Engine.Create`
+      reads `HF_Tokenizer_Zlib` sections; `test_lm_deepseek_metadata_tokenizer.litertlm` tokenizes and greedy-decodes
+      like the engine (`HfEngineGoldenTests`)
+- [ ] HuggingFace tokenizer leftovers: the `Precompiled` normalizer (SentencePiece charsmap, for converted T5 / ALBERT
+      tokenizers), the `UnicodeScripts` pre-tokenizer, BPE dropout (random). Oniguruma regexes run on .NET's engine
+      (supplementary-plane characters are mapped to same-category BMP stand-ins; Unicode table versions may differ)
 - [ ] `BufferedStreamingDetokenizer` (incomplete UTF-8 across tokens)
 - [ ] Ported `tokenizer_test.cc`, `buffered_streaming_detokenizer_test.cc`, `huggingface_tokenizer_test.cc`
 - Note: the engine's Python binding passes text as C strings, so engine goldens stop at the first NUL; the
