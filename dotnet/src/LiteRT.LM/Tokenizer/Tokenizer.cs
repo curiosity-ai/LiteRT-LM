@@ -1,4 +1,5 @@
-// Port of support/tokenizer/tokenizer.h.
+// Port of support/tokenizer/tokenizer.h (and the CopyToTensorBuffer / CopyFromTensorBuffer2D helpers of
+// support/util/convert_tensor_buffer.h it uses).
 namespace LiteRT.LM.Tokenizer;
 
 /// <summary>Upstream <c>TokenizerType</c>.</summary>
@@ -24,6 +25,33 @@ public abstract class Tokenizer
     public abstract IReadOnlyList<string> GetTokens();
 
     public abstract int VocabSize { get; }
+
+    /// <summary>
+    /// Port of <c>TokenIdsToTensorBuffer</c>: the ids as an int32 <see cref="TensorBuffer"/> of shape
+    /// [batch_size(==1), num_tokens].
+    /// </summary>
+    public static TensorBuffer TokenIdsToTensorBuffer(ReadOnlySpan<int> tokenIds)
+    {
+        var tensor = TensorBuffer.CreateManaged(new RankedTensorType(ElementType.Int32, new Layout([1, tokenIds.Length])));
+        tensor.Write(tokenIds);
+        return tensor;
+    }
+
+    /// <summary>
+    /// Port of <c>TensorBufferToTokenIds</c>: the rows of a 2D [batch_size, decode_steps] token id tensor.
+    /// </summary>
+    public static List<int[]> TensorBufferToTokenIds(TensorBuffer tokenIdsTensor)
+    {
+        if (tokenIdsTensor.TensorType.ElementType != ElementType.Int32)
+            throw LiteRtLmException.InvalidArgument("Element type is not compatible to the target type.");
+        var dims = tokenIdsTensor.TensorType.Layout.Dimensions;
+        if (dims.Length != 2) throw LiteRtLmException.InvalidArgument("The input tensor must have 2 dimensions.");
+        int rows = dims[0], cols = dims[1];
+        var data = tokenIdsTensor.ToArray<int>();
+        var result = new List<int[]>(rows);
+        for (int r = 0; r < rows; r++) result.Add(data.AsSpan(r * cols, cols).ToArray());
+        return result;
+    }
 
     /// <summary>Port of <c>MergeTokenIds</c>: appends each row of <paramref name="next"/> to the row of <paramref name="previous"/>.</summary>
     public static List<int[]> MergeTokenIds(IReadOnlyList<int[]> previous, IReadOnlyList<int[]> next)

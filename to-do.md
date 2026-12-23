@@ -48,8 +48,12 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [ ] HuggingFace tokenizer leftovers: the `Precompiled` normalizer (SentencePiece charsmap, for converted T5 / ALBERT
       tokenizers), the `UnicodeScripts` pre-tokenizer, BPE dropout (random). Oniguruma regexes run on .NET's engine
       (supplementary-plane characters are mapped to same-category BMP stand-ins; Unicode table versions may differ)
-- [ ] `BufferedStreamingDetokenizer` (incomplete UTF-8 across tokens)
-- [ ] Ported `tokenizer_test.cc`, `buffered_streaming_detokenizer_test.cc`, `huggingface_tokenizer_test.cc`
+- [x] `BufferedStreamingDetokenizer` (incomplete UTF-8 across tokens)
+- [x] Ported `tokenizer_test.cc` (`TokenizerTests`, with a delegate-based stand-in for the gmock tokenizer; the port
+      gained `Tokenizer.TokenIdsToTensorBuffer` / `TensorBufferToTokenIds`), `buffered_streaming_detokenizer_test.cc`
+      (`BufferedStreamingDetokenizerTests`, 10 of 12: the two `OrphanedContinuationByte*` cases need a lone 0x80 byte
+      in the decoded text, which a .NET string cannot hold), `huggingface_tokenizer_test.cc` and
+      `sentencepiece_tokenizer_test.cc` (one C# test per upstream case)
 - Note: the engine's Python binding passes text as C strings, so engine goldens stop at the first NUL; the
   sentencepiece-wheel goldens cover NUL bytes
 
@@ -208,7 +212,9 @@ add discovered work. See `CLAUDE.md` for conventions.
       port-only conversation test, not against the engine
 - [x] LLGuidance constraints (`DecodeConfig.Constraint`, wrapped by the thinking budget constraint like Tasks::Decode)
 - [ ] External samplers
-- [ ] Ported `stop_token_detector_test.cc`, `buffered_streaming_detokenizer_test.cc`, `tasks_test.cc`, `session_advanced_test.cc`
+- [x] Ported `stop_token_detector_test.cc` (`StopTokenDetectorTests`), `buffered_streaming_detokenizer_test.cc`
+      (`BufferedStreamingDetokenizerTests`)
+- [ ] Ported `tasks_test.cc`, `session_advanced_test.cc`
 - [x] `Conversation` core (`Conversation/`): `ConversationConfig` (prompt template, channels and data processor
   config from the metadata), single-turn and full-history prompt rendering (`prompt_utils`), the streaming callback
   (`internal_callback_util`: text, channels, text-content blocks, tool-call fences), channel extraction and the

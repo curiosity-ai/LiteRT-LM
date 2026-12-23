@@ -12,61 +12,89 @@ public class SentencePieceTokenizerTests
 
     private static readonly Lazy<SentencePieceTokenizer> Gemma3 = new(() => SentencePieceTokenizer.CreateFromFile(Gemma3TokenizerModelPath));
 
+    private static readonly Lazy<SentencePieceTokenizer> Small = new(() => SentencePieceTokenizer.CreateFromFile(SentencePieceModelPath));
+
     [Fact]
-    public void CreateFromFileAndBuffer()
+    public void CreateFromFile() => Assert.NotNull(SentencePieceTokenizer.CreateFromFile(SentencePieceModelPath));
+
+    [Fact]
+    public void CreateFromBuffer() => Assert.NotNull(SentencePieceTokenizer.CreateFromBuffer(File.ReadAllBytes(SentencePieceModelPath)));
+
+    [Fact]
+    public void Create() => Assert.NotNull(SentencePieceTokenizer.CreateFromFile(SentencePieceModelPath));
+
+    [Fact]
+    public void GetTokenizerType() => Assert.Equal(TokenizerType.SentencePiece, Small.Value.TokenizerType);
+
+    [Fact]
+    public void TextToTokenIds() => Assert.Equal([224, 24, 8, 66, 246, 18, 2295], Small.Value.TextToTokenIds("How's it going?"));
+
+    [Fact]
+    public void TextToTokenIdsOnConstTokenizer()
     {
-        Assert.Equal(TokenizerType.SentencePiece, SentencePieceTokenizer.CreateFromFile(SentencePieceModelPath).TokenizerType);
-        SentencePieceTokenizer.CreateFromBuffer(File.ReadAllBytes(SentencePieceModelPath));
+        // Tokenizers are shared through the base class (e.g. by Engine.GetTokenizer()), so encoding must work there.
+        Tokenizer.Tokenizer baseTokenizer = Small.Value;
+        Assert.Equal([224, 24, 8, 66, 246, 18, 2295], baseTokenizer.TextToTokenIds("How's it going?"));
     }
 
     [Fact]
-    public void TextToTokenIds()
-    {
-        Tokenizer.Tokenizer t = SentencePieceTokenizer.CreateFromFile(SentencePieceModelPath);
-        Assert.Equal([224, 24, 8, 66, 246, 18, 2295], t.TextToTokenIds("How's it going?"));
-    }
+    public void TokenToId() => Assert.Equal(882, Small.Value.TokenToId("X"));
 
     [Fact]
-    public void TokenToId()
-    {
-        var t = SentencePieceTokenizer.CreateFromFile(SentencePieceModelPath);
-        Assert.Equal(882, t.TokenToId("X"));
-        Assert.Equal(StatusCode.NotFound, Assert.Throws<LiteRtLmException>(() => t.TokenToId("unknown_token")).Code);
-    }
+    public void TokenToIdUnknownTokenReturnsError() =>
+        Assert.Equal(StatusCode.NotFound, Assert.Throws<LiteRtLmException>(() => Small.Value.TokenToId("unknown_token")).Code);
 
     [Fact]
-    public void TokenIdsToText()
+    public void TokenIdsToText() => Assert.Equal("Hello World!", Small.Value.TokenIdsToText([90, 547, 58, 735, 210, 466, 2294]));
+
+    [Fact]
+    public void TokenIdsToTextSkipSpecialTokens()
     {
-        var t = SentencePieceTokenizer.CreateFromFile(SentencePieceModelPath);
-        Assert.Equal("Hello World!", t.TokenIdsToText([90, 547, 58, 735, 210, 466, 2294]));
+        // 1 is <s>, 2 is </s>, 0 is <unk>
         Assert.Equal(StatusCode.InvalidArgument,
-            Assert.Throws<LiteRtLmException>(() => t.TokenIdsToText([1, 90, 547, 58, 735, 210, 466, 2294, 2], skipSpecialTokens: true)).Code);
-        Assert.Equal(StatusCode.NotFound, Assert.Throws<LiteRtLmException>(() => t.TokenIdsToText([10000])).Code);
+            Assert.Throws<LiteRtLmException>(() => Small.Value.TokenIdsToText([1, 90, 547, 58, 735, 210, 466, 2294, 2], skipSpecialTokens: true)).Code);
     }
 
     [Fact]
-    public void TokenIdsToTextByteTokens()
+    public void TokenIdsToTextConsecutiveByteTokens()
     {
-        var t = Gemma3.Value;
-        var tokens = t.GetTokens();
+        var tokens = Gemma3.Value.GetTokens();
         Assert.Equal(262144, tokens.Count);
+        // <0xC2><0xB0> --> °
         Assert.Equal("<0xC2>", tokens[432]);
         Assert.Equal("<0xB0>", tokens[414]);
-        Assert.Equal("°", t.TokenIdsToText([432, 414]));
+        Assert.Equal("°", Gemma3.Value.TokenIdsToText([432, 414]));
+    }
+
+    [Fact]
+    public void TokenIdsToTextMixedConsecutiveByteTokens()
+    {
+        var tokens = Gemma3.Value.GetTokens();
+        Assert.Equal(262144, tokens.Count);
+        // <0x6B><0x6D><0xC2><0xB2> --> km²
         Assert.Equal("<0x6B>", tokens[345]);
         Assert.Equal("<0x6D>", tokens[347]);
+        Assert.Equal("<0xC2>", tokens[432]);
         Assert.Equal("<0xB2>", tokens[416]);
-        Assert.Equal("km²", t.TokenIdsToText([345, 347, 432, 416]));
-        Assert.Equal("km² were", t.TokenIdsToText([345, 347, 432, 416, 964]));
-        // A lone start byte, and a sequence missing its last byte, decode to U+FFFD.
-        Assert.Equal("\uFFFD", t.TokenIdsToText([432]));
-        Assert.Equal(" werekm\uFFFD", t.TokenIdsToText([964, 345, 347, 432]));
+        Assert.Equal("km²", Gemma3.Value.TokenIdsToText([345, 347, 432, 416]));
     }
+
+    [Fact]
+    public void TokenIdsToTextMixedTokens() => Assert.Equal("km² were", Gemma3.Value.TokenIdsToText([345, 347, 432, 416, 964]));
+
+    // <0xC2> (432) is a start byte, invalid on its own.
+    [Fact]
+    public void TokenIdsToTextStartByteReturnsReplacementCharacter() => Assert.Equal("\uFFFD", Gemma3.Value.TokenIdsToText([432]));
+
+    // Misses byte token 416.
+    [Fact]
+    public void TokenIdsToTextMixedTokensReturnsReplacementCharacter() =>
+        Assert.Equal(" werekm\uFFFD", Gemma3.Value.TokenIdsToText([964, 345, 347, 432]));
 
     [Fact]
     public void GetTokens()
     {
-        var tokens = SentencePieceTokenizer.CreateFromFile(SentencePieceModelPath).GetTokens();
+        var tokens = Small.Value.GetTokens();
         Assert.Equal(4000, tokens.Count);
         Assert.Equal("<unk>", tokens[0]);
         Assert.Equal("<s>", tokens[1]);
@@ -74,6 +102,10 @@ public class SentencePieceTokenizerTests
         Assert.Equal("▁How", tokens[224]);
         Assert.Equal("?", tokens[2295]);
     }
+
+    [Fact]
+    public void TokensTokenIdsToTextOutOfRange() =>
+        Assert.Equal(StatusCode.NotFound, Assert.Throws<LiteRtLmException>(() => Small.Value.TokenIdsToText([10000])).Code);
 
     private static Sentencepiece.ModelProto BpeWithoutByteFallback()
     {
@@ -94,17 +126,21 @@ public class SentencePieceTokenizerTests
     }
 
     [Fact]
-    public void CreateFromBufferBpeWithNullPieces()
+    public void CreateFromBufferBpeWithSingleNullPiece()
     {
-        var single = BpeWithoutByteFallback();
-        int nullId = AddPiece(single, "\0", -100.0f);
-        Assert.Equal(nullId, SentencePieceTokenizer.CreateFromBuffer(single.ToByteArray()).TokenToId("\0"));
+        var proto = BpeWithoutByteFallback();
+        int nullPieceId = AddPiece(proto, "\0", -100.0f);
+        Assert.Equal(nullPieceId, SentencePieceTokenizer.CreateFromBuffer(proto.ToByteArray()).TokenToId("\0"));
+    }
 
-        var dbl = BpeWithoutByteFallback();
-        int singleId = AddPiece(dbl, "\0", -188.0f);
-        int doubleId = AddPiece(dbl, "\0\0", -156344.0f);
-        var t = SentencePieceTokenizer.CreateFromBuffer(dbl.ToByteArray());
-        Assert.Equal(singleId, t.TokenToId("\0"));
-        Assert.Equal(doubleId, t.TokenToId("\0\0"));
+    [Fact]
+    public void CreateFromBufferBpeWithDoubleNullPiece()
+    {
+        var proto = BpeWithoutByteFallback();
+        int singleNullId = AddPiece(proto, "\0", -188.0f);
+        int doubleNullId = AddPiece(proto, "\0\0", -156344.0f);
+        var t = SentencePieceTokenizer.CreateFromBuffer(proto.ToByteArray());
+        Assert.Equal(singleNullId, t.TokenToId("\0"));
+        Assert.Equal(doubleNullId, t.TokenToId("\0\0"));
     }
 }

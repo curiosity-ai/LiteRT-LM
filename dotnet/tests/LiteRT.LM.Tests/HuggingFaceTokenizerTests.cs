@@ -14,28 +14,50 @@ public class HuggingFaceTokenizerTests
     private static string GoldenDir => Path.Combine(TestData.Root, "dotnet", "tests", "golden", "tokenizer", "hf");
 
     [Fact]
-    public void CreateFromFileAndBuffer()
-    {
-        Assert.Equal(TokenizerType.HuggingFace, Repo.Value.TokenizerType);
-        Assert.Equal(49152, HuggingFaceTokenizer.CreateFromJson(File.ReadAllText(ModelPath)).VocabSize);
+    public void CreateFromFile() => Assert.NotNull(HuggingFaceTokenizer.CreateFromFile(ModelPath));
+
+    [Fact]
+    public void CreateFromBuffer() => Assert.Equal(49152, HuggingFaceTokenizer.CreateFromJson(File.ReadAllText(ModelPath)).VocabSize);
+
+    // Not upstream: malformed JSON is rejected with InvalidArgument.
+    [Fact]
+    public void CreateFromBufferInvalidJson() =>
         Assert.Equal(StatusCode.InvalidArgument, Assert.Throws<LiteRtLmException>(() => HuggingFaceTokenizer.CreateFromJson("{not json")).Code);
-    }
+
+    [Fact]
+    public void Create() => Assert.NotNull(HuggingFaceTokenizer.CreateFromFile(ModelPath));
+
+    [Fact]
+    public void GetTokenizerType() => Assert.Equal(TokenizerType.HuggingFace, HuggingFaceTokenizer.CreateFromFile(ModelPath).TokenizerType);
 
     [Fact]
     public void TextToTokenIds() => Assert.Equal([2020, 506, 357, 2045, 47], Repo.Value.TextToTokenIds("How's it going?"));
 
     [Fact]
-    public void TokenToId()
+    public void TextToTokenIdsOnConstTokenizer()
     {
-        Assert.Equal(72, Repo.Value.TokenToId("X"));
-        Assert.Equal(StatusCode.NotFound, Assert.Throws<LiteRtLmException>(() => Repo.Value.TokenToId("NON_EXISTENT_TOKEN")).Code);
-        Assert.Equal(StatusCode.NotFound, Assert.Throws<LiteRtLmException>(() => Repo.Value.TokenToId("")).Code);
+        // Tokenizers are shared through the base class (e.g. by Engine.GetTokenizer()), so encoding must work there.
+        Tokenizer.Tokenizer baseTokenizer = Repo.Value;
+        Assert.Equal([2020, 506, 357, 2045, 47], baseTokenizer.TextToTokenIds("How's it going?"));
     }
 
     [Fact]
-    public void TokenIdsToText()
+    public void TokenToId() => Assert.Equal(72, Repo.Value.TokenToId("X"));
+
+    [Fact]
+    public void TokenToIdMissingToken() =>
+        Assert.Equal(StatusCode.NotFound, Assert.Throws<LiteRtLmException>(() => Repo.Value.TokenToId("NON_EXISTENT_TOKEN")).Code);
+
+    [Fact]
+    public void TokenToIdEmpty() => Assert.Equal(StatusCode.NotFound, Assert.Throws<LiteRtLmException>(() => Repo.Value.TokenToId("")).Code);
+
+    [Fact]
+    public void TokenIdsToText() => Assert.Equal("How's it going?", Repo.Value.TokenIdsToText([2020, 506, 357, 2045, 47]));
+
+    [Fact]
+    public void TokenIdsToTextSkipSpecialTokens()
     {
-        Assert.Equal("How's it going?", Repo.Value.TokenIdsToText([2020, 506, 357, 2045, 47]));
+        // Token ID 0 is <|endoftext|>, Token ID 1 is <|im_start|>
         int[] ids = [0, 2020, 506, 357, 2045, 47, 1];
         Assert.Equal("<|endoftext|>How's it going?<|im_start|>", Repo.Value.TokenIdsToText(ids, skipSpecialTokens: false));
         Assert.Equal("How's it going?", Repo.Value.TokenIdsToText(ids, skipSpecialTokens: true));
