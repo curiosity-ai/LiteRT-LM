@@ -36,18 +36,13 @@ public sealed class MultimodalGoldenTests
     private const double NearTieTolerance = 5e-3;
 
     /// <summary>
-    /// How far the port's image / audio embedding rows may be from the engine's, relative to max(1, |value|); every
-    /// other row (text, end-of-image / end-of-audio, padding, per-layer embeddings) must be bit-exact. Measured: up to
-    /// 1.5e-5 (image rows 1.4e-5 on the Gemma 3n-style model, 4e-6 on the Gemma 4-style ViT and the generic model;
-    /// audio rows 6.4e-6). Diagnosis (tools: the engine itself, ai-edge-litert, and encoder / adapter weights patched to
-    /// expose the encoder input): the engine runs the vision / audio encoders and adapters through XNNPACK, whose
-    /// AVERAGE_POOL_2D / FULLY_CONNECTED / BATCH_MATMUL / TANH round differently from the port's (and the builtin)
-    /// kernels - ai-edge-litert's XNNPACK reproduces the engine's vision rows bit for bit from the port's preprocessed
-    /// image (Gemma 3n-style model), its builtin kernels are 8.5e-6 off like the port's. The audio encoders' inputs, the
-    /// log-mel spectrograms, are the engine's bit for bit (EngineLogMelGoldenTests; they differed by up to 1.8e-4 until
-    /// the port's Hanning window and log took the engine's correctly rounded cosf / logf).
+    /// How far the port's image / audio embedding rows may be from the engine's, relative to max(1, |value|): zero, they
+    /// are bit-exact like every other row. They used to differ by up to 1.5e-5 because the engine runs the vision /
+    /// audio encoders and adapters through XNNPACK; since the LiteRT port's default mode reproduces XNNPACK's
+    /// AVERAGE_POOL_2D / FULLY_CONNECTED / depthwise / TANH / GELU arithmetic they match on all three model sets. The
+    /// encoders' inputs, the log-mel spectrograms, are the engine's bit for bit as well (EngineLogMelGoldenTests).
     /// </summary>
-    private const double MultimodalEmbeddingTolerance = 3e-5;
+    private const double MultimodalEmbeddingTolerance = 0;
 
     /// <summary>-0.7 * FLT_MAX, the masked value of the attention mask.</summary>
     private const float MaskedValue = -0.7f * float.MaxValue;

@@ -267,8 +267,9 @@ add discovered work. See `CLAUDE.md` for conventions.
       libstdc++ / glibc harness of `AudioPreprocessorGoldenTests` uses the double `cos` and glibc's `logf`
       (`AudioPreprocessorConfig.LibstdcxxMath`, set by those tests).
       Remaining:
-      - [ ] bit-exact image / audio embeddings vs the engine (an XNNPACK-order AVERAGE_POOL_2D / FC / BATCH_MATMUL /
-            TANH in the LiteRT port's default mode)
+      - [x] bit-exact image / audio embeddings vs the engine: with the LiteRT port's XNNPACK-order AVERAGE_POOL_2D /
+            FC / depthwise / TANH / GELU the rows match exactly on all three model sets (`MultimodalGoldenTests`,
+            tolerance 0)
       - [ ] prefill / decode with embeddings from the inputs when there is no embedding lookup, vision / audio
             per-layer embeddings, mRoPE, video items (`VideoInputExpander`), streaming audio across turns
             (`AudioSessionAdvanced`, audio contexts per session), MiniCPM-V / FastVLM media prompts, Gemma 4's
