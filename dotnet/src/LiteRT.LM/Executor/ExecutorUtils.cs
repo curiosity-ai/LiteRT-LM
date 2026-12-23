@@ -254,6 +254,89 @@ public static class ExecutorUtils
         }
         return (embeddingLookup, perLayerEmbeddingLookup);
     }
+
+    /// <summary>Port of <c>MropePositionResult</c>.</summary>
+    public sealed class MropePositionResult
+    {
+        /// <summary>Per-token 3D logical positions, aligned with the input ids.</summary>
+        public MropePosition[] Positions { get; init; } = [];
+        /// <summary>The cumulative delta (running_max_pos - physical_step) after each token.</summary>
+        public int[] DeltasAfterStep { get; init; } = [];
+        /// <summary>The next logical RoPE position after the last token.</summary>
+        public int NextRopePos { get; set; }
+    }
+
+    /// <summary>Port of <c>ComputeMropePositions</c>: 3D (T, H, W) positions for <paramref name="tokenIds"/>; contiguous runs
+    /// of vision tokens (-1) consume the grid sizes in order, other tokens advance all axes by 1.</summary>
+    public static MropePositionResult ComputeMropePositions(ReadOnlySpan<int> tokenIds, IReadOnlyList<Vision.VisionGridSize> visionGridSizes,
+        int startPhysicalStep, int startRopePos)
+    {
+        var result = new MropePositionResult { Positions = new MropePosition[tokenIds.Length], DeltasAfterStep = new int[tokenIds.Length] };
+        int curPos = startRopePos;
+        int runningMax = startRopePos - 1;
+        int gridIdx = 0;
+        int i = 0;
+        while (i < tokenIds.Length)
+        {
+            if (tokenIds[i] != Components.EmbeddingLookup.MultiModalSpecialTokens.Vision)
+            {
+                result.Positions[i] = new MropePosition(curPos, curPos, curPos);
+                runningMax = Math.Max(runningMax, curPos);
+                result.DeltasAfterStep[i] = runningMax - (startPhysicalStep + i);
+                curPos++;
+                i++;
+                continue;
+            }
+            int runEnd = i;
+            while (runEnd < tokenIds.Length && tokenIds[runEnd] == Components.EmbeddingLookup.MultiModalSpecialTokens.Vision) runEnd++;
+            while (i < runEnd)
+            {
+                if (gridIdx < visionGridSizes.Count)
+                {
+                    int gridH = visionGridSizes[gridIdx].Height, gridW = visionGridSizes[gridIdx].Width;
+                    gridIdx++;
+                    if (gridH > 0 && gridW > 0)
+                    {
+                        ulong gridTokens = (ulong)gridH * (ulong)gridW;
+                        if (gridTokens <= (ulong)(runEnd - i))
+                        {
+                            for (int h = 0; h < gridH; h++)
+                            {
+                                for (int w = 0; w < gridW; w++)
+                                {
+                                    var pos = new MropePosition(curPos, curPos + h, curPos + w);
+                                    result.Positions[i] = pos;
+                                    runningMax = Math.Max(runningMax, Math.Max(pos.T, Math.Max(pos.H, pos.W)));
+                                    result.DeltasAfterStep[i] = runningMax - (startPhysicalStep + i);
+                                    i++;
+                                }
+                            }
+                            curPos += Math.Max(gridH, gridW);
+                            continue;
+                        }
+                    }
+                    // Sentinel or mismatched grid entry: 1D for the rest of this vision run.
+                    while (i < runEnd)
+                    {
+                        result.Positions[i] = new MropePosition(curPos, curPos, curPos);
+                        runningMax = Math.Max(runningMax, curPos);
+                        result.DeltasAfterStep[i] = runningMax - (startPhysicalStep + i);
+                        curPos++;
+                        i++;
+                    }
+                    break;
+                }
+                // 1D sequential positions when grid metadata is unavailable.
+                result.Positions[i] = new MropePosition(curPos, curPos, curPos);
+                runningMax = Math.Max(runningMax, curPos);
+                result.DeltasAfterStep[i] = runningMax - (startPhysicalStep + i);
+                curPos++;
+                i++;
+            }
+        }
+        result.NextRopePos = curPos;
+        return result;
+    }
 }
 
 /// <summary>Upstream's <c>ContextLimitReachedError</c>: RESOURCE_EXHAUSTED, tagged as a full context window.</summary>

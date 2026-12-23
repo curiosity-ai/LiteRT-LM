@@ -292,12 +292,12 @@ public sealed class MultimodalDataProcessorTests
         var processor2 = GenericDataProcessor.Create(config, null);
         // Verify that CloneState succeeds.
         processor2.CloneState(processor1);
-        // Port: processors of another type are rejected, those without state are Unimplemented.
+        // Port: processors of another type are rejected; those without state clone nothing (TypeSafeModelDataProcessor's
+        // default CloneStateImpl returns OK).
         Assert.Equal(StatusCode.InvalidArgument,
             Assert.ThrowsAny<LiteRtLmException>(() => processor2.CloneState(new Gemma4DataProcessor(new Gemma4DataProcessorConfig(), null))).Code);
         var gemma4 = new Gemma4DataProcessor(new Gemma4DataProcessorConfig(), null);
-        Assert.Equal(StatusCode.Unimplemented,
-            Assert.ThrowsAny<LiteRtLmException>(() => gemma4.CloneState(new Gemma4DataProcessor(new Gemma4DataProcessorConfig(), null))).Code);
+        gemma4.CloneState(new Gemma4DataProcessor(new Gemma4DataProcessorConfig(), null));
     }
 
     /// <summary>An unset delimiter regex has no capturing group, so RE2::FindAndConsume never splits the prompt.</summary>

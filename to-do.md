@@ -97,7 +97,17 @@ add discovered work. See `CLAUDE.md` for conventions.
       greedy and sampled decode, `DecodeLogits`, `SetCurrentStep`, `Reset`; runs `fake_gemma4.litertlm`
 - [x] Executor: embeddings / per-layer embeddings filled by the embedding lookups, multimodal prefills (see "Image /
       audio inputs in the engine")
-- [ ] Executor: embeddings from the inputs without an embedding lookup, mRoPE, LoRA, local (sliding-window / ring-buffer) masks from
+- [x] Executor: 3D mRoPE (`mrope_pos` [3, T] inputs): `ComputeMropePositions`, the mRoPE runtime state (delta, per-step
+      delta / position histories, pending position) through prefill chunks, decode, lazy rollback, `SetCurrentStep`,
+      Save / Restore / Clone contexts and Reset. `ExecutorMropeTests`: upstream's static mRoPE executor test (its
+      in-code models from `tools/golden/make_mrope_test_models.py`, `tests/golden/executor_mrope`) and the
+      `ComputeMropePositions` utils tests pass; the Qwen 4 engine goldens match `mrope_pos` of every run
+- [x] Executor: embeddings (and per-layer embeddings) from the inputs when there is no embedding lookup
+      (`GetEmbeddingsFromInputs`, `GetPerLayerEmbeddingsFromInputs`, `PopulateLastTokenEmbedding` from the inputs,
+      `DecodeLogits(inputs)` with vision / audio embeddings); `ExecutorVisionData` / `ExecutorAudioData` per-layer
+      embeddings. No upstream test or engine path covers it (the engine always has an embedder); tested on the fake
+      mRoPE LM (`ExecutorMropeTests`)
+- [ ] Executor: LoRA, local (sliding-window / ring-buffer) masks from
       `ExecutorMetadata`, several output heads, dynamic-shape (`LlmLiteRtCompiledModelExecutorDynamic`) models
 - [ ] `CompiledModel.Run(name map)` allocates per call (LINQ); add a cached binding path for the decode loop
 - [ ] Magic-number configs helper, model signature utils
@@ -190,7 +200,21 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] FunctionGemma, Qwen 3 / 2.5, Qwen 4 (regex tool calls), LFM2 and MiniCPM 5 data processors for text, with
   their metadata configs (and Gemma 4's tool settings from the metadata); their processor tests and the factory
   tests are ported
-- [ ] MiniCPM-V and FastVLM processors and video prompts (image / audio prompts: Gemma 3 / 3n, Gemma 4, generic)
+- [x] MiniCPM-V and FastVLM processors (`Conversation/VisionDataProcessors.cs`): MiniCPM-V-4 slicing
+      (`Components/Preprocessor/MiniCpmVImagePreprocess.cs`, Pillow-exact bicubic `PilResize.cs`), the
+      `<image_id>i</image_id><image>…</image><slice>…</slice>` layout, packed slices padded to 1088 patches for the fused
+      encoder; FastVLM's fixed-size image prompts. Ported tests: pil_resize_test.cc, minicpmv_image_preprocess_test.cc,
+      minicpmv_data_processor_test.cc, the factory's FastVLM test (`VisionDataProcessorTests`). Engine goldens:
+      `tests/golden/multimodal_minicpmv` (18 cases: thumbnail-only, 2x1 / 1x2 / 3x1 / 2x3 grids, two images, errors,
+      overflow) and `tests/golden/multimodal_fastvlm` (15 cases) all match, image rows bit-exact
+- [x] Qwen 4 image and video prompts (`Conversation/Qwen4DataProcessor.cs`): merged 32x32 super-patches with Qwen's
+      normalization, `images_t1` temporal frames, `Qwen4VideoInputExpander` (frame pairs, `<t seconds>` labels, video
+      patch budget), and in `MultimodalProcessorHelper` the video items (`VideoInputExpander`, `LoadVideoFrames`,
+      `PreprocessVideoFrames`, `CreateTemporalPairImage`, `AddRepeatedTemporalFrame`, raw base64 RGB frames). Ported:
+      the video / temporal tests of qwen4_data_processor_test.cc and multimodal_processor_helper_test.cc
+      (`VideoDataProcessorTests`). Engine goldens `tests/golden/multimodal_qwen4` (25 cases: images, budgets, videos of
+      encoded / raw frames, video + image, video budget, errors) match, with 2D mRoPE positions
+- [ ] LFM2 image prompts (the processor is ported for text only)
 - [x] Tool calls (`Components/ToolUse`): upstream's Rust fc / python / json parsers (ANTLR-style lexers with the
   same longest-match and error-recovery rules), `ParseTextAndToolCalls` and the regex syntax, Python and FC tool /
   value formatting; wired into the generic, Gemma 3 and Gemma 4 processors (`ResponseTextToMessage`,
@@ -273,9 +297,20 @@ add discovered work. See `CLAUDE.md` for conventions.
       - [ ] Flaky test: `ConversationAsyncTests.CancellingAStreamFailsTheTurnAndKeepsTheHistory` failed once in a
             full-suite run (2026-12-23) and passed in 6 isolated runs, runs under CPU load and the next full run; the
             message was not captured. Likely a race between the streaming producer and the cancel after the first chunk
-      - [ ] prefill / decode with embeddings from the inputs when there is no embedding lookup, vision / audio
-            per-layer embeddings, mRoPE, video items (`VideoInputExpander`), streaming audio across turns
-            (`AudioSessionAdvanced`, audio contexts per session), MiniCPM-V / FastVLM media prompts, Gemma 4's
-            `merge_patches` (12B) and `skip_mel_spectrogram_extraction` paths against the engine (ported, not
+      - [x] prefill / decode with embeddings from the inputs, per-layer embeddings of vision / audio data, mRoPE, video
+            items, MiniCPM-V / FastVLM media prompts (see above and Phase 4)
+      - [x] Streaming audio across turns: `SessionConfig.AudioModalityEnabled` / `VisionModalityEnabled` /
+            `EnableAudioSessionAdvanced` (+ `EnableConfiguredModalities` of the C API), per-session audio contexts
+            (created for streaming encoders, saved / restored when sessions switch, cloned with the session), the audio
+            reset when the only audio session closes, the skipped empty prefill of a buffered streaming chunk,
+            `AudioSessionAdvanced` (EncodeAudio, ResetAudio, FlushAudio, RunPrefill(audio data), ExtractAudioEmbeddings,
+            FromSession). Ported: audio_session_advanced_test.cc on a real streaming model (`AudioSessionAdvancedTests`,
+            plus per-session isolation / clone / release tests). Engine goldens `tests/golden/streaming_audio` (streaming
+            encoder model; `tools/golden/make_streaming_audio_golden.py`, 8 cases with interleaved, cloned and closed
+            conversations) match bit for bit
+      - [ ] Sessions sharing their processed context with their clones (`SharedProcessedContext`): after
+            `Conversation.clone()` upstream's original reuses the tokens its clone processed meanwhile in its next
+            prefill (seen in the streaming-audio goldens); the port's clones copy the context
+      - [ ] Gemma 4's `merge_patches` (12B) and `skip_mel_spectrogram_extraction` paths against the engine (ported, not
             golden-tested)
 - [ ] Embedding engine

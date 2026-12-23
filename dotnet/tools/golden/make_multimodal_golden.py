@@ -152,6 +152,8 @@ def collect_runs(paths, seen):
                "per_layer_embeddings_shape": t["pre_per_layer_embeddings"][0],
                "per_layer_embeddings": f32(t["pre_per_layer_embeddings"][1]),
                "mask_attended_columns": mask_summary(*t["pre_mask"])}
+        if "pre_mrope_pos" in t:  # 3D mRoPE models: [3, T] (T, H, W) positions
+            run["mrope_pos"] = t["pre_mrope_pos"][1]
         if "post_logits" in t:
             logits = f32(t["post_logits"][1])
             if full_logits:  # the first decode step of the turn
@@ -163,20 +165,32 @@ def collect_runs(paths, seen):
     return out
 
 
+def gradient_pixels(width, height, k):
+    """The raw RGB888 frame "@gradient:k" of a video item: byte (y, x, c) = (3x + 5y + 7c + 11k) mod 256."""
+    return bytes((3 * x + 5 * y + 7 * c + 11 * k) % 256 for y in range(height) for x in range(width) for c in range(3))
+
+
+def resolve_item(root, item):
+    item = dict(item)
+    if "path" in item:
+        item["path"] = os.path.join(root, item["path"])
+    if "blob" in item and item["blob"].startswith("@"):
+        with open(os.path.join(root, item["blob"][1:]), "rb") as f:
+            item["blob"] = base64.b64encode(f.read()).decode("ascii")
+    if isinstance(item.get("pixels"), str) and item["pixels"].startswith("@gradient:"):
+        k = int(item["pixels"][len("@gradient:"):])
+        item["pixels"] = base64.b64encode(gradient_pixels(item["width"], item["height"], k)).decode("ascii")
+    if isinstance(item.get("frames"), list):  # video items
+        item["frames"] = [resolve_item(root, f) if isinstance(f, dict) else f for f in item["frames"]]
+    return item
+
+
 def resolve(root, content):
-    """Message content with absolute media paths ("@path" blobs are read and base64 encoded)."""
+    """Message content with absolute media paths ("@path" blobs are read and base64 encoded, "@gradient:k" raw video
+    frames generated), also inside the frames of video items."""
     if isinstance(content, str):
         return content
-    items = []
-    for item in content:
-        item = dict(item)
-        if "path" in item:
-            item["path"] = os.path.join(root, item["path"])
-        if "blob" in item and item["blob"].startswith("@"):
-            with open(os.path.join(root, item["blob"][1:]), "rb") as f:
-                item["blob"] = base64.b64encode(f.read()).decode("ascii")
-        items.append(item)
-    return items
+    return [resolve_item(root, item) for item in content]
 
 
 def main():

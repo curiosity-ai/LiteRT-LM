@@ -9,7 +9,8 @@ conversation's `visual_token_budget` (Engine.create_conversation(visual_token_bu
 Gemma 4 and Qwen 4 processors only).
 
 Usage (the litert-lm-api venv; run from a directory outside the repository, e.g. /tmp, with python -I):
-  python -I make_multimodal_gemma4_golden.py <repo root> <gemma4 | generic> <output json> [--no-intermediates]
+  python -I make_multimodal_gemma4_golden.py <repo root> <gemma4 | generic | minicpmv | fastvlm | qwen4> <output json>
+      [--no-intermediates]
 """
 import argparse
 import glob
@@ -28,8 +29,32 @@ from make_multimodal_golden import (APPLE, AUDIO_10S, GREEDY, IMAGE_70, RECT, SP
 MODELS = {
     "gemma4": "dotnet/tests/golden/multimodal_gemma4/multimodal_gemma4_test.litertlm",
     "generic": "dotnet/tests/golden/multimodal_generic/multimodal_generic_test.litertlm",
+    "minicpmv": "dotnet/tests/golden/multimodal_minicpmv/multimodal_minicpmv_test.litertlm",
+    "fastvlm": "dotnet/tests/golden/multimodal_fastvlm/multimodal_fastvlm_test.litertlm",
+    "qwen4": "dotnet/tests/golden/multimodal_qwen4/multimodal_qwen4_test.litertlm",
 }
-MAX_NUM_TOKENS = 512
+MAX_NUM_TOKENS = {"minicpmv": 1024, "qwen4": 1024}  # default 512
+APPLE_BMP = "support/preprocessor/testdata/apple.bmp"
+
+
+def video(*frames, **extra):
+    return {"type": "video", "frames": list(frames), **extra}
+
+
+def frame(path, timestamp=None):
+    f = {"path": path}
+    if timestamp is not None:
+        f["timestamp"] = timestamp
+    return f
+
+
+def raw_frame(width, height, k, timestamp=None):
+    f = {"pixels": f"@gradient:{k}", "width": width, "height": height}
+    if timestamp is not None:
+        f["timestamp"] = timestamp
+    return f
+MINICPMV_DIR = "dotnet/tests/golden/multimodal_minicpmv/"
+M600, M400, M1400 = (MINICPMV_DIR + n for n in ("minicpmv_600x500.png", "minicpmv_400x900.png", "minicpmv_1400x500.png"))
 MAX_OUTPUT_TOKENS = 10
 
 COMMON = [
@@ -70,7 +95,77 @@ COMMON = [
      "turns": [[audio(WONDERFUL), text("What do you hear?")]]},
 ]
 
+# Image-only models (MiniCPM-V, FastVLM).
+VISION_ONLY = [
+    {"name": "text_three_turns", "intermediates": True, "turns": ["Hello", "What is in this picture?", "Thanks"]},
+    {"name": "text_system", "system": "You describe images.", "turns": ["Hi there", "Count the objects."]},
+    {"name": "image_70", "intermediates": True,
+     "turns": [[image(IMAGE_70), text("What is in this picture?")], "Describe the colors."]},
+    {"name": "image_text_first", "turns": [[text("Look at this:"), image(IMAGE_70), text("What is it?")]]},
+    {"name": "image_blob", "turns": [[{"type": "image", "blob": "@" + IMAGE_70}, text("What is in this picture?")]]},
+    {"name": "image_second_turn", "turns": ["Hello", [image(IMAGE_70), text("And this one?")], "Thanks"]},
+    {"name": "sampled_image_top_k_seed_7", "sampler": {"top_k": 40, "temperature": 3.0, "seed": 7},
+     "turns": [[image(IMAGE_70), text("What is in this picture?")], "Describe the colors."]},
+    {"name": "error_missing_image", "turns": [[image("runtime/testdata/does_not_exist.png"), text("What is it?")]]},
+    {"name": "error_image_not_an_image", "turns": [[image(SPEECH), text("What is it?")]]},
+    {"name": "error_image_without_vision_backend", "engine": "text_only",
+     "turns": ["Hello", [image(IMAGE_70), text("What is in this picture?")]]},
+    {"name": "error_audio_item", "turns": [[audio(WONDERFUL), text("What do you hear?")]]},
+]
+
 CASES = {
+    "minicpmv": VISION_ONLY + [
+        # Thumbnail + 2x1 grid (one row), 1x2 grid (two rows joined by a newline), 3x1 grid, 2x3 grid (apple).
+        {"name": "image_600x500", "intermediates": True, "turns": [[image(M600), text("What is in this picture?")]]},
+        {"name": "image_400x900", "intermediates": True, "turns": [[image(M400), text("What is in this picture?")]]},
+        {"name": "image_1400x500", "turns": [[image(M1400), text("What is in this picture?")]]},
+        {"name": "image_apple", "intermediates": True, "turns": [[image(APPLE), text("What is in this picture?")]]},
+        {"name": "two_images", "intermediates": True,
+         "turns": [[image(IMAGE_70), image(M600), text("Compare the two images.")], "Thanks"]},
+        {"name": "image_rect", "turns": [[image(RECT), text("What is in this picture?")]]},
+        {"name": "error_context_overflow", "turns": [
+            [image(APPLE), text("What is it?")], [image(APPLE), text("And now?")], [image(RECT), text("And now?")]]},
+    ],
+    "qwen4": VISION_ONLY + [
+        {"name": "image_apple", "intermediates": True,
+         "turns": [[image(APPLE), text("What is in this picture?")], "Describe the colors.", "Thanks"]},
+        {"name": "image_rect", "intermediates": True, "turns": [[image(RECT), text("What is in this picture?")]]},
+        {"name": "two_images", "intermediates": True,
+         "turns": [[image(APPLE), image(IMAGE_70), text("Compare the two images.")]]},
+        {"name": "image_budget_4", "visual_token_budget": 4, "intermediates": True,
+         "turns": [[image(APPLE), text("What is in this picture?")], [image(RECT), text("And this one?")]]},
+        # Videos: frame pairs <t seconds><|vision_start|>[pair]<|vision_end|>, mRoPE grids per pair.
+        {"name": "video_three_frames", "intermediates": True,
+         "turns": [[video(frame(APPLE, 0.0), frame(APPLE_BMP, 0.5), frame(APPLE, 1.0)), text("What happens?")],
+                   "Tell me more."]},
+        {"name": "video_raw_frames_fps", "intermediates": True,
+         "turns": [[video(raw_frame(96, 64, 0), raw_frame(96, 64, 1), raw_frame(96, 64, 2), raw_frame(96, 64, 3),
+                          fps=4.0), text("What happens?")]]},
+        {"name": "video_and_image", "intermediates": True,
+         "turns": [[image(RECT), video(raw_frame(64, 64, 4), raw_frame(64, 64, 5)), text("Compare them.")]]},
+        {"name": "video_budget_8", "visual_token_budget": 8, "intermediates": True,
+         "turns": [[video(raw_frame(128, 128, 6), raw_frame(128, 128, 7), raw_frame(128, 128, 8)),
+                    text("What happens?")]]},
+        {"name": "video_second_turn", "turns": ["Hello", [video(frame(IMAGE_70), frame(IMAGE_70)), text("And this?")]]},
+        {"name": "error_video_frame_sizes",
+         "turns": [[video(frame(APPLE), frame(IMAGE_70)), text("What happens?")]]},
+        {"name": "error_video_no_frames", "turns": [[video(), text("What happens?")]]},
+        {"name": "error_video_bad_pixels",
+         "turns": [[video({"pixels": "AAAA", "width": 2, "height": 2}), text("What happens?")]]},
+        {"name": "error_video_missing_frame",
+         "turns": [[video(frame("runtime/testdata/does_not_exist.png")), text("What happens?")]]},
+        {"name": "error_budget_zero", "visual_token_budget": 0, "turns": ["Hello"]},
+    ],
+    "fastvlm": VISION_ONLY + [
+        {"name": "image_apple", "intermediates": True,
+         "turns": [[image(APPLE), text("What is in this picture?")], "Describe the colors.", "Thanks"]},
+        {"name": "image_rect", "intermediates": True,
+         "turns": [[image(RECT), text("What is in this picture?")], "Describe the colors."]},
+        {"name": "two_images", "intermediates": True,
+         "turns": [[image(APPLE), image(RECT), text("Compare the two images.")]]},
+        {"name": "image_budget_ignored", "visual_token_budget": 1,
+         "turns": [[image(APPLE), text("What is in this picture?")]]},
+    ],
     "gemma4": COMMON + [
         # Visual token budgets: 4 tokens (36 patches) runs the vision_4 signatures, 9 tokens (81 patches) vision_16
         # with 9 of its 16 rows valid.
@@ -109,6 +204,7 @@ def main():
     args = ap.parse_args()
     root = os.path.abspath(args.root)
     model = MODELS[args.variant]
+    max_num_tokens = MAX_NUM_TOKENS.get(args.variant, 512)
     intermediates = not args.no_intermediates
     cache = tempfile.mkdtemp(prefix="mm4_golden_")
     if intermediates:
@@ -120,17 +216,19 @@ def main():
             kwargs = {}
             if kind == "multimodal":
                 kwargs = {"vision_backend": litert_lm.Backend.CPU(), "audio_backend": litert_lm.Backend.CPU()}
+            elif kind == "vision":  # models without audio sections
+                kwargs = {"vision_backend": litert_lm.Backend.CPU()}
             engines[kind] = litert_lm.Engine(os.path.join(root, model), backend=litert_lm.Backend.CPU(),
-                                             max_num_tokens=MAX_NUM_TOKENS,
+                                             max_num_tokens=max_num_tokens,
                                              cache_dir=cache if intermediates else ":nocache", **kwargs)
         return engines[kind]
 
     cases = []
     try:
         for spec in CASES[args.variant]:
-            kind = spec.get("engine", "multimodal")
+            kind = spec.get("engine", "vision" if args.variant in ("minicpmv", "fastvlm", "qwen4") else "multimodal")
             sampler = spec.get("sampler", GREEDY)
-            case = {"name": spec["name"], "engine": kind, "sampler": sampler, "max_num_tokens": MAX_NUM_TOKENS,
+            case = {"name": spec["name"], "engine": kind, "sampler": sampler, "max_num_tokens": max_num_tokens,
                     "max_output_tokens": MAX_OUTPUT_TOKENS, "system": spec.get("system"),
                     "visual_token_budget": spec.get("visual_token_budget"), "turns": []}
             conv = engine(kind).create_conversation(sampler_config=litert_lm.SamplerConfig(**sampler),

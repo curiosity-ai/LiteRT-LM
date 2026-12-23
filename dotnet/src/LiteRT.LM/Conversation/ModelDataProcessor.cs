@@ -2,9 +2,8 @@
 // generic_data_processor_config.h, data_utils.cc (NormalizeContent, NormalizeMessageContent, ResponseTextToMessage) and
 // model_data_processor_factory.cc (CreateDataProcessorConfigFromLlmModelType, CreateModelDataProcessor).
 //
-// Port note: ToInputDataVector returns InputData (text, images, audio); the generic, Gemma 3 / 3n and Gemma 4 processors
-// split image / audio prompts. The vision-only processors (MiniCPM-V, FastVLM) are not ported yet; creating a
-// conversation that needs one fails with Unimplemented.
+// Port note: ToInputDataVector returns InputData (text, images, audio); the generic, Gemma 3 / 3n, Gemma 4, MiniCPM-V and
+// FastVLM processors split media prompts.
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using LiteRT.LM.Components.Preprocessor;
@@ -81,7 +80,7 @@ public abstract class ModelDataProcessor
     public bool ReturnErrorOnParseFailure { get; set; } = true;
 
     /// <summary>CloneState: copies the state of <paramref name="other"/>, a processor of the same type (its audio
-    /// preprocessor's streaming state); Unimplemented for processors without state to clone.</summary>
+    /// preprocessor's streaming state); a no-op for processors without state to clone.</summary>
     public void CloneState(ModelDataProcessor other)
     {
         if (other.GetType() != GetType()) throw LiteRtLmException.InvalidArgument("The other ModelDataProcessor is not of the expected type.");
@@ -89,8 +88,10 @@ public abstract class ModelDataProcessor
         CloneStateImpl(other);
     }
 
-    /// <summary>CloneStateImpl (TypeSafeModelDataProcessor's default: Unimplemented).</summary>
-    protected virtual void CloneStateImpl(ModelDataProcessor other) => throw LiteRtLmException.Unimplemented("CloneState is not implemented.");
+    /// <summary>CloneStateImpl (TypeSafeModelDataProcessor's default: OkStatus, nothing to copy).</summary>
+    protected virtual void CloneStateImpl(ModelDataProcessor other)
+    {
+    }
 }
 
 /// <summary>Port of data_utils.cc (message normalization).</summary>
@@ -396,9 +397,9 @@ public static class ModelDataProcessorFactory
             case LlmModelType.ModelTypeOneofCase.FunctionGemma:
                 return FunctionGemmaDataProcessor.CreateConfig(modelType);
             case LlmModelType.ModelTypeOneofCase.Minicpmv4:
+                return MiniCpmVDataProcessor.CreateConfig(modelType);
             case LlmModelType.ModelTypeOneofCase.FastVlm:
-                // Vision-only processors (image prompts).
-                throw LiteRtLmException.Unimplemented($"The {c} data processor is not ported yet.");
+                return FastVlmDataProcessor.CreateConfig(modelType);
             default:
                 throw LiteRtLmException.InvalidArgument("Unsupported model type");
         }
@@ -494,6 +495,8 @@ public static class ModelDataProcessorFactory
         Qwen4DataProcessorConfig q4 => Qwen4DataProcessor.Create(q4, preface),
         Lfm2DataProcessorConfig l => new Lfm2DataProcessor(l, preface),
         MiniCpm5DataProcessorConfig m => new MiniCpm5DataProcessor(m, preface),
+        MiniCpmVDataProcessorConfig mv => MiniCpmVDataProcessor.Create(mv),
+        FastVlmDataProcessorConfig f => FastVlmDataProcessor.Create(f),
         _ => throw LiteRtLmException.Unimplemented("ModelDataProcessor for the requested model family is not registered or is disabled in this build."),
     };
 }

@@ -41,10 +41,38 @@ public sealed class RuntimeConfig
     public int? OutputHeads { get; set; }
 }
 
-/// <summary>Port of <c>RuntimeState</c> (without the mRoPE fields).</summary>
+/// <summary>Port of <c>MropePosition</c>: a 3D (T, H, W) multimodal RoPE position.</summary>
+public readonly record struct MropePosition(int T, int H, int W);
+
+/// <summary>Port of <c>RuntimeState</c>.</summary>
 public sealed class RuntimeState
 {
     /// <summary>The step of the next token: the processed tokens and the pending one.</summary>
     public int CurrentStep { get; set; }
     public bool RanDecode { get; set; }
+    /// <summary>mrope_position_delta: logical RoPE position minus physical step (models with mrope_pos).</summary>
+    public int MropePositionDelta { get; set; }
+    /// <summary>mrope_delta_after_step: the delta after each physical step, to restore it on rollback.</summary>
+    public List<int> MropeDeltaAfterStep { get; set; } = [];
+    /// <summary>mrope_pos_history: the 3D position of each physical step, to restore the pending position on rollback.</summary>
+    public List<MropePosition> MropePosHistory { get; set; } = [];
+    /// <summary>pending_mrope_pos: the 3D position of the pending input token.</summary>
+    public MropePosition? PendingMropePos { get; set; }
+
+    /// <summary>A copy of the mRoPE fields of <paramref name="other"/>.</summary>
+    internal void CopyMropeFrom(RuntimeState other)
+    {
+        MropePositionDelta = other.MropePositionDelta;
+        MropeDeltaAfterStep = [.. other.MropeDeltaAfterStep];
+        MropePosHistory = [.. other.MropePosHistory];
+        PendingMropePos = other.PendingMropePos;
+    }
+
+    internal void ClearMrope()
+    {
+        MropePositionDelta = 0;
+        MropeDeltaAfterStep.Clear();
+        MropePosHistory.Clear();
+        PendingMropePos = null;
+    }
 }

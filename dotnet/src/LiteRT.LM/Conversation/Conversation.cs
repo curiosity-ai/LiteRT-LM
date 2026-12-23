@@ -120,6 +120,9 @@ public sealed class ConversationConfig
         NumOutputCandidates = c.NumOutputCandidates,
         PromptTemplates = c.PromptTemplates,
         SuppressTokens = [.. c.SuppressTokens],
+        AudioModalityEnabled = c.AudioModalityEnabled,
+        VisionModalityEnabled = c.VisionModalityEnabled,
+        EnableAudioSessionAdvanced = c.EnableAudioSessionAdvanced,
     };
 }
 

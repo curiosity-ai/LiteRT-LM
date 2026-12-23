@@ -2,9 +2,14 @@
 // LlmLiteRtCompiledModelExecutorStatic on the CPU (kInplace KV cache), for models with token inputs or with embedding
 // (and per-layer embedding) inputs filled by the embedding lookups, including the vision / audio embeddings of
 // multimodal prefills.
-// Not ported yet: mRoPE, LoRA, speculative decoding (MTP drafter, verifier), multiple output heads, samplers that handle
-// the decode input, dynamic-shape models, prefills / decodes whose embeddings come from the inputs instead of an
-// embedding lookup.
+// including 3D multimodal RoPE (mrope_pos inputs: ComputeMropePositions, the mRoPE runtime state, its rollback / save /
+// restore).
+// Prefills and decodes of models with embedding inputs but no embedding lookup take the embeddings (and per-layer
+// embeddings) of the inputs' vision / audio data (GetEmbeddingsFromInputs, GetPerLayerEmbeddingsFromInputs).
+// Port note: CopyOrAssignTensorBuffer assigns a duplicate of the input tensor to the prefill buffer when type and size
+// match; the port always copies (same bytes, the executor keeps its own buffer).
+// Not ported yet: LoRA, speculative decoding (MTP drafter, verifier), multiple output heads, samplers that handle
+// the decode input, dynamic-shape models.
 using System.Diagnostics;
 using Litert.Lm.Proto;
 using LiteRT.LM.Components;
@@ -87,8 +92,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
                 throw LiteRtLmException.InvalidArgument("Selected signatures must include decode and an available prefill.");
             var decodeSig = model.GetSignature(ExecutorUtils.DecodeSignatureRunner);
             var signatures = ExecutorUtils.GetModelSignaturesFromInputOutputNames(decodeSig.InputNames, decodeSig.OutputNames);
-            if (signatures.InputInt32Param != null || signatures.InputMropePositions != null)
-                throw LiteRtLmException.Unimplemented("GPU single-buffer caches and mRoPE inputs are not ported yet.");
+            if (signatures.InputInt32Param != null)
+                throw LiteRtLmException.Unimplemented("GPU single-buffer caches are not ported yet.");
             bool clear = settings.AdvancedSettings?.ClearKvCacheBeforePrefill ?? true;
             var state = LitertState.Create(compiled, model, prefillKey, LitertState.AllocationPolicy.Inplace, batchSize: 1, clear);
             ClampMaxNumTokens(settings, state.NumEntries);
@@ -153,7 +158,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         _embeddingLookup?.UpdateMultiModalEmbeddings(inputs.VisionEmbeddings, inputs.ProjectedAudioEmbeddings);
         try
         {
-            PrefillTokens(inputs.TokenIds);
+            PrefillTokens(inputs.TokenIds, inputs.VisionData?.VisionGridSizes ?? [], inputs);
         }
         finally
         {
@@ -164,21 +169,84 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         }
     }
 
-    private void PrefillTokens(ReadOnlySpan<int> ids)
+    private void PrefillTokens(ReadOnlySpan<int> ids, IReadOnlyList<Vision.VisionGridSize> visionGrids, ExecutorInputs? executorInputs = null)
     {
         int remaining = _state.NumEntries - RuntimeState.CurrentStep;
         var workGroups = ExecutorUtils.GetOptimizedPrefillWorkGroups(_prefillSignatureMap, ids.Length, remaining,
             useGreedyChunking: _settings.Backend == Backend.Cpu || _settings.Backend == Backend.Unspecified);
-        foreach (var (signature, length) in workGroups)
+        ExecutorUtils.MropePositionResult? mropeResult = null;
+        int mropeStartPhys = 0;
+        if (_prefillSignatures.InputMropePositions is not null)
         {
-            if (!_prefillInputBuffers.TryGetValue(signature, out var inputs))
-                _prefillInputBuffers[signature] = inputs = CreatePrefillInputBuffers(signature);
-            if (!_prefillOutputBuffers.TryGetValue(signature, out var outputs))
-                _prefillOutputBuffers[signature] = outputs = CreatePrefillOutputBuffers(signature);
-            PrefillInternal(signature, inputs, outputs, ids[..length]);
-            ids = ids[length..];
+            RollBackProcessedTokens();
+            mropeStartPhys = RuntimeState.CurrentStep;
+            int startRope = mropeStartPhys + RuntimeState.MropePositionDelta;
+            mropeResult = ExecutorUtils.ComputeMropePositions(ids, visionGrids, mropeStartPhys, startRope);
         }
-        if (!ids.IsEmpty) throw LiteRtLmException.Internal("Work groups not covering the entire prefill input.");
+        int mropeOffset = 0;
+        try
+        {
+            foreach (var (signature, length) in workGroups)
+            {
+                if (!_prefillInputBuffers.TryGetValue(signature, out var inputs))
+                    _prefillInputBuffers[signature] = inputs = CreatePrefillInputBuffers(signature);
+                if (!_prefillOutputBuffers.TryGetValue(signature, out var outputs))
+                    _prefillOutputBuffers[signature] = outputs = CreatePrefillOutputBuffers(signature);
+                ReadOnlySpan<MropePosition> chunkMrope = default;
+                if (mropeResult is not null)
+                {
+                    chunkMrope = mropeResult.Positions.AsSpan(mropeOffset, length);
+                    mropeOffset += length;
+                }
+                PrefillInternal(signature, inputs, outputs, ids[..length], chunkMrope, executorInputs);
+                ids = ids[length..];
+            }
+            if (!ids.IsEmpty) throw LiteRtLmException.Internal("Work groups not covering the entire prefill input.");
+        }
+        finally
+        {
+            // absl::Cleanup commit_mrope: the positions of the steps that ran are committed even on an error.
+            if (mropeResult is not null) CommitMropePrefix(RuntimeState, mropeResult, mropeStartPhys);
+        }
+    }
+
+    /// <summary>Port of <c>ValidateMropeBuffer</c>: an int32 [3, T] buffer; returns T.</summary>
+    private static int ValidateMropeBuffer(TensorBuffer mropeBuf)
+    {
+        var type = mropeBuf.TensorType;
+        if (type.ElementType != ElementType.Int32) throw LiteRtLmException.Internal("mrope_pos must have Int32 element type.");
+        var dims = type.Layout.Dimensions;
+        if (dims.Length != 2) throw LiteRtLmException.Internal("mrope_pos must have rank 2 ([3, T]).");
+        if (dims[0] != 3) throw LiteRtLmException.Internal("mrope_pos dim 0 must be 3 ([T, H, W]).");
+        if (dims[1] <= 0) throw LiteRtLmException.Internal("mrope_pos dim 1 must be positive.");
+        long size = mropeBuf.PackedSize;
+        if (size <= 0) throw LiteRtLmException.Internal("mrope_pos packed size must be positive.");
+        if (size != 3L * dims[1] * sizeof(int)) throw LiteRtLmException.Internal("mrope_pos packed size does not match [3, T] int32.");
+        return dims[1];
+    }
+
+    /// <summary>Port of <c>CommitMropePrefix</c>: records the positions / deltas of the steps a prefill committed.</summary>
+    private static void CommitMropePrefix(RuntimeState runtimeState, ExecutorUtils.MropePositionResult mropeResult, int mropeStartPhys)
+    {
+        int committed = Math.Clamp(runtimeState.CurrentStep - mropeStartPhys, 0, mropeResult.Positions.Length);
+        while (runtimeState.MropeDeltaAfterStep.Count < mropeStartPhys) runtimeState.MropeDeltaAfterStep.Add(runtimeState.MropePositionDelta);
+        Truncate(runtimeState.MropeDeltaAfterStep, mropeStartPhys);
+        runtimeState.MropeDeltaAfterStep.AddRange(mropeResult.DeltasAfterStep.AsSpan(0, committed));
+        while (runtimeState.MropePosHistory.Count < mropeStartPhys)
+        {
+            int p = runtimeState.MropePosHistory.Count + runtimeState.MropePositionDelta;
+            runtimeState.MropePosHistory.Add(new MropePosition(p, p, p));
+        }
+        Truncate(runtimeState.MropePosHistory, mropeStartPhys);
+        runtimeState.MropePosHistory.AddRange(mropeResult.Positions.AsSpan(0, committed));
+        if (committed == mropeResult.Positions.Length) runtimeState.MropePositionDelta = mropeResult.NextRopePos - runtimeState.CurrentStep;
+        else if (committed > 0) runtimeState.MropePositionDelta = mropeResult.DeltasAfterStep[committed - 1];
+    }
+
+    /// <summary>std::vector::resize(n) to a smaller or equal size.</summary>
+    private static void Truncate<T>(List<T> list, int count)
+    {
+        if (list.Count > count) list.RemoveRange(count, list.Count - count);
     }
 
     /// <summary>Port of <c>CreatePrefillInputBuffers</c> (static shapes).</summary>
@@ -196,6 +264,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
                 b[perLayer] = _compiled.CreateInputBuffer(signature, perLayer);
         }
         b[_prefillSignatures.InputPositions] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputPositions);
+        if (_prefillSignatures.InputMropePositions is string mrope) b[mrope] = _compiled.CreateInputBuffer(signature, mrope);
         if (_prefillSignatures.InputAttnMask != null)
         {
             b[_prefillSignatures.InputAttnMask] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputAttnMask);
@@ -218,7 +287,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     /// Port of <c>PrefillInternal</c>: feeds the pending token (if any) and all but the last of
     /// <paramref name="ids"/>; the last one becomes the pending token that the next decode (or prefill) feeds.
     /// </summary>
-    private void PrefillInternal(string signature, Dictionary<string, TensorBuffer> inputs, Dictionary<string, TensorBuffer> outputs, ReadOnlySpan<int> ids)
+    private void PrefillInternal(string signature, Dictionary<string, TensorBuffer> inputs, Dictionary<string, TensorBuffer> outputs, ReadOnlySpan<int> ids,
+        ReadOnlySpan<MropePosition> mropePositions = default, ExecutorInputs? executorInputs = null)
     {
         RollBackProcessedTokens();
         var posSpan = inputs[_prefillSignatures.InputPositions].AsSpan<int>();
@@ -250,6 +320,34 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
                 inputIdx = 1;
             }
             for (int i = 0; i < prefillLength; i++) posSpan[inputIdx + i] = RuntimeState.CurrentStep++;
+            if (_prefillSignatures.InputMropePositions is string mropeName)
+            {
+                var mropeBuf = inputs[mropeName];
+                int seqStride = ValidateMropeBuffer(mropeBuf);
+                var mrope = mropeBuf.AsSpan<int>()[..(3 * seqStride)];
+                mrope.Clear();
+                void WriteMrope(Span<int> m, int slot, MropePosition pos)
+                {
+                    if (slot >= seqStride) return;
+                    m[slot] = pos.T;
+                    m[seqStride + slot] = pos.H;
+                    m[2 * seqStride + slot] = pos.W;
+                }
+                if (hasPending)
+                {
+                    int fallbackPos = internalStartStep + RuntimeState.MropePositionDelta;
+                    WriteMrope(mrope, 0, RuntimeState.PendingMropePos ?? new MropePosition(fallbackPos, fallbackPos, fallbackPos));
+                }
+                for (int k = 0; k < prefillLength; k++)
+                {
+                    if (k < mropePositions.Length) WriteMrope(mrope, inputIdx + k, mropePositions[k]);
+                    else
+                    {
+                        int p = startStep + inputIdx + k + RuntimeState.MropePositionDelta;
+                        WriteMrope(mrope, inputIdx + k, new MropePosition(p, p, p));
+                    }
+                }
+            }
             var processed = ids[..prefillLength].ToArray();
             _processedTokens.AddProcessedTokens(processed);
             if (useTokenAsLookup)
@@ -263,19 +361,31 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
             {
                 // If not using token as lookup, we must have input_embeddings.
                 var embeddingsBuffer = inputs[_prefillSignatures.InputEmbeddings!];
-                if (_embeddingLookup is null)
-                    throw LiteRtLmException.Unimplemented("Prefill with the embeddings of the inputs (no embedding lookup) is not ported yet.");
-                _embeddingLookup.LookupPrefill(processed, embeddingsBuffer, inputIdx);
+                if (_embeddingLookup is not null) _embeddingLookup.LookupPrefill(processed, embeddingsBuffer, inputIdx);
+                else if (executorInputs is null) throw LiteRtLmException.InvalidArgument("Prefill requires inputs when embedding_lookup_ is null.");
+                else
+                {
+                    var (embeddings, _) = GetEmbeddingsFromInputs(executorInputs);
+                    CopyOrAssignTensorBuffer(embeddings, embeddingsBuffer);
+                }
                 if (usePerLayerEmbedding)
                 {
                     var perLayerBuffer = inputs[_prefillSignatures.InputPerLayerEmbeddings!];
-                    if (_perLayerEmbeddingLookup is null)
-                        throw LiteRtLmException.Unimplemented("Prefill with the per-layer embeddings of the inputs (no per-layer embedding lookup) is not ported yet.");
-                    int historySize = GetTokenWindowSize(_perLayerEmbeddingLookup) - 1;
-                    if (historySize > 0)
-                        _perLayerEmbeddingLookup.LookupPrefill(processed, perLayerBuffer, inputIdx,
-                            GetPrecedingTokens(_processedTokens, historySize, numTrailingTokensToSkip: processed.Length));
-                    else _perLayerEmbeddingLookup.LookupPrefill(processed, perLayerBuffer, inputIdx);
+                    if (_perLayerEmbeddingLookup is not null)
+                    {
+                        int historySize = GetTokenWindowSize(_perLayerEmbeddingLookup) - 1;
+                        if (historySize > 0)
+                            _perLayerEmbeddingLookup.LookupPrefill(processed, perLayerBuffer, inputIdx,
+                                GetPrecedingTokens(_processedTokens, historySize, numTrailingTokensToSkip: processed.Length));
+                        else _perLayerEmbeddingLookup.LookupPrefill(processed, perLayerBuffer, inputIdx);
+                    }
+                    else if (executorInputs is null)
+                        throw LiteRtLmException.InvalidArgument("Prefill requires inputs when per_layer_embedding_lookup_ is null.");
+                    else
+                    {
+                        var (perLayer, _) = GetPerLayerEmbeddingsFromInputs(executorInputs);
+                        CopyOrAssignTensorBuffer(perLayer, perLayerBuffer);
+                    }
                 }
             }
             PrepareAttentionMasks(inputs, _prefillSignatures, startStep, prefillLength + inputIdx);
@@ -285,16 +395,18 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         var lastInputToken = new TokenData(ids[^1]);
         if (!useTokenAsLookup)
         {
-            lastInputToken.Embedding = PopulateLastTokenEmbedding(lastInputToken.Id, _embeddingLookup);
+            lastInputToken.Embedding = PopulateLastTokenEmbedding(lastInputToken.Id, ids.Length, _embeddingLookup, executorInputs, GetEmbeddingsFromInputs);
             if (usePerLayerEmbedding)
             {
                 int historySize = GetTokenWindowSize(_perLayerEmbeddingLookup) - 1;
-                lastInputToken.PerLayerEmbedding = PopulateLastTokenEmbedding(lastInputToken.Id, _perLayerEmbeddingLookup,
-                    GetPrecedingTokens(_processedTokens, historySize));
+                lastInputToken.PerLayerEmbedding = PopulateLastTokenEmbedding(lastInputToken.Id, ids.Length, _perLayerEmbeddingLookup, executorInputs,
+                    GetPerLayerEmbeddingsFromInputs, GetPrecedingTokens(_processedTokens, historySize));
             }
         }
         _processedTokens.AddPendingInputToken([lastInputToken]);
         RuntimeState.CurrentStep++;
+        if (_prefillSignatures.InputMropePositions is not null)
+            RuntimeState.PendingMropePos = mropePositions.IsEmpty ? null : mropePositions[^1];
         if (skipPrefill) return;
         BindTensorsAndRunPrefill(signature, inputs, outputs);
     }
@@ -318,13 +430,51 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         return [.. preceding];
     }
 
-    /// <summary>Port of <c>PopulateLastTokenEmbedding</c> with an embedding lookup.</summary>
-    private static float[] PopulateLastTokenEmbedding(int tokenId, EmbeddingLookupManager? lookup, int[]? precedingTokens = null)
+    /// <summary>Port of <c>PopulateLastTokenEmbedding</c>: the last token's embedding from the lookup or, without one,
+    /// the last of the <paramref name="numTokens"/> chunks of the inputs' embeddings.</summary>
+    private static float[] PopulateLastTokenEmbedding(int tokenId, int numTokens, EmbeddingLookupManager? lookup, ExecutorInputs? inputs,
+        Func<ExecutorInputs, (TensorBuffer Embeddings, int PlaceholderTokenId)> getFromInputs, int[]? precedingTokens = null)
     {
-        if (lookup is null)
-            throw LiteRtLmException.Unimplemented("Prefill with the embeddings of the inputs (no embedding lookup) is not ported yet.");
-        if (precedingTokens is not { Length: > 0 }) return lookup.LookupPrefill(tokenId);
-        return lookup.LookupPrefill([.. precedingTokens, tokenId]);
+        if (lookup is not null)
+        {
+            if (precedingTokens is not { Length: > 0 }) return lookup.LookupPrefill(tokenId);
+            return lookup.LookupPrefill([.. precedingTokens, tokenId]);
+        }
+        if (inputs is null) throw LiteRtLmException.InvalidArgument("Prefill requires inputs when embedding lookup is null.");
+        var (embeddings, _) = getFromInputs(inputs);
+        if (numTokens <= 0) return [];
+        // GetSpanForChunk(span, num_tokens, num_tokens - 1).
+        var span = embeddings.AsSpan<float>()[..(int)(embeddings.PackedSize / sizeof(float))];
+        int chunkSize = span.Length / numTokens;
+        return span.Slice(chunkSize * (numTokens - 1), chunkSize).ToArray();
+    }
+
+    /// <summary>Port of <c>GetEmbeddingsFromInputs</c>: the vision embeddings, else the projected audio embeddings, else
+    /// the audio embeddings, with their placeholder token id.</summary>
+    private static (TensorBuffer Embeddings, int PlaceholderTokenId) GetEmbeddingsFromInputs(ExecutorInputs inputs)
+    {
+        if (inputs.VisionEmbeddings is { } vision) return (vision, MultiModalSpecialTokens.Vision);
+        if (inputs.ProjectedAudioEmbeddings is { } projected) return (projected, MultiModalSpecialTokens.Audio);
+        if (inputs.AudioEmbeddings is { } audio) return (audio, MultiModalSpecialTokens.Audio);
+        throw LiteRtLmException.NotFound("No embeddings found in inputs.");
+    }
+
+    /// <summary>Port of <c>GetPerLayerEmbeddingsFromInputs</c>.</summary>
+    private static (TensorBuffer Embeddings, int PlaceholderTokenId) GetPerLayerEmbeddingsFromInputs(ExecutorInputs inputs)
+    {
+        if (inputs.VisionPerLayerEmbeddings is { } vision) return (vision, MultiModalSpecialTokens.Vision);
+        if (inputs.AudioPerLayerEmbeddings is { } audio) return (audio, MultiModalSpecialTokens.Audio);
+        throw LiteRtLmException.NotFound("No per-layer embeddings found in inputs.");
+    }
+
+    /// <summary>Port of <c>CopyOrAssignTensorBuffer</c>: copies min(src, dst) bytes and zero-fills the rest of dst.</summary>
+    private static void CopyOrAssignTensorBuffer(TensorBuffer src, TensorBuffer dst)
+    {
+        var from = src.AsBytes()[..(int)src.PackedSize];
+        var to = dst.AsBytes()[..(int)dst.PackedSize];
+        int n = Math.Min(from.Length, to.Length);
+        from[..n].CopyTo(to);
+        to[n..].Clear();
     }
 
     /// <summary>Port of <c>LookupPendingTokenEmbeddings</c>: looks up the embeddings of a pending token that has
@@ -420,13 +570,21 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     {
         int step = RuntimeState.CurrentStep;
         if (step == _processedTokens.TokenCount) return;
+        var runtimeState = RuntimeState;
         if (step == 0)
         {
             _processedTokens.RollBackToStep(0);
+            runtimeState.ClearMrope();
             return;
         }
         var tokenAtStep = _processedTokens.GetTokenAtStep(step - 1);
         _processedTokens.RollBackToStep(step - 1);
+        if (step <= runtimeState.MropeDeltaAfterStep.Count)
+        {
+            runtimeState.MropePositionDelta = runtimeState.MropeDeltaAfterStep[step - 1];
+            Truncate(runtimeState.MropeDeltaAfterStep, step);
+        }
+        if (step <= runtimeState.MropePosHistory.Count) Truncate(runtimeState.MropePosHistory, step);
         if (tokenAtStep.Length > 0)
         {
             if (tokenAtStep.Length != 1) throw LiteRtLmException.Internal("One token per step is expected.");
@@ -436,8 +594,13 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
                 var pendingToken = new TokenData(tokenAtStep[0]);
                 LookupPendingTokenEmbeddings(pendingToken);
                 _processedTokens.AddPendingInputToken([pendingToken]);
+                runtimeState.PendingMropePos = step <= runtimeState.MropePosHistory.Count ? runtimeState.MropePosHistory[step - 1] : null;
             }
-            else _processedTokens.AddProcessedTokens([tokenAtStep[0]]);
+            else
+            {
+                _processedTokens.AddProcessedTokens([tokenAtStep[0]]);
+                runtimeState.PendingMropePos = null;
+            }
         }
     }
 
@@ -460,7 +623,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     }
 
     /// <summary>Port of <c>GetTokenToDecode</c>: the given token replaces the pending one when it is set.</summary>
-    private ProcessedTokens.StepAndToken GetTokenToDecode(ReadOnlySpan<int> inputTokenIds)
+    private ProcessedTokens.StepAndToken GetTokenToDecode(ReadOnlySpan<int> inputTokenIds, ExecutorInputs? inputs = null)
     {
         RollBackProcessedTokens();
         if (!inputTokenIds.IsEmpty)
@@ -471,6 +634,14 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
                 _processedTokens.InvalidatePendingInputToken();
                 _processedTokens.AddPendingInputToken([new TokenData(inputTokenIds[0])]);
             }
+        }
+        // Multimodal embeddings given in the inputs become the pending input token decoding consumes.
+        if (inputs is not null && (inputs.VisionEmbeddings ?? inputs.ProjectedAudioEmbeddings ?? inputs.AudioEmbeddings) is not null)
+        {
+            var (embeddings, placeholder) = GetEmbeddingsFromInputs(inputs);
+            var values = embeddings.AsSpan<float>()[..(int)(embeddings.PackedSize / sizeof(float))].ToArray();
+            _processedTokens.InvalidatePendingInputToken();
+            _processedTokens.AddPendingInputToken([new TokenData(placeholder, values)]);
         }
         // A token without embedding gets its embeddings looked up here.
         var pendingTokens = _processedTokens.GetNextUnprocessedToken().Token;
@@ -519,6 +690,38 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         var posDims = pos.TensorType.Layout.Dimensions;
         if (posDims[0] != 1) throw LiteRtLmException.Internal("Decode positions for several output heads are not ported yet.");
         pos.AsSpan<int>()[0] = step;
+        {
+            var runtimeState = RuntimeState;
+            var pendingMrope = runtimeState.PendingMropePos;
+            // Always clear pending_mrope_pos on decode so asymmetric prefill / decode signatures cannot leak it.
+            runtimeState.PendingMropePos = null;
+            if (_signatures.InputMropePositions is string mropeName)
+            {
+                var mropeBuf = _decodeInputBuffers[mropeName];
+                int stride = ValidateMropeBuffer(mropeBuf);
+                var mrope = mropeBuf.AsSpan<int>();
+                int defaultPos = step + runtimeState.MropePositionDelta;
+                var mropePos = pendingMrope ?? new MropePosition(defaultPos, defaultPos, defaultPos);
+                for (int i = 0; i < stride; i++)
+                {
+                    mrope[i] = mropePos.T;
+                    mrope[stride + i] = mropePos.H;
+                    mrope[2 * stride + i] = mropePos.W;
+                }
+                if (step >= 0)
+                {
+                    while (runtimeState.MropePosHistory.Count < step)
+                    {
+                        int p = runtimeState.MropePosHistory.Count + runtimeState.MropePositionDelta;
+                        runtimeState.MropePosHistory.Add(new MropePosition(p, p, p));
+                    }
+                    if (runtimeState.MropePosHistory.Count == step) runtimeState.MropePosHistory.Add(mropePos);
+                    else runtimeState.MropePosHistory[step] = mropePos;
+                    while (runtimeState.MropeDeltaAfterStep.Count <= step) runtimeState.MropeDeltaAfterStep.Add(runtimeState.MropePositionDelta);
+                    runtimeState.MropeDeltaAfterStep[step] = runtimeState.MropePositionDelta;
+                }
+            }
+        }
         PrepareAttentionMasks(_decodeInputBuffers, _signatures, step, 1);
         var inputs = new Dictionary<string, TensorBuffer>(_decodeInputBuffers);
         var outputs = new Dictionary<string, TensorBuffer>(_decodeOutputBuffers) { [_signatures.OutputLogits] = outputLogits };
@@ -539,12 +742,23 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         return logits;
     }
 
-    private TensorBuffer DecodeLogitsImpl(ReadOnlySpan<int> inputTokenIds, Components.ConstrainedDecoding.ConstrainedDecoder? constrainedDecoder = null)
+    /// <summary>Port of <c>DecodeLogits(inputs)</c>: decodes the inputs' token id, or the vision / audio embeddings they
+    /// carry, or the pending token.</summary>
+    public TensorBuffer DecodeLogits(ExecutorInputs inputs)
+    {
+        long start = Stopwatch.GetTimestamp();
+        var logits = DecodeLogitsImpl(inputs.TokenIds, inputs: inputs);
+        Stats.AccumulateLogitsStep(Stopwatch.GetElapsedTime(start));
+        return logits;
+    }
+
+    private TensorBuffer DecodeLogitsImpl(ReadOnlySpan<int> inputTokenIds, Components.ConstrainedDecoding.ConstrainedDecoder? constrainedDecoder = null,
+        ExecutorInputs? inputs = null)
     {
         var logits = _decodeOutputBuffers[_signatures.OutputLogits];
         bool lastRunIsDecode = RuntimeState.RanDecode;
         PrepareFirstDecode();
-        var stepAndToken = GetTokenToDecode(inputTokenIds);
+        var stepAndToken = GetTokenToDecode(inputTokenIds, inputs);
         if (stepAndToken.Token.Count == 0) throw LiteRtLmException.FailedPrecondition("There is no token to decode: prefill first.");
         DecodeInternal(stepAndToken.Token, logits);
         ConsumePendingOrAddProcessedToken(stepAndToken.Token);
@@ -615,7 +829,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         _sampler?.UpdateConfig(ResolveSamplerParams(), config.OutputHeads ?? 1);
     }
 
-    /// <summary>Port of <c>SetCurrentStep</c> (no mRoPE state).</summary>
+    /// <summary>Port of <c>SetCurrentStep</c>.</summary>
     public void SetCurrentStep(int newStep)
     {
         int oldStep = RuntimeState.CurrentStep;
@@ -623,12 +837,28 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         int maxStep = _processedTokens.TokenCount;
         if (newStep > maxStep) throw LiteRtLmException.InvalidArgument($"New step cannot be greater than the max step: {maxStep}");
         if (newStep < 0) throw LiteRtLmException.InvalidArgument("New step cannot be negative.");
+        void RestoreMropeState(int targetStep, bool restorePending)
+        {
+            var runtimeState = RuntimeState;
+            if (targetStep > 0 && runtimeState.MropeDeltaAfterStep.Count > 0)
+                runtimeState.MropePositionDelta = runtimeState.MropeDeltaAfterStep[Math.Min(targetStep, runtimeState.MropeDeltaAfterStep.Count) - 1];
+            // The delta / position histories stay untrimmed: ProcessedTokens rolls back lazily (RollBackProcessedTokens).
+            runtimeState.PendingMropePos = restorePending && targetStep > 0 && targetStep <= runtimeState.MropePosHistory.Count
+                ? runtimeState.MropePosHistory[targetStep - 1] : null;
+        }
+        if (newStep == maxStep)
+        {
+            RuntimeState.CurrentStep = newStep;
+            RestoreMropeState(newStep, restorePending: _processedTokens.GetNextUnprocessedToken().Token.Count > 0);
+            return;
+        }
         if (newStep == 0)
         {
             Reset();
             return;
         }
         RuntimeState.CurrentStep = newStep;
+        RestoreMropeState(newStep, restorePending: true);
     }
 
     /// <summary>The saved context of the executor (LlmProcessedContext): processed tokens and decode state.</summary>
@@ -636,12 +866,18 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     {
         internal ProcessedTokens Tokens = new();
         internal bool RanDecode;
+        internal RuntimeState Mrope = new();
     }
 
     /// <summary>Port of <c>SaveContext</c>.</summary>
     /// <remarks>Port note: upstream also clones local (sliding-window) and recurrent state; the port's executor has
     /// neither (global-attention KV caches keep entries before the step intact, so restoring the step is enough).</remarks>
-    public SavedContext SaveContext() => new() { Tokens = _processedTokens.Clone(), RanDecode = RuntimeState.RanDecode };
+    public SavedContext SaveContext()
+    {
+        var saved = new SavedContext { Tokens = _processedTokens.Clone(), RanDecode = RuntimeState.RanDecode };
+        saved.Mrope.CopyMropeFrom(RuntimeState);
+        return saved;
+    }
 
     /// <summary>Port of <c>RestoreContext(ProcessedContext)</c>.</summary>
     public void RestoreContext(SavedContext context)
@@ -649,6 +885,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         _processedTokens = context.Tokens.Clone();
         RuntimeState.CurrentStep = _processedTokens.TokenCount;
         RuntimeState.RanDecode = context.RanDecode;
+        RuntimeState.CopyMropeFrom(context.Mrope);
         _forcePrepareNeeded = false;
     }
 
@@ -661,30 +898,42 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         internal RuntimeConfig Config = new();
         internal int CurrentStep;
         internal bool RanDecode;
+        /// <summary>The mRoPE fields of the context's runtime state.</summary>
+        internal RuntimeState Mrope = new();
     }
 
     /// <summary>A fresh context with <paramref name="config"/> (what a new session's context handler holds).</summary>
     public static LlmContext CreateContext(RuntimeConfig config) => new() { Config = config };
 
     /// <summary>Port of <c>CloneContext</c>.</summary>
-    public LlmContext CloneContext() => new()
+    public LlmContext CloneContext()
     {
-        Tokens = _processedTokens.Clone(),
-        State = _state.CloneActive(),
-        Config = new RuntimeConfig { SamplerParams = RuntimeConfig.SamplerParams?.Clone(), OutputHeads = RuntimeConfig.OutputHeads },
-        CurrentStep = RuntimeState.CurrentStep,
-        RanDecode = RuntimeState.RanDecode,
-    };
+        var context = new LlmContext
+        {
+            Tokens = _processedTokens.Clone(),
+            State = _state.CloneActive(),
+            Config = new RuntimeConfig { SamplerParams = RuntimeConfig.SamplerParams?.Clone(), OutputHeads = RuntimeConfig.OutputHeads },
+            CurrentStep = RuntimeState.CurrentStep,
+            RanDecode = RuntimeState.RanDecode,
+        };
+        context.Mrope.CopyMropeFrom(RuntimeState);
+        return context;
+    }
 
     /// <summary>A deep copy of a saved context.</summary>
-    public static LlmContext CopyContext(LlmContext c) => new()
+    public static LlmContext CopyContext(LlmContext c)
     {
-        Tokens = c.Tokens.Clone(),
-        State = c.State?.ToDictionary(kv => kv.Key, kv => (byte[])kv.Value.Clone()),
-        Config = new RuntimeConfig { SamplerParams = c.Config.SamplerParams?.Clone(), OutputHeads = c.Config.OutputHeads },
-        CurrentStep = c.CurrentStep,
-        RanDecode = c.RanDecode,
-    };
+        var copy = new LlmContext
+        {
+            Tokens = c.Tokens.Clone(),
+            State = c.State?.ToDictionary(kv => kv.Key, kv => (byte[])kv.Value.Clone()),
+            Config = new RuntimeConfig { SamplerParams = c.Config.SamplerParams?.Clone(), OutputHeads = c.Config.OutputHeads },
+            CurrentStep = c.CurrentStep,
+            RanDecode = c.RanDecode,
+        };
+        copy.Mrope.CopyMropeFrom(c.Mrope);
+        return copy;
+    }
 
     /// <summary>Port of <c>RestoreContext(LlmContext)</c>: a context past step 0 brings its state back, otherwise
     /// the executor is reset.</summary>
@@ -696,6 +945,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
             _processedTokens = context.Tokens.Clone();
             RuntimeState.CurrentStep = context.CurrentStep;
             RuntimeState.RanDecode = context.RanDecode;
+            RuntimeState.CopyMropeFrom(context.Mrope);
             _state.RestoreActive(context.State);
         }
         else Reset();
@@ -707,6 +957,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     {
         RuntimeState.CurrentStep = 0;
         RuntimeState.RanDecode = false;
+        RuntimeState.ClearMrope();
         _processedTokens = new ProcessedTokens();
         _forcePrepareNeeded = false;
         _state.Reset();

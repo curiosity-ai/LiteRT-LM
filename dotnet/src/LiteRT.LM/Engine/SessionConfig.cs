@@ -15,6 +15,21 @@ public sealed class SessionConfig
     public int NumOutputCandidates { get; set; } = 1;
     public PromptTemplates? PromptTemplates { get; set; }
     public HashSet<int> SuppressTokens { get; set; } = [];
+    /// <summary>Whether the session takes audio input: the audio executor is loaded when the session is created and,
+    /// for a streaming encoder, the session gets its own audio (streaming state) context.</summary>
+    public bool AudioModalityEnabled { get; set; }
+    /// <summary>Whether the session takes image input: the vision executor is loaded when the session is created.</summary>
+    public bool VisionModalityEnabled { get; set; }
+    /// <summary>Whether Engine.CreateSession creates an <see cref="AudioSessionAdvanced"/>.</summary>
+    public bool EnableAudioSessionAdvanced { get; set; }
+
+    /// <summary>Port of <c>EnableConfiguredModalities</c> (c/c_api_internal.cc, what the C API and the Python binding do
+    /// for every session / conversation): the modalities whose executor settings the engine has.</summary>
+    public static void EnableConfiguredModalities(EngineSettings engineSettings, SessionConfig sessionConfig)
+    {
+        if (engineSettings.AudioBackend is not null) sessionConfig.AudioModalityEnabled = true;
+        if (engineSettings.VisionBackend is not null) sessionConfig.VisionModalityEnabled = true;
+    }
 
     /// <summary>Port of <c>SessionConfig::CreateDefault</c>.</summary>
     public static SessionConfig CreateDefault() => new();

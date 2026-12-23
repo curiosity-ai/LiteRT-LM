@@ -2,7 +2,10 @@
 // recorded by tools/golden/make_multimodal_golden.py on tests/golden/multimodal/multimodal_test.litertlm (Gemma 3n-style)
 // and by tools/golden/make_multimodal_gemma4_golden.py on tests/golden/multimodal_gemma4 (Gemma 4-style: patchified
 // images through a multi-signature ViT with positions_xy, Gemma 4 audio config, visual token budgets) and
-// tests/golden/multimodal_generic (generic model with custom media tokens and log-mel config) (see the READMEs there): per turn the rendered prompt, the reply and the token count, or the engine's error; for the cases with
+// tests/golden/multimodal_generic (generic model with custom media tokens and log-mel config), tests/golden/multimodal_minicpmv
+// (MiniCPM-V-4: sliced images through a fused encoder without an adapter), tests/golden/multimodal_fastvlm (FastVLM) and
+// tests/golden/multimodal_qwen4 (Qwen 4: merged super-patches, temporal frame pairs, video items, 3D mRoPE positions)
+// (see the READMEs there): per turn the rendered prompt, the reply and the token count, or the engine's error; for the cases with
 // `executor_runs`, every LLM signature run's inputs (input_pos, embeddings, per-layer embeddings, mask) and the decode
 // logits, from the engine debugger's tensor dumps.
 using System.Text.Json.Nodes;
@@ -19,7 +22,7 @@ public sealed class MultimodalGoldenTests
 {
     /// <summary>The golden sets: tests/golden/&lt;set&gt;/&lt;set&gt;.json (the Gemma 3n-style, Gemma 4-style and generic-model test
     /// models).</summary>
-    private static readonly string[] Sets = ["multimodal", "multimodal_gemma4", "multimodal_generic"];
+    private static readonly string[] Sets = ["multimodal", "multimodal_gemma4", "multimodal_generic", "multimodal_minicpmv", "multimodal_fastvlm", "multimodal_qwen4"];
 
     private static readonly Dictionary<string, JsonObject> Goldens = Sets.ToDictionary(s => s,
         s => (JsonObject)JsonNode.Parse(File.ReadAllText(Path.Combine(TestData.Root, "dotnet", "tests", "golden", s, s + ".json")))!);
@@ -54,8 +57,8 @@ public sealed class MultimodalGoldenTests
 
     /// <summary>One LLM signature run: its inputs before it ran (and the rows whose token is an image / audio
     /// placeholder) and its logits.</summary>
-    private sealed record Run(string Signature, int Step, int[] InputPos, int[] EmbeddingsShape, float[] Embeddings, int[] PerLayerShape,
-        float[] PerLayer, int[] MaskAttendedColumns, bool MaskOtherwiseMasked, HashSet<int> MultimodalRows)
+    internal sealed record Run(string Signature, int Step, int[] InputPos, int[] EmbeddingsShape, float[] Embeddings, int[] PerLayerShape,
+        float[] PerLayer, int[] MaskAttendedColumns, bool MaskOtherwiseMasked, HashSet<int> MultimodalRows, int[]? MropePos)
     {
         public float[]? Logits { get; set; }
     }
@@ -78,13 +81,14 @@ public sealed class MultimodalGoldenTests
     private static void RunConversation(JsonObject golden, JsonObject c, bool withEngineEmbeddings)
     {
         string name = (string)c["name"]! + (withEngineEmbeddings ? " (engine embeddings)" : "");
-        bool multimodal = (string)c["engine"]! == "multimodal";
+        // "multimodal": vision and audio backends; "vision": a vision backend only (models without audio sections).
+        string kind = (string)c["engine"]!;
         using var engine = Engine.Engine.Create(new EngineSettings
         {
             ModelPath = Path.Combine(TestData.Root, (string)golden["model"]!),
             MaxNumTokens = (int)c["max_num_tokens"]!,
-            VisionBackend = multimodal ? Backend.Cpu : null,
-            AudioBackend = multimodal ? Backend.Cpu : null,
+            VisionBackend = kind is "multimodal" or "vision" ? Backend.Cpu : null,
+            AudioBackend = kind == "multimodal" ? Backend.Cpu : null,
         });
         // The session config the Python binding builds for SamplerConfig(**sampler).
         var sampler = (JsonObject)c["sampler"]!;
@@ -100,6 +104,8 @@ public sealed class MultimodalGoldenTests
                 },
             },
         };
+        // The C API (and so the Python binding) turns on the modalities the engine has executor settings for.
+        SessionConfig.EnableConfiguredModalities(engine.Settings, config.SessionConfig);
         if (c["system"] is JsonValue sys)
             config.Preface = new JsonPreface { Messages = new JsonArray(new JsonObject { ["role"] = "system", ["content"] = (string)sys! }) };
         var conversation = LiteRT.LM.Conversation.Conversation.Create(engine, config);
@@ -164,7 +170,7 @@ public sealed class MultimodalGoldenTests
 
     /// <summary>Overwrites the image / audio rows of a run's embeddings input with the engine's (they are compared
     /// with <see cref="MultimodalEmbeddingTolerance"/> afterwards).</summary>
-    private static void PutEngineEmbeddings(JsonObject expected, Run run, TensorBuffer embeddings)
+    internal static void PutEngineEmbeddings(JsonObject expected, Run run, TensorBuffer embeddings)
     {
         var values = Floats(expected["embeddings"]!);
         var dst = embeddings.AsSpan<float>();
@@ -175,23 +181,39 @@ public sealed class MultimodalGoldenTests
 
     /// <summary>The message with media paths made absolute and "@path" blobs replaced by the file's base64, like the
     /// golden script sent it.</summary>
-    private static JsonObject Resolve(JsonObject message)
+    internal static JsonObject Resolve(JsonObject message)
     {
         var m = (JsonObject)message.DeepClone();
         if (m["content"] is JsonArray items)
-            foreach (var node in items)
-            {
-                var item = (JsonObject)node!;
-                if (item["path"] is JsonValue p) item["path"] = Path.Combine(TestData.Root, (string)p!);
-                if (item["blob"] is JsonValue b && ((string)b!).StartsWith('@'))
-                    item["blob"] = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(TestData.Root, ((string)b!)[1..])));
-            }
+            foreach (var node in items) ResolveItem((JsonObject)node!);
         return m;
+    }
+
+    /// <summary>resolve_item of make_multimodal_golden.py: media paths, "@path" blobs and "@gradient:k" raw frames, also in
+    /// the frames of video items.</summary>
+    private static void ResolveItem(JsonObject item)
+    {
+        if (item["path"] is JsonValue p) item["path"] = Path.Combine(TestData.Root, (string)p!);
+        if (item["blob"] is JsonValue b && ((string)b!).StartsWith('@'))
+            item["blob"] = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(TestData.Root, ((string)b!)[1..])));
+        if (item["pixels"] is JsonValue px && px.TryGetValue(out string? pixels) && pixels.StartsWith("@gradient:", StringComparison.Ordinal))
+        {
+            int k = int.Parse(pixels["@gradient:".Length..]), width = (int)item["width"]!, height = (int)item["height"]!;
+            var bytes = new byte[width * height * 3];
+            for (int y = 0, i = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                    for (int c = 0; c < 3; c++)
+                        bytes[i++] = (byte)((3 * x + 5 * y + 7 * c + 11 * k) % 256);
+            item["pixels"] = Convert.ToBase64String(bytes);
+        }
+        if (item["frames"] is JsonArray frames)
+            foreach (var f in frames)
+                if (f is JsonObject frame) ResolveItem(frame);
     }
 
     /// <summary>The inputs of a run; <paramref name="tokens"/> are the executor's processed tokens (and the pending
     /// one), which give each row's token through its position.</summary>
-    private static Run Capture(string signature, int step, IReadOnlyDictionary<string, TensorBuffer> inputs, int[] tokens)
+    internal static Run Capture(string signature, int step, IReadOnlyDictionary<string, TensorBuffer> inputs, int[] tokens)
     {
         static float[] Floats(TensorBuffer b) => b.AsSpan<float>()[..(int)b.TensorType.Layout.NumElements].ToArray();
         static int[] Shape(TensorBuffer b) => [.. b.TensorType.Layout.Dimensions];
@@ -215,14 +237,15 @@ public sealed class MultimodalGoldenTests
         var multimodalRows = new HashSet<int>();
         for (int r = 0; r < positions.Length; r++)
             if ((r == 0 || positions[r] != 0) && positions[r] < tokens.Length && tokens[positions[r]] is -1 or -2) multimodalRows.Add(r);
+        int[]? mrope = inputs.TryGetValue("mrope_pos", out var m) ? m.AsSpan<int>()[..(int)m.TensorType.Layout.NumElements].ToArray() : null;
         return new Run(signature, step, positions, Shape(inputs["embeddings"]), Floats(inputs["embeddings"]), Shape(inputs["per_layer_embeddings"]),
-            Floats(inputs["per_layer_embeddings"]), attended, otherwiseMasked, multimodalRows);
+            Floats(inputs["per_layer_embeddings"]), attended, otherwiseMasked, multimodalRows, mrope);
     }
 
     private static int[] Ints(JsonNode n) => [.. ((JsonArray)n).Select(x => (int)x!)];
     private static float[] Floats(JsonNode n) => [.. ((JsonArray)n).Select(x => (float)(double)x!)];
 
-    private static void AssertRunsMatch(JsonArray expected, List<Run> actual, string where)
+    internal static void AssertRunsMatch(JsonArray expected, List<Run> actual, string where)
     {
         Assert.Equal(expected.Select(r => $"{r!["signature"]}@{r["step"]}"), actual.Select(r => $"{r.Signature}@{r.Step}"));
         for (int i = 0; i < expected.Count; i++)
@@ -231,6 +254,8 @@ public sealed class MultimodalGoldenTests
             var a = actual[i];
             string at = $"{where} run {i} ({a.Signature} at step {a.Step})";
             Assert.True(Ints(e["input_pos"]!).SequenceEqual(a.InputPos), $"{at}: input_pos");
+            if (e["mrope_pos"] is JsonArray mrope) Assert.True(a.MropePos is not null && Ints(mrope).SequenceEqual(a.MropePos), $"{at}: mrope_pos");
+            else Assert.Null(a.MropePos);
             Assert.True(Ints(e["embeddings_shape"]!).SequenceEqual(a.EmbeddingsShape), $"{at}: embeddings shape");
             AssertRowsEqual(Floats(e["embeddings"]!), a.Embeddings, a.EmbeddingsShape[^1], $"{at}: embeddings", a.MultimodalRows);
             Assert.True(Ints(e["per_layer_embeddings_shape"]!).SequenceEqual(a.PerLayerShape), $"{at}: per-layer embeddings shape");
@@ -275,7 +300,7 @@ public sealed class MultimodalGoldenTests
 
     /// <summary>Where a greedy reply differs, requires that at the first decode step whose choice differs the engine's
     /// own logits put the port's token within <see cref="NearTieTolerance"/> of the engine's.</summary>
-    private static void AssertDivergesAtNearTie(JsonArray expected, List<Run> actual, string where)
+    internal static void AssertDivergesAtNearTie(JsonArray expected, List<Run> actual, string where)
     {
         var decodes = expected.Where(r => (string)r!["signature"]! == "decode").Select(r => (JsonObject)r!).ToList();
         var portDecodes = actual.Where(r => r.Signature == "decode").ToList();
@@ -300,7 +325,7 @@ public sealed class MultimodalGoldenTests
     /// The machine-specific parts of the engine's message are normalized: the repository root of media paths, the
     /// source location LiteRT's error macros prefix ("ERROR: [file:line]\n└ ") and the status payload
     /// (" [type.googleapis.com/...]").</summary>
-    private static void AssertUpstreamError(string upstream, LiteRtLmException e, JsonObject message)
+    internal static void AssertUpstreamError(string upstream, LiteRtLmException e, JsonObject message)
     {
         var m = Regex.Match(upstream, @"status (\w+) \(\d+\): \1: (.*)\z", RegexOptions.Singleline);
         Assert.True(m.Success, upstream);
@@ -310,9 +335,15 @@ public sealed class MultimodalGoldenTests
         expected = Regex.Replace(expected, @"\AERROR: \[[^\]]+:\d+\]\n└ ", "");
         expected = Regex.Replace(expected, @" \[type\.googleapis\.com/[^\]]*\]\z", "");
         string actual = e.Message;
+        var media = new List<JsonNode>();
         if (message["content"] is JsonArray items)
-            foreach (var item in items)
-                if (item!["path"] is JsonValue p)
+            foreach (var item in items.OfType<JsonObject>())
+            {
+                media.Add(item);
+                if (item["frames"] is JsonArray frames) media.AddRange(frames.OfType<JsonObject>());
+            }
+        foreach (var item in media)
+                if (item["path"] is JsonValue p)
                 {
                     string rel = (string)p!;
                     expected = Regex.Replace(expected, @"/\S*/" + Regex.Escape(rel), "<root>/" + rel);

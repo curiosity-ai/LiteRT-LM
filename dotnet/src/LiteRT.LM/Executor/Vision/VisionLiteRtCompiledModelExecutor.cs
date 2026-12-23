@@ -29,6 +29,9 @@ public readonly record struct VisionGridSize(int Height, int Width);
 public sealed class ExecutorVisionData(TensorBuffer embeddings)
 {
     public TensorBuffer Embeddings { get; } = embeddings;
+    /// <summary>Per-layer embeddings of the vision tokens (models whose LLM takes per-layer embeddings without a
+    /// per-layer embedding lookup).</summary>
+    public TensorBuffer? PerLayerEmbeddings { get; set; }
     public IReadOnlyList<VisionGridSize> VisionGridSizes { get; set; } = [];
 }
 

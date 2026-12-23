@@ -28,6 +28,8 @@ public sealed class ExecutorAudioData
 {
     public TensorBuffer? ProjectedAudioEmbeddings { get; set; }
     public TensorBuffer? AudioEmbeddings { get; set; }
+    /// <summary>Per-layer embeddings of the audio tokens.</summary>
+    public TensorBuffer? PerLayerEmbeddings { get; set; }
     public int ValidTokens { get; set; }
 }
 

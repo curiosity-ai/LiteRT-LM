@@ -25,6 +25,12 @@ public sealed class ExecutorInputs(int[] tokenIds, ExecutorVisionData? visionDat
 
     /// <summary>GetAudioEmbeddingsPtr (null when there is no audio data).</summary>
     public TensorBuffer? AudioEmbeddings => AudioData?.AudioEmbeddings;
+
+    /// <summary>GetVisionPerLayerEmbeddingsPtr.</summary>
+    public TensorBuffer? VisionPerLayerEmbeddings => VisionData?.PerLayerEmbeddings;
+
+    /// <summary>GetAudioPerLayerEmbeddingsPtr.</summary>
+    public TensorBuffer? AudioPerLayerEmbeddings => AudioData?.PerLayerEmbeddings;
 }
 
 /// <summary>Port of executor_data_util.cc.</summary>

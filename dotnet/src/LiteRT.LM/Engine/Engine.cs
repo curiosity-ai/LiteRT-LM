@@ -1,9 +1,11 @@
 // Port of runtime/core/engine_advanced_impl.cc and runtime/core/session_advanced.cc, with the session utilities of
 // runtime/core/session_utils.cc, the vision / audio executor handling of
 // runtime/framework/resource_management/resource_manager.cc (AcquireVisionExecutor, AcquireAudioExecutor) and
-// SerialExecutionManager::ProcessAndCombineContents. Port note: upstream schedules prefill / decode tasks on an
-// execution manager and switches executor contexts between sessions; this port runs the tasks synchronously
-// and gives the most recently created session the executor (creating a session resets the context).
+// SerialExecutionManager::ProcessAndCombineContents / EncodeAudio / ResetAudio / FlushAudio, and the audio contexts of
+// ResourceManager::CreateContextHandler / CloneContextHandler / AcquireExecutorWithContextHandler (each session with the
+// audio modality on a streaming encoder has its own streaming state, switched with the LLM context). Port note: upstream
+// schedules prefill / decode tasks on an execution manager and switches executor contexts between sessions; this port
+// runs the tasks synchronously and switches contexts when a session runs.
 using Litert.Lm.Proto;
 using LiteRT.LM.Components;
 using LiteRT.LM.Components.EmbeddingLookup;
@@ -46,6 +48,8 @@ public sealed class Engine : IDisposable
     private readonly AudioLiteRtCompiledModelExecutor? _audioExecutor;
     private readonly Func<string, Model?> _getModel;
     private Session? _activeSession;
+    /// <summary>The sessions that are not closed (the execution manager's session list).</summary>
+    private readonly HashSet<Session> _livingSessions = new(ReferenceEqualityComparer.Instance);
 
     public Tokenizer.Tokenizer Tokenizer { get; }
     public LlmMetadata? LlmMetadata { get; }
@@ -270,11 +274,43 @@ public sealed class Engine : IDisposable
     {
         config ??= SessionConfig.CreateDefault();
         config.MaybeUpdateAndValidate(LlmMetadata);
-        // The session's context handler starts with a fresh context; it is restored when the session first runs.
-        return new Session(this, config)
-        {
-            SavedContext = LlmLiteRtCompiledModelExecutor.CreateContext(new RuntimeConfig { SamplerParams = config.SamplerParams, OutputHeads = config.NumOutputCandidates }),
-        };
+        // The session's context handler starts with a fresh context; it is restored when the session first runs. The
+        // audio context needs no executor state (CreateNewContext builds a fresh one).
+        var llmContext = LlmLiteRtCompiledModelExecutor.CreateContext(new RuntimeConfig { SamplerParams = config.SamplerParams, OutputHeads = config.NumOutputCandidates });
+        // CreateContextHandler loads the audio executor first; RegisterNewSession then checks both modalities.
+        if (config.AudioModalityEnabled) TryLoadingAudioExecutor();
+        var audioContext = CreateAudioContext(config);
+        if (config.VisionModalityEnabled) TryLoadingVisionExecutor();
+        Session session = config.EnableAudioSessionAdvanced ? new AudioSessionAdvanced(this, config) : new Session(this, config);
+        session.SavedContext = llmContext;
+        session.AudioContext = audioContext;
+        Register(session);
+        return session;
+    }
+
+    /// <summary>Port of <c>ResourceManager::TryLoadingAudioExecutor</c> (the port loads the executor with the engine).</summary>
+    private void TryLoadingAudioExecutor()
+    {
+        if (_audioExecutor is not null) return;
+        if (Settings.AudioBackend is null) throw LiteRtLmException.InvalidArgument("Audio options should not be null.");
+        throw LiteRtLmException.NotFound("tf_lite_audio_encoder_hw not found in the model.");
+    }
+
+    /// <summary>Port of <c>ResourceManager::TryLoadingVisionExecutor</c>.</summary>
+    private void TryLoadingVisionExecutor()
+    {
+        if (_visionExecutor is not null) return;
+        if (Settings.VisionBackend is null) throw LiteRtLmException.InvalidArgument("Vision options should not be null.");
+        throw LiteRtLmException.NotFound("tf_lite_vision_encoder not found in the model.");
+    }
+
+    /// <summary>The audio context of ResourceManager::CreateContextHandler: a new streaming state for a session with the
+    /// audio modality on a streaming encoder, none otherwise.</summary>
+    private AudioStreamingContext? CreateAudioContext(SessionConfig config)
+    {
+        if (!config.AudioModalityEnabled) return null;
+        var audio = AcquireAudioExecutor();
+        return audio.GetAudioExecutorProperties().IsStreamingModel ? audio.CreateNewContext() : null;
     }
 
     /// <summary>Port of <c>ResourceManager::AcquireExecutorWithContextHandler</c>: gives the executor to
@@ -323,9 +359,13 @@ public sealed class Engine : IDisposable
     {
         if (s.IsClosed) throw LiteRtLmException.FailedPrecondition("The session is closed.");
         if (ReferenceEquals(_activeSession, s)) return;
-        if (_activeSession is { IsClosed: false } previous) previous.SavedContext = _executor.CloneContext();
+        var previous = _activeSession is { IsClosed: false } p ? p : null;
+        if (previous is not null) previous.SavedContext = _executor.CloneContext();
         _executor.RestoreContext(s.SavedContext!);
         s.SavedContext = null;
+        // Save the outgoing audio context (the audio executor holds its live state), then restore the incoming one.
+        if (previous?.AudioContext is not null) previous.AudioContext = AcquireAudioExecutor().CloneContext();
+        if (s.AudioContext is { } audioContext) AcquireAudioExecutor().RestoreContext(audioContext.Clone());
         _activeSession = s;
     }
 
@@ -333,10 +373,35 @@ public sealed class Engine : IDisposable
     internal LlmLiteRtCompiledModelExecutor.LlmContext CloneContextOf(Session s) =>
         ReferenceEquals(_activeSession, s) ? _executor.CloneContext() : LlmLiteRtCompiledModelExecutor.CopyContext(s.SavedContext!);
 
+    /// <summary>The audio context of ResourceManager::CloneContextHandler: live from the audio executor when the session
+    /// is loaded, otherwise a copy of its stored one.</summary>
+    internal AudioStreamingContext? CloneAudioContextOf(Session s)
+    {
+        if (s.AudioContext is null) return null;
+        return ReferenceEquals(_activeSession, s) ? AcquireAudioExecutor().CloneContext() : s.AudioContext.Clone();
+    }
+
+    /// <summary>Registers a cloned session (RegisterNewSession).</summary>
+    internal void Register(Session s)
+    {
+        lock (_livingSessions) _livingSessions.Add(s);
+    }
+
+    /// <summary>ReleaseSession: drops the session's context; when it is the only session and has the audio modality,
+    /// the audio executor is reset so that a streaming encoder starts clean for the next use.</summary>
     internal void Release(Session s)
     {
-        if (ReferenceEquals(_activeSession, s)) _activeSession = null;
+        bool resetAudio, empty;
+        lock (_livingSessions)
+        {
+            resetAudio = _livingSessions.Count == 1 && _livingSessions.Contains(s) && s.Config.AudioModalityEnabled;
+            _livingSessions.Remove(s);
+            empty = _livingSessions.Count == 0;
+        }
+        if (resetAudio) _audioExecutor?.Reset();
+        if (ReferenceEquals(_activeSession, s) || empty) _activeSession = null;
         s.SavedContext = null;
+        s.AudioContext = null;
     }
 
     public void Dispose()
@@ -347,8 +412,8 @@ public sealed class Engine : IDisposable
     }
 }
 
-/// <summary>Port of <c>SessionAdvanced</c> for text input.</summary>
-public sealed class Session
+/// <summary>Port of <c>SessionAdvanced</c>.</summary>
+public class Session
 {
     private enum SessionState { Fresh, Prefilled, Decoded }
 
@@ -363,6 +428,12 @@ public sealed class Session
     /// <summary>The session's executor context while another session has the executor.</summary>
     internal LlmLiteRtCompiledModelExecutor.LlmContext? SavedContext { get; set; }
 
+    /// <summary>The session's audio context (the context handler's): the streaming encoder's state while another session
+    /// has the audio executor; null for sessions without the audio modality or with a static encoder.</summary>
+    internal AudioStreamingContext? AudioContext { get; set; }
+
+    internal Engine Engine => _engine;
+
     public bool IsClosed { get; private set; }
 
     /// <summary>Port of <c>SessionAdvanced::Clone</c> (AddCloneSessionTask): a new session on the same engine with a
@@ -371,15 +442,18 @@ public sealed class Session
     public Session Clone() => _engine.RunSerialized(() =>
     {
         if (IsClosed) throw LiteRtLmException.FailedPrecondition("The session is closed.");
-        var clone = new Session(_engine, Config)
-        {
-            SavedContext = _engine.CloneContextOf(this),
-            _state = _state,
-            _lastPrefillTokenId = _lastPrefillTokenId,
-            _randomState = _randomState.Clone(),
-        };
+        var clone = CreateClone();
+        clone.SavedContext = _engine.CloneContextOf(this);
+        clone.AudioContext = _engine.CloneAudioContextOf(this);
+        clone._state = _state;
+        clone._lastPrefillTokenId = _lastPrefillTokenId;
+        clone._randomState = _randomState.Clone();
+        _engine.Register(clone);
         return clone;
     });
+
+    /// <summary>A new session of this session's kind (CloneAsyncLocked).</summary>
+    private protected virtual Session CreateClone() => new(_engine, Config);
 
     /// <summary>Closes the session; its context is dropped.</summary>
     public void Close()
@@ -495,7 +569,18 @@ public sealed class Session
         // SessionAdvanced marks the session prefilled when it queues the task; the execution manager
         // (ProcessAndCombineContents) then encodes the media and fails a prefill without any token.
         _state = SessionState.Prefilled;
-        var inputs = _engine.ProcessAndCombineContents(preprocessed);
+        ExecutorInputs inputs;
+        try
+        {
+            inputs = _engine.ProcessAndCombineContents(preprocessed);
+        }
+        catch (LiteRtLmException e) when (e.Message == "No token IDs found in preprocessed_contents." && Config.AudioModalityEnabled &&
+                                          _engine.AcquireAudioExecutor().GetAudioExecutorProperties().IsStreamingModel)
+        {
+            // ThreadedExecutionManager: an audio chunk smaller than the streaming encoder's input is buffered for the next
+            // chunk; the empty prefill is skipped.
+            return;
+        }
         Tasks.Prefill(_engine.Executor, inputs);
         _lastPrefillTokenId = inputs.TokenIds[^1];
     }

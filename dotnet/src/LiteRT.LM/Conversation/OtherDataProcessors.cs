@@ -1,9 +1,9 @@
-// Port of runtime/conversation/model_data_processor/{function_gemma,qwen3,qwen4,lfm2,minicpm5}_data_processor.{h,cc},
+// Port of runtime/conversation/model_data_processor/{function_gemma,qwen3,lfm2,minicpm5}_data_processor.{h,cc},
 // their configs and the matching Create*DataProcessorConfig functions (model_data_processor_factory.cc,
-// model_data_processor_factory_common.cc), for text prompts.
+// model_data_processor_factory_common.cc), for text prompts (Qwen 4: Qwen4DataProcessor.cs).
 //
-// Port note: image / video prompts (ProcessMultimodalPrompt with the image preprocessor, Qwen 4's video expander and
-// temporal frames) and the LLGuidance tool-call constraints are not ported; media prompts fail with Unimplemented.
+// Port note: image prompts of LFM2 and the LLGuidance tool-call constraints are not ported; media prompts of these
+// processors fail with Unimplemented.
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Litert.Lm.Proto;
@@ -158,95 +158,6 @@ public sealed class Qwen3DataProcessor(Qwen3DataProcessorConfig config, JsonPref
             }
             default:
                 throw LiteRtLmException.InvalidArgument("Qwen3 or Qwen2.5 LlmModelType is required to create Qwen3DataProcessorConfig.");
-        }
-        return c;
-    }
-}
-
-/// <summary>Qwen4DataProcessorConfig (the text-relevant fields).</summary>
-public sealed class Qwen4DataProcessorConfig : DataProcessorConfig
-{
-    public string BoiToken { get; set; } = "";
-    public string EoiToken { get; set; } = "";
-    public int TemporalPatchSize { get; set; } = 1;
-    public ToolCallConfig? ToolCallConfig { get; set; }
-}
-
-/// <summary>Qwen4DataProcessor, text prompts; tool calls use the metadata's regex syntax.</summary>
-public sealed class Qwen4DataProcessor : ModelDataProcessor
-{
-    private static readonly Regex Delimiter = new(@"(<\|image_pad\|>|<image>|<start_of_image>|<\|vision_start\|><\|video_pad\|><\|vision_end\|>)",
-        RegexOptions.CultureInvariant);
-    private readonly Qwen4DataProcessorConfig _config;
-    private readonly JsonPreface? _preface;
-    private readonly Regex? _toolCallRe, _argumentRe;
-
-    private Qwen4DataProcessor(Qwen4DataProcessorConfig config, JsonPreface? preface, Regex? toolCallRe, Regex? argumentRe)
-    {
-        _config = config;
-        _preface = preface;
-        _toolCallRe = toolCallRe;
-        _argumentRe = argumentRe;
-    }
-
-    /// <summary>Qwen4DataProcessor::Create: only the regex tool-call syntax (or none) is accepted.</summary>
-    public static Qwen4DataProcessor Create(Qwen4DataProcessorConfig config, JsonPreface? preface)
-    {
-        Regex? toolCallRe = null, argumentRe = null;
-        if (config.ToolCallConfig is { } tcc)
-        {
-            GenericDataProcessor.ValidateToolCallConfig(tcc);
-            if (tcc.SyntaxConfigCase is not (ToolCallConfig.SyntaxConfigOneofCase.RegexSyntax or ToolCallConfig.SyntaxConfigOneofCase.None))
-                throw LiteRtLmException.InvalidArgument("Qwen4DataProcessor only supports regex_syntax.");
-            if (tcc.SyntaxConfigCase == ToolCallConfig.SyntaxConfigOneofCase.RegexSyntax)
-            {
-                toolCallRe = new Regex(tcc.RegexSyntax.ToolCallRegex, RegexOptions.CultureInvariant);
-                if (tcc.RegexSyntax.ArgumentRegex.Length > 0) argumentRe = new Regex(tcc.RegexSyntax.ArgumentRegex, RegexOptions.CultureInvariant);
-            }
-        }
-        return new Qwen4DataProcessor(config, preface, toolCallRe, argumentRe);
-    }
-
-    public override string CodeFenceStart => _config.ToolCallConfig?.FenceStart ?? "";
-    public override string CodeFenceEnd => _config.ToolCallConfig?.FenceEnd ?? "";
-
-    public override List<InputData> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
-        GemmaText.ProcessTextPrompt(renderedTemplatePrompt, messages, Delimiter);
-
-    public override JsonObject ToMessage(Responses responses, DataProcessorArguments args)
-    {
-        if (responses.Texts.Count == 0) throw LiteRtLmException.Internal("No response text found.");
-        string text = responses.Texts[0];
-        if (_config.ToolCallConfig is not { } tcc) return DataUtils.TextMessage(text);
-        var syntax = SyntaxType.Unknown;
-        var options = new ParserOptions { ReturnErrorOnParseFailure = ReturnErrorOnParseFailure };
-        if (tcc.SyntaxConfigCase == ToolCallConfig.SyntaxConfigOneofCase.RegexSyntax)
-        {
-            syntax = SyntaxType.Regex;
-            options.RegexOptions = new RegexParserOptions { ToolCallRegex = _toolCallRe, ArgumentRegex = _argumentRe };
-        }
-        return DataUtils.ResponseTextToMessage(text, _preface, tcc.FenceStart, tcc.FenceEnd, syntax, options);
-    }
-
-    /// <summary>CreateQwen4DataProcessorConfig.</summary>
-    public static Qwen4DataProcessorConfig CreateConfig(LlmModelType modelType, ToolCallConfig? toolCallConfig)
-    {
-        if (modelType.ModelTypeCase != LlmModelType.ModelTypeOneofCase.Qwen4)
-            throw LiteRtLmException.InvalidArgument("Qwen4 LlmModelType is required to create Qwen4DataProcessorConfig.");
-        var c = new Qwen4DataProcessorConfig();
-        if (toolCallConfig is not null)
-        {
-            GenericDataProcessor.ValidateToolCallConfig(toolCallConfig);
-            c.ToolCallConfig = toolCallConfig;
-        }
-        var q = modelType.Qwen4;
-        if (q.StartOfImageToken is not null) c.BoiToken = GemmaConfigUtil.GetTokenString(q.StartOfImageToken);
-        if (q.EndOfImageToken is not null) c.EoiToken = GemmaConfigUtil.GetTokenString(q.EndOfImageToken);
-        if (q.HasTemporalPatchSize)
-        {
-            if (q.TemporalPatchSize is not (1 or 2))
-                throw LiteRtLmException.InvalidArgument($"Unsupported Qwen4 temporal_patch_size: {q.TemporalPatchSize} (expected 1 or 2).");
-            c.TemporalPatchSize = q.TemporalPatchSize;
         }
         return c;
     }
