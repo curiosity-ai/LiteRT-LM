@@ -242,9 +242,15 @@ add discovered work. See `CLAUDE.md` for conventions.
       texts too) and streams a score per candidate. Ported: the async cases of session_advanced_test.cc
       (`SessionAdvancedTests`, cancellation without sleeps through a gated fake executor), CloneAsync cases on test_lm
       (`SessionCloneAsyncTests`; upstream has none)
+- [x] Conversation maps a prefill that ends in another state than kDone to upstream's errors: a turn fails with
+      `DependentTaskFailedError` ("Task failed with state: 7", port of `util/status_macros.h`'s payload-tagged Internal
+      error, here `DependentTaskFailedException`) or Cancelled and is removed from the history, an appended turn with
+      "Prefill failed with task state: …", a KV-cache refill as `GetRefillTerminalStatus`; the internal callback maps
+      kDependentTaskCancelled to Cancelled and kDependentTaskFailed to `DependentTaskFailedError` (it threw
+      FailedPrecondition). Tests: conversation_test's two `*DependentTaskFailedRemovesTurnFromHistory` cases on a
+      session whose earlier prefill failed
 - [ ] Conversation on the async session API (upstream's conversation.cc is callback based; the port's runs turns
-      synchronously and doesn't map DependentTaskFailed / Cancelled prefills to errors yet); executor stats in the
-      end-of-turn message
+      synchronously); executor stats in the end-of-turn message
 - [x] Ported `session_utils_test.cc` (`SessionUtilsTests`): `MaybeGetBosString`, `StringToProcessedInputText`,
       `ApplyPromptTemplates`, `PreprocessContents` moved from `Session` into `SessionUtils` (`Engine/SessionUtils.cs`,
       like upstream's free functions), `CalculateInputDataTokens` with an overload over the engine's getters for the

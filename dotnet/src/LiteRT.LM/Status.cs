@@ -34,7 +34,20 @@ public class LiteRtLmException(StatusCode code, string message, Exception? inner
     public static LiteRtLmException FailedPrecondition(string message) => new(StatusCode.FailedPrecondition, message);
     public static LiteRtLmException Unimplemented(string message) => new(StatusCode.Unimplemented, message);
     public static LiteRtLmException OutOfRange(string message) => new(StatusCode.OutOfRange, message);
+
+    /// <summary>Port of <c>DependentTaskFailedError</c> (util/status_macros.h): an Internal error that marks a task
+    /// skipped because a task it depends on failed (TaskState kDependentTaskFailed).</summary>
+    public static LiteRtLmException DependentTaskFailedError(string message) => new DependentTaskFailedException(message);
+
+    /// <summary>Port of <c>IsDependentTaskFailedError</c>.</summary>
+    public static bool IsDependentTaskFailedError(Exception? error) =>
+        error is DependentTaskFailedException { Code: StatusCode.Internal };
 }
+
+/// <summary>The error of <see cref="LiteRtLmException.DependentTaskFailedError"/>.</summary>
+/// <remarks>Port note: upstream tags an InternalError with the kDependentTaskFailedPayloadUrl payload; the port uses a
+/// subclass instead.</remarks>
+public sealed class DependentTaskFailedException(string message) : LiteRtLmException(StatusCode.Internal, message);
 
 /// <summary>Port of <c>absl::StatusOr&lt;T&gt;</c> for callbacks, where an error cannot be thrown to the caller: either a
 /// value or the exception that stands for the failed status (usually a <see cref="LiteRtLmException"/>).</summary>

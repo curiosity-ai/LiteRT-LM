@@ -793,14 +793,20 @@ public class Session
     /// <summary>Port of <c>RunPrefill</c>: prefills <paramref name="contents"/> (BOS and prompt templates applied) and
     /// waits until the session is done. An input that doesn't fit in the space left in the context window fails with
     /// ResourceExhausted and leaves the context unchanged; the session can still be used.</summary>
-    public void RunPrefill(IReadOnlyList<InputData> contents)
+    public void RunPrefill(IReadOnlyList<InputData> contents) => _ = RunPrefillAndGetFinalResponses(contents);
+
+    /// <summary>RunPrefill that returns the prefill's last response: an OK prefill can still end in a state other than
+    /// kDone, such as kDependentTaskFailed when an earlier task of the session failed.</summary>
+    /// <remarks>Port note: upstream's Conversation reads that state from RunPrefillAsync's callback; the port's
+    /// synchronous Conversation reads it from here.</remarks>
+    internal Responses RunPrefillAndGetFinalResponses(IReadOnlyList<InputData> contents)
     {
         StatusOr<Responses> status = new Responses(TaskState.Unknown);
         RunPrefillAsync(contents, r => status = r);
         // Waits on the session, whose timeout restarts on progress, rather than on the task, whose timeout is a total
         // deadline.
         WaitOrCancel();
-        _ = status.Value;
+        return status.Value;
     }
 
     /// <summary>RunPrefill of raw texts.</summary>

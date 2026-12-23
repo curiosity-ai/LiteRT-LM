@@ -179,10 +179,11 @@ internal sealed class InternalCallback
         switch (responses.TaskState)
         {
             case TaskState.Cancelled:
+            case TaskState.DependentTaskCancelled:
                 _cancelCallback?.Invoke();
                 throw new LiteRtLmException(StatusCode.Cancelled, "Task cancelled");
             case TaskState.DependentTaskFailed:
-                throw LiteRtLmException.FailedPrecondition($"Task failed with state: {(int)responses.TaskState}");
+                throw LiteRtLmException.DependentTaskFailedError($"Task failed with state: {(int)responses.TaskState}");
             case TaskState.Failed:
                 throw LiteRtLmException.Internal($"Task failed with state: {(int)responses.TaskState}");
             case TaskState.MaxNumTokensReached when _returnErrorOnMaxTokensReached:

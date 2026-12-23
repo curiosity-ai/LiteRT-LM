@@ -553,9 +553,10 @@ public sealed class Conversation
             {
                 try
                 {
-                    Prefill(sessionInputs);
+                    Prefill(sessionInputs, PrefillKind.AppendedTurn);
                 }
-                catch (LiteRtLmException e) when (e.Code == StatusCode.ResourceExhausted || e.Code == StatusCode.Cancelled)
+                catch (LiteRtLmException e) when (e.Code == StatusCode.ResourceExhausted || e.Code == StatusCode.Cancelled ||
+                                                  LiteRtLmException.IsDependentTaskFailedError(e))
                 {
                     RemoveTurnFromHistory();
                     throw;
@@ -579,7 +580,7 @@ public sealed class Conversation
                 return;
             }
             var refill = RewindAndGetInputDataVector(args);
-            if (refill.Count > 0) Prefill(refill);
+            if (refill.Count > 0) Prefill(refill, PrefillKind.Refill);
         }
 
         var internalCallback = new InternalCallback(_processor, processorArgs, Channels, callback, RemoveTurnFromHistory, CompleteMessage,
@@ -595,11 +596,13 @@ public sealed class Conversation
         {
             try
             {
-                Prefill(sessionInputs);
+                Prefill(sessionInputs, PrefillKind.Turn);
             }
-            catch (LiteRT.LM.Executor.ContextLimitReachedException)
+            catch (LiteRtLmException e) when (e is LiteRT.LM.Executor.ContextLimitReachedException || e.Code == StatusCode.Cancelled ||
+                                              LiteRtLmException.IsDependentTaskFailedError(e))
             {
-                // IsContextWindowFull: the input was not prefilled, so it is not part of the conversation. Other
+                // IsContextWindowFull and kDependentTaskFailed: the input was not prefilled, so it is not part of the
+                // conversation; a cancelled prefill removes it through the internal callback's cancel callback. Other
                 // prefill errors leave the message in the history, like upstream.
                 RemoveTurnFromHistory();
                 throw;
@@ -739,12 +742,38 @@ public sealed class Conversation
 
     /// <summary>The session's prefill; a prefill that follows a decode that filled the context is not run and reports
     /// the context window as full (IsContextWindowFull / ContextWindowFullError).</summary>
-    private void Prefill(List<InputData> inputs)
+    /// <remarks>A prefill that ends in another state than kDone fails like upstream's RunPrefillAsync callbacks in
+    /// SendMessageAsync: a turn (the internal callback) fails with Cancelled for kCancelled / kDependentTaskCancelled
+    /// and with DependentTaskFailedError for kDependentTaskFailed; an appended turn with "Prefill failed with task
+    /// state: …"; a refill of the KV cache as GetRefillTerminalStatus does. The callers remove the turn from the history
+    /// where upstream does.</remarks>
+    private void Prefill(List<InputData> inputs, PrefillKind kind)
     {
-        _session.RunPrefill(inputs);
+        var final = _session.RunPrefillAndGetFinalResponses(inputs);
         if (_session.MaxNumTokensReached)
             throw LiteRT.LM.Executor.ExecutorUtils.ContextLimitReachedError("Max number of tokens reached, the context window is full.");
+        var state = final.TaskState;
+        if (state == TaskState.Done || !TaskStates.IsTaskEndState(state)) return;
+        bool cancelled = state is TaskState.Cancelled or TaskState.DependentTaskCancelled;
+        switch (kind)
+        {
+            case PrefillKind.Turn:
+                if (cancelled) throw new LiteRtLmException(StatusCode.Cancelled, "Task cancelled");
+                if (state == TaskState.DependentTaskFailed)
+                    throw LiteRtLmException.DependentTaskFailedError($"Task failed with state: {(int)state}");
+                throw LiteRtLmException.Internal($"Task failed with state: {(int)state}");
+            case PrefillKind.AppendedTurn:
+                if (cancelled) throw new LiteRtLmException(StatusCode.Cancelled, "Task cancelled");
+                if (state == TaskState.DependentTaskFailed)
+                    throw LiteRtLmException.DependentTaskFailedError($"Prefill failed with task state: {state}");
+                throw LiteRtLmException.Internal($"Prefill failed with task state: {state}");
+            default:
+                if (cancelled) throw new LiteRtLmException(StatusCode.Cancelled, "KV-cache refill cancelled");
+                throw LiteRtLmException.Internal($"KV-cache refill failed with task state: {state}");
+        }
     }
+
+    private enum PrefillKind { Turn, AppendedTurn, Refill }
 
     private void SaveCheckpoint()
     {

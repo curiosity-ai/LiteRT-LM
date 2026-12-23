@@ -932,6 +932,67 @@ public class SessionAdvancedTests
         AssertStatus(callback.Status, StatusCode.Internal, "Decode failed");
     }
 
+    /// <summary>A conversation over a session whose prefills fail (upstream's conversation_test mocks the session's
+    /// RunPrefillAsync to report kDependentTaskFailed; here the first message's failed prefill makes the next message's
+    /// prefill a dependent of a failed task).</summary>
+    private LiteRT.LM.Conversation.Conversation CreateConversationWithFailingPrefill()
+    {
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        executor.SetPrefillStatus(LiteRtLmException.Internal("Prefill failed"));
+        var engine = Engine.Engine.CreateForTesting(_tokenizer, executor);
+        var sessionConfig = CreateSessionConfig();
+        sessionConfig.ApplyPromptTemplateInSession = false;
+        var conversation = LiteRT.LM.Conversation.Conversation.Create(engine, new LiteRT.LM.Conversation.ConversationConfig
+        {
+            SessionConfig = sessionConfig,
+            // Upstream's template and data processor (a Gemma 3 model type); the template renders single turns, which
+            // appending needs.
+            OverwriteProcessorConfig = new LiteRT.LM.Conversation.Gemma3DataProcessorConfig(),
+            OverwritePromptTemplate = new LiteRT.LM.Components.PromptTemplate(File.ReadAllText(
+                Path.Combine(TestData.Root, "runtime", "components", "testdata", "google-gemma-3n-e2b-it-tools-multi-prefill.jinja"))),
+            Preface = new LiteRT.LM.Conversation.JsonPreface
+            {
+                Messages = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject
+                    { ["role"] = "system", ["content"] = "You are a helpful assistant." }),
+            },
+        });
+        // An unexpected prefill error leaves the message in the history, like upstream.
+        var error = Assert.Throws<LiteRtLmException>(() => conversation.SendMessage(UserMessage("Message 1")));
+        AssertStatus(error, StatusCode.Internal, "Prefill failed");
+        Assert.False(LiteRtLmException.IsDependentTaskFailedError(error));
+        Assert.Single(conversation.History);
+        return conversation;
+    }
+
+    private static System.Text.Json.Nodes.JsonObject UserMessage(string content) => new() { ["role"] = "user", ["content"] = content };
+
+    [Fact]
+    public void ConversationPrefillDependentTaskFailedRemovesTurnFromHistory()
+    {
+        // conversation_test's ConversationTest.PrefillDependentTaskFailedRemovesTurnFromHistory: an earlier task of the
+        // session failed, so the prefill of this turn was skipped and the decode doesn't run.
+        var conversation = CreateConversationWithFailingPrefill();
+        var error = Assert.Throws<DependentTaskFailedException>(() => conversation.SendMessage(UserMessage("Message 2")));
+        Assert.Equal(StatusCode.Internal, error.Code);
+        Assert.True(LiteRtLmException.IsDependentTaskFailedError(error));
+        Assert.Equal("Task failed with state: 7", error.Message);
+        // The message was not prefilled, so it is not part of the conversation.
+        Assert.Single(conversation.History);
+        Assert.Equal("Message 1", (string?)conversation.History[0]["content"]);
+    }
+
+    [Fact]
+    public void ConversationAppendMessageDependentTaskFailedRemovesTurnFromHistory()
+    {
+        // conversation_test's AppendMessageTest.DependentTaskFailedRemovesTurnFromHistory.
+        var conversation = CreateConversationWithFailingPrefill();
+        var error = Assert.Throws<DependentTaskFailedException>(() =>
+            conversation.SendMessage(UserMessage("Message 2"), new LiteRT.LM.Conversation.OptionalArgs { HasPendingMessage = true }));
+        Assert.True(LiteRtLmException.IsDependentTaskFailedError(error));
+        Assert.Equal("Prefill failed with task state: DependentTaskFailed", error.Message);
+        Assert.Single(conversation.History);
+    }
+
     [Fact]
     public void AsyncCallbacksSeeEveryStateOnce()
     {
