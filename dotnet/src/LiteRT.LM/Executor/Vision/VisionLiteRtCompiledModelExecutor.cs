@@ -8,12 +8,22 @@ using LiteRT.LM.Schema;
 namespace LiteRT.LM.Executor.Vision;
 
 /// <summary>VisionExecutorSettings (CPU).</summary>
-public sealed class VisionExecutorSettings
+public sealed class VisionExecutorSettings : IExecutorSettingsBase
 {
     public Backend EncoderBackend { get; set; } = Backend.Cpu;
     public Backend AdapterBackend { get; set; } = Backend.Cpu;
     public IReadOnlyList<string> EncoderSelectedSignatures { get; set; } = [];
     public IReadOnlyList<string> AdapterSelectedSignatures { get; set; } = [];
+
+    /// <summary>ExecutorSettingsBase's backend: the encoder's.</summary>
+    Backend IExecutorSettingsBase.Backend => EncoderBackend;
+    public ActivationDataType? ActivationDataType { get; set; }
+    public bool EnableMixedPrecision { get; set; }
+    public bool Fp16Fp32Accum { get; set; }
+    public string CacheDir { get; set; } = "";
+
+    /// <summary>A copy (upstream copies the settings by value).</summary>
+    public VisionExecutorSettings Clone() => (VisionExecutorSettings)MemberwiseClone();
 }
 
 /// <summary>VisionExecutorProperties.</summary>
@@ -35,7 +45,7 @@ public sealed class ExecutorVisionData(TensorBuffer embeddings)
     public IReadOnlyList<VisionGridSize> VisionGridSizes { get; set; } = [];
 }
 
-public sealed class VisionLiteRtCompiledModelExecutor : IDisposable
+public sealed class VisionLiteRtCompiledModelExecutor : VisionExecutorBase
 {
     internal const string Features = "features";
     internal const string Images = "images";
@@ -141,13 +151,13 @@ public sealed class VisionLiteRtCompiledModelExecutor : IDisposable
     public VisionExecutorProperties GetVisionExecutorProperties() => _properties;
 
     /// <summary>GetExpectedInputDimension: the encoder input of the single-tensor Encode (empty for other encoders).</summary>
-    public IReadOnlyList<int> GetExpectedInputDimension() => _expectedInputDimension;
+    public override IReadOnlyList<int> GetExpectedInputDimension() => _expectedInputDimension;
 
     public IReadOnlyList<VisionEncoderVariant> GetSupportedVariants() =>
         GetVisionEncoderVariants(_encoder.Model, _settings.EncoderSelectedSignatures);
 
     /// <summary>Encode(input_image_tensor): runs the encoder (and the adapter) on signature 0.</summary>
-    public ExecutorVisionData Encode(TensorBuffer inputImage, CancellationToken cancellation = default)
+    public override ExecutorVisionData Encode(TensorBuffer inputImage, CancellationToken cancellation = default)
     {
         if (cancellation.IsCancellationRequested) throw new LiteRtLmException(StatusCode.Cancelled, "Vision encoding was cancelled.");
         var encoderInputs = _encoder.Inputs(0);
@@ -173,7 +183,7 @@ public sealed class VisionLiteRtCompiledModelExecutor : IDisposable
 
     /// <summary>Encode(input_maps): picks the encoder (and adapter) signature for the number of patches of
     /// <c>images</c>, feeds the named inputs, and returns the valid rows of the output.</summary>
-    public ExecutorVisionData Encode(IReadOnlyDictionary<string, TensorBuffer> inputMaps, CancellationToken cancellation = default)
+    public override ExecutorVisionData Encode(IReadOnlyDictionary<string, TensorBuffer> inputMaps, CancellationToken cancellation = default)
     {
         if (cancellation.IsCancellationRequested) throw new LiteRtLmException(StatusCode.Cancelled, "Vision encoding was cancelled.");
         if (!inputMaps.TryGetValue(Images, out var images)) throw LiteRtLmException.InvalidArgument($"{Images} is not found in the input maps.");
@@ -349,7 +359,7 @@ public sealed class VisionLiteRtCompiledModelExecutor : IDisposable
         if (cancellation.IsCancellationRequested) throw new LiteRtLmException(StatusCode.Cancelled, "Vision encoding was cancelled.");
     }
 
-    public void Dispose()
+    public override void Dispose()
     {
         _encoder.Dispose();
         _adapter?.Dispose();

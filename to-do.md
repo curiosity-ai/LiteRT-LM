@@ -87,8 +87,20 @@ add discovered work. See `CLAUDE.md` for conventions.
   `{% autoescape %}` blocks; `{% include %}` / `{% import %}` (a single template has nothing to load). No template in
   the repository uses them.
 - [ ] Noop prompt template (`prompt_template_noop.cc`, builds without Rust)
-- [ ] `ModelResources` (litert_lm, task, hf_dir, streaming)
-- [ ] `EmbeddingLookup` (text embeddings from a TFLite embedder section)
+- [x] `ModelResources` (`Components/ModelResources*.cs`: the base class with the model type wire strings, litert_lm,
+      task, hf_dir with `ModelResourcesRegistry`, streaming) over the ported `LitertLmLoader`,
+      `ModelAssetBundleResources` (zip central directory read by the port), `ModelAssets`, `ScopedFile` /
+      `MemoryMappedFile`, `DataStream` and `FileFormatUtil` (`Util/`), and `BuildLiteRtCompiledModelResources`. The
+      engine loads its model through them (the registry first, then .litertlm / .task; .task bundles now run in the
+      engine), owns them and disposes the models. Ported tests: model_resources_test, model_resources_litert_lm_test
+      (not GetTFLiteModelDoesNotCreateEnvironment: LiteRT's log interception), model_resources_streaming_test,
+      model_resources_hf_dir_test, litert_lm_loader_test (the log check becomes a check of the NotFound message),
+      file_format_util_test. Port notes: .litertlm models are always file-backed in the engine (the LiteRT port's
+      buffer-backed models copy); streaming's GetTFLiteModel test model has an empty subgraph (the LiteRT port's Model
+      needs one); a file without LlmMetadata still runs with defaults. A real-model check (`RealModelResourcesLitertLm`,
+      gated on `LITERT_LM_REAL_MODELS_DIR`) loads Qwen3 0.6B's resources mapped and file-backed
+- [x] `EmbeddingLookup` (text embeddings from a TFLite embedder section): see `EmbeddingLookupText` /
+      `EmbeddingLookupManager` under Phase 4
 - [x] Constrained decoding (llguidance): see "LLGuidance (pure C#)" stage 3
 - [ ] LoRA manager — later
 
@@ -167,8 +179,8 @@ add discovered work. See `CLAUDE.md` for conventions.
       embedding lookup tests are ported and pass (the windowed cast embedders are rebuilt by
       `tools/golden/make_windowed_cast_embedder_models.py`); the 3 others need external weight scoped files / in-memory
       weight maps, which the LiteRT port's Options do not have
-- [ ] `input_embeddings` prefill in the LLM executor, the embedding engine; LoRA loading (`LoraManager`); external
-      weight scoped files and in-memory weight maps in the LiteRT Options
+- [ ] `input_embeddings` prefill in the LLM executor; LoRA loading (`LoraManager`); external weight scoped files and
+      in-memory weight maps in the LiteRT Options (the embedding engine: see Phase 5)
 
 ## Phase 5 — engine, session, conversation
 
@@ -448,7 +460,24 @@ add discovered work. See `CLAUDE.md` for conventions.
       - [x] Gemma 4's `merge_patches` (12B) and `skip_mel_spectrogram_extraction` paths against the engine: test model
             `tests/golden/multimodal_gemma4_merged` (merged 3x3 patch rows, 640-sample PCM audio frames; variant
             `gemma4_merged` of the generators), 26 cases match bit for bit (executor runs included)
-- [ ] Embedding engine
+- [x] Embedding engine (`Engine/EmbeddingEngine.cs`: `EmbeddingEngineImpl`, `EmbeddingOptions`, `EmbeddingResponse`,
+      `SpecialTokens`; `Engine/EmbeddingEngineSettings.cs`; `Executor/Embedding/`: `EmbeddingExecutorSettings`,
+      `EmbeddingExecutorBase`, `EmbeddingLiteRtCompiledModelExecutor` with batched text encoder signatures, input
+      overflow truncate / chunk-and-average, cancellable `ComputeEmbeddingFromInputEmbeddings`, profiling, and the
+      executor utils; `Executor/ExecutorSettingsBase.cs`). Special tokens (BOS / EOS, image / audio boundaries, end of
+      vision / audio submodels), raw image (patchify) and audio preprocessing, lazy multimodal encoders with unload,
+      text / vision signature selection by input length / vision tokens, output size and L2 normalization, batches in
+      windows of 64 text requests. New interfaces for fakes: `VisionExecutorBase`, `AudioExecutorBase`,
+      `ImagePreprocessor`. Ported tests: embedding_engine_settings_test (all), embedding_executor_settings_test (not the
+      NPU / scoped cache file cases), embedding_litert_compiled_model_executor_utils_test (all),
+      embedding_litert_compiled_model_executor_test (all but the Apple NPU case; 2 skipped: the LiteRT port's
+      CompiledModel allocates every signature at creation, so broken batched signatures fail the compilation), and 105
+      of embedding_engine_impl_test's 117 cases (all but the 12 CreateStreamingWeights ones). Not ported:
+      CreateStreamingWeights (needs LitertLmStreamingLoader), the external-weights model (TFLiteWeights sections are not
+      loadable by the LiteRT port); the EmbeddingGemma v2 golden JSONs are used by no test in the repository and need
+      the real model. Port notes: upstream's LITERT_ASSIGN_OR_RETURN status code conversion is reproduced
+      (`LiteRtStatusMacros`); the C# Model reports static shapes, so the text encoder's shape signatures come from the
+      compiled model; the engine owns the resources and environment it is given, like upstream
 
 ## Real model check (2026-12-23)
 
