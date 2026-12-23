@@ -119,7 +119,8 @@ add discovered work. See `CLAUDE.md` for conventions.
       `tests/golden/session/test_lm_dynamic.json` (first decoded token of greedy / sampled decodes, text scoring) match.
       Not ported: dynamism from `ExecutorMetadata` (no executor metadata in the port), external weights
 - [ ] Executor: LoRA, local (sliding-window / ring-buffer) masks from `ExecutorMetadata`, several output heads
-- [ ] `CompiledModel.Run(name map)` allocates per call (LINQ); add a cached binding path for the decode loop
+- [x] `CompiledModel.Run(name map)` allocated per call (LINQ): fixed in LiteRT (positional and name-keyed Run are
+      allocation-free once warm, `CompiledModelTests.WarmRunDoesNotAllocate`); packages repacked 2026-12-23
 - [ ] Magic-number configs helper, model signature utils
 - [ ] `FakeLlmExecutor` (used by engine/session tests)
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
