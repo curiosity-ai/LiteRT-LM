@@ -219,5 +219,18 @@ public sealed class ThinkingBudgetConstraint(IConstraint? userConstraint, int bu
             baseMask.Apply(logits);
             logits[extraTokenId] = saved;
         }
+
+        public override void Apply(Span<Half> logits)
+        {
+            if (baseMask is null) return;
+            if (extraTokenId < 0 || extraTokenId >= logits.Length)
+            {
+                baseMask.Apply(logits);
+                return;
+            }
+            Half saved = logits[extraTokenId];
+            baseMask.Apply(logits);
+            logits[extraTokenId] = saved;
+        }
     }
 }

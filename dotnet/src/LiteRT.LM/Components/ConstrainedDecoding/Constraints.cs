@@ -6,12 +6,32 @@
 // applies the masks on the host, as here. The LLGuidance constraints are in LlgConstraint.cs, the thinking budget
 // constraint in ThinkingBudgetConstraint.cs.
 
+using LiteRT;
+
 namespace LiteRT.LM.Components.ConstrainedDecoding;
+
+/// <summary>MaskType: the concrete type tag of a <see cref="LogitMask"/>.</summary>
+public enum MaskType
+{
+    Bitmap,
+    Sparse,
+    Composite,
+    Custom,
+}
 
 /// <summary>LogitMask: an in-place transformation of one candidate's logits.</summary>
 public abstract class LogitMask
 {
+    /// <summary>GetType: the concrete type tag of this mask.</summary>
+    /// <remarks>Port note: a property named <c>Type</c>; <c>GetType()</c> would hide <see cref="object.GetType"/>.</remarks>
+    public virtual MaskType Type => MaskType.Custom;
+
+    /// <summary>Applies the mask in place to float logits.</summary>
     public abstract void Apply(Span<float> logits);
+
+    /// <summary>Applies the mask in place to half-precision logits (masked-out logits become
+    /// <see cref="Half.MinValue"/>, tflite::half::min()).</summary>
+    public abstract void Apply(Span<Half> logits);
 }
 
 /// <summary>BitmapLogitMask: allowed tokens as a bitmap; disallowed logits (and those past the vocabulary) become -inf.</summary>
@@ -20,11 +40,38 @@ public sealed class BitmapLogitMask : LogitMask
     public int VocabSize { get; }
     public ulong[] Words { get; }
 
+    public override MaskType Type => MaskType.Bitmap;
+
     public BitmapLogitMask(int vocabSize, ulong[] words)
     {
         VocabSize = vocabSize;
-        int required = vocabSize > 0 ? (vocabSize + 63) / 64 : 0;
+        int required = NumWords(vocabSize);
         Words = words.Length >= required ? words : [.. words, .. new ulong[required - words.Length]];
+    }
+
+    /// <summary>From 32-bit words (e.g. an LLGuidance mask).</summary>
+    public BitmapLogitMask(int vocabSize, ReadOnlySpan<uint> wordsU32)
+    {
+        VocabSize = vocabSize;
+        int required = NumWords(vocabSize);
+        Words = new ulong[required];
+        for (int i = 0; i < wordsU32.Length; i++)
+        {
+            int u64 = i / 2;
+            if (u64 >= required) break;
+            Words[u64] |= i % 2 == 0 ? wordsU32[i] : (ulong)wordsU32[i] << 32;
+        }
+    }
+
+    /// <summary>From one flag per token (upstream's std::vector&lt;bool&gt; and absl::Span&lt;const bool&gt;
+    /// constructors).</summary>
+    public BitmapLogitMask(int vocabSize, ReadOnlySpan<bool> allowedMask)
+    {
+        VocabSize = vocabSize;
+        Words = new ulong[NumWords(vocabSize)];
+        int limit = Math.Min(vocabSize, allowedMask.Length);
+        for (int i = 0; i < limit; i++)
+            if (allowedMask[i]) Words[i / 64] |= 1UL << (i % 64);
     }
 
     private static int NumWords(int vocabSize) => vocabSize > 0 ? (vocabSize + 63) / 64 : 0;
@@ -66,14 +113,21 @@ public sealed class BitmapLogitMask : LogitMask
         return w < Words.Length && (Words[w] & (1UL << (tokenId % 64))) != 0;
     }
 
-    public override void Apply(Span<float> logits) => ApplyWords(Words, VocabSize, logits);
+    public override void Apply(Span<float> logits) => ApplyWords(Words, VocabSize, logits, float.NegativeInfinity);
 
-    /// <summary>ApplyBitmapImpl: disallowed logits (and those past the vocabulary) become -inf.</summary>
+    public override void Apply(Span<Half> logits) => ApplyWords(Words, VocabSize, logits, Half.MinValue);
+
+    /// <summary>ApplyBitmapImpl: disallowed logits (and those past the vocabulary) become <paramref name="minVal"/>
+    /// (-inf for float, tflite::half::min() for half).</summary>
     /// <remarks>Port note: words without any allowed token are filled at once and only the zero bits of the others
     /// are visited (upstream tests every bit); the result is the same.</remarks>
-    internal static void ApplyWords(ReadOnlySpan<ulong> words, int vocabSize, Span<float> logits)
+    internal static void ApplyWords(ReadOnlySpan<ulong> words, int vocabSize, Span<float> logits) =>
+        ApplyWords(words, vocabSize, logits, float.NegativeInfinity);
+
+    internal static void ApplyWords<T>(ReadOnlySpan<ulong> words, int vocabSize, Span<T> logits, T minVal)
     {
-        int limit = Math.Min(logits.Length, vocabSize);
+        // A negative vocabulary size disallows everything (upstream sweeps from max(vocab_size, 0)).
+        int limit = Math.Max(0, Math.Min(logits.Length, vocabSize));
         int fullWords = Math.Min(words.Length, limit / 64);
         int w = 0;
         while (w < fullWords)
@@ -89,7 +143,7 @@ public sealed class BitmapLogitMask : LogitMask
                 // A run of words without any allowed token is filled at once.
                 int end = w + 1;
                 while (end < fullWords && words[end] == 0) end++;
-                logits.Slice(w * 64, (end - w) * 64).Fill(float.NegativeInfinity);
+                logits.Slice(w * 64, (end - w) * 64).Fill(minVal);
                 w = end;
                 continue;
             }
@@ -97,7 +151,7 @@ public sealed class BitmapLogitMask : LogitMask
             int baseToken = w * 64;
             while (disallowed != 0)
             {
-                logits[baseToken + System.Numerics.BitOperations.TrailingZeroCount(disallowed)] = float.NegativeInfinity;
+                logits[baseToken + System.Numerics.BitOperations.TrailingZeroCount(disallowed)] = minVal;
                 disallowed &= disallowed - 1;
             }
             w++;
@@ -110,13 +164,13 @@ public sealed class BitmapLogitMask : LogitMask
             ulong disallowed = ~words[w] & ((1UL << count) - 1);
             while (disallowed != 0)
             {
-                logits[baseToken + System.Numerics.BitOperations.TrailingZeroCount(disallowed)] = float.NegativeInfinity;
+                logits[baseToken + System.Numerics.BitOperations.TrailingZeroCount(disallowed)] = minVal;
                 disallowed &= disallowed - 1;
             }
         }
         // Tokens past the words (a short bitmap) and past the vocabulary are disallowed.
         int covered = Math.Min(limit, words.Length * 64);
-        if (covered < logits.Length) logits[covered..].Fill(float.NegativeInfinity);
+        if (covered < logits.Length) logits[covered..].Fill(minVal);
     }
 }
 
@@ -125,9 +179,26 @@ public class SparseLogitMask(IReadOnlyList<SparseLogitMask.Entry> entries) : Log
 {
     /// <summary>logit' = logit * weight + bias, or with <see cref="SignDependentWeight"/> logit / weight + bias for
     /// logits that are not positive.</summary>
-    public readonly record struct Entry(int TokenId, float Weight, float Bias, bool SignDependentWeight = false);
+    public readonly record struct Entry(int TokenId, float Weight = 1.0f, float Bias = 0.0f, bool SignDependentWeight = false);
 
     public IReadOnlyList<Entry> Entries { get; } = entries;
+
+    public override MaskType Type => MaskType.Sparse;
+
+    /// <summary>CreateBiases: weight 1, the given bias per token.</summary>
+    public static SparseLogitMask CreateBiases(IEnumerable<(int TokenId, float Bias)> tokenBiases) =>
+        new([.. tokenBiases.Select(b => new Entry(b.TokenId, 1.0f, b.Bias))]);
+
+    /// <summary>CreateWeights: bias 0, the given weight per token.</summary>
+    public static SparseLogitMask CreateWeights(IEnumerable<(int TokenId, float Weight)> tokenWeights) =>
+        new([.. tokenWeights.Select(w => new Entry(w.TokenId, w.Weight, 0.0f))]);
+
+    private static float Update(in Entry e, float val)
+    {
+        if (e.SignDependentWeight)
+            return val > 0.0f ? val * e.Weight + e.Bias : (e.Weight != 0.0f ? val / e.Weight : val) + e.Bias;
+        return val * e.Weight + e.Bias;
+    }
 
     /// <summary>ApplySparseImpl: masked-out (-inf or lowest) logits stay as they are.</summary>
     public override void Apply(Span<float> logits)
@@ -137,11 +208,21 @@ public class SparseLogitMask(IReadOnlyList<SparseLogitMask.Entry> entries) : Log
             if (e.TokenId < 0 || e.TokenId >= logits.Length) continue;
             float val = logits[e.TokenId];
             if (float.IsNegativeInfinity(val) || val <= float.MinValue) continue;
-            if (e.SignDependentWeight)
-                val = val > 0.0f ? val * e.Weight + e.Bias : (e.Weight != 0.0f ? val / e.Weight : val) + e.Bias;
-            else
-                val = val * e.Weight + e.Bias;
-            logits[e.TokenId] = val;
+            logits[e.TokenId] = Update(e, val);
+        }
+    }
+
+    /// <summary>ApplySparseImpl for half logits: the update runs in float; half::min() and -inf stay as they
+    /// are.</summary>
+    public override void Apply(Span<Half> logits)
+    {
+        foreach (var e in Entries)
+        {
+            if (e.TokenId < 0 || e.TokenId >= logits.Length) continue;
+            Half h = logits[e.TokenId];
+            float val = (float)h;
+            if (h == Half.MinValue || float.IsNegativeInfinity(val)) continue;
+            logits[e.TokenId] = (Half)Update(e, val);
         }
     }
 }
@@ -151,24 +232,53 @@ public sealed class CompositeLogitMask : LogitMask
 {
     private readonly List<LogitMask> _masks = [];
 
-    public void AddMask(LogitMask mask) => _masks.Add(mask);
+    public CompositeLogitMask()
+    {
+    }
+
+    public CompositeLogitMask(IEnumerable<LogitMask> masks) => _masks.AddRange(masks);
+
+    public override MaskType Type => MaskType.Composite;
+
+    /// <summary>AddMask: null masks are ignored.</summary>
+    public void AddMask(LogitMask? mask)
+    {
+        if (mask is not null) _masks.Add(mask);
+    }
 
     /// <summary>The masks, in the order they were added.</summary>
     public IReadOnlyList<LogitMask> Masks => _masks;
 
+    /// <summary>size().</summary>
+    public int Count => _masks.Count;
+
+    /// <summary>empty().</summary>
+    public bool IsEmpty => _masks.Count == 0;
+
     /// <summary>ApplyCompositeImpl: the bitmaps (fused upstream: a token is allowed when every bitmap allows it, up to the
     /// smallest vocabulary), then the other masks, then the sparse masks.</summary>
     /// <remarks>Port note: the bitmaps are applied one after the other instead of fused into a new bitmap (no
-    /// allocation per step); -inf is idempotent, so the logits are the same.</remarks>
+    /// allocation per step); the masked-out value is idempotent, so the logits are the same.</remarks>
     public override void Apply(Span<float> logits)
     {
         if (_masks.Count == 0) return;
         foreach (var m in _masks)
-            if (m is BitmapLogitMask b) b.Apply(logits);
+            if (m.Type == MaskType.Bitmap) m.Apply(logits);
         foreach (var m in _masks)
-            if (m is not BitmapLogitMask and not SparseLogitMask) m.Apply(logits);
+            if (m.Type is not MaskType.Bitmap and not MaskType.Sparse) m.Apply(logits);
         foreach (var m in _masks)
-            if (m is SparseLogitMask sp) sp.Apply(logits);
+            if (m.Type == MaskType.Sparse) m.Apply(logits);
+    }
+
+    public override void Apply(Span<Half> logits)
+    {
+        if (_masks.Count == 0) return;
+        foreach (var m in _masks)
+            if (m.Type == MaskType.Bitmap) m.Apply(logits);
+        foreach (var m in _masks)
+            if (m.Type is not MaskType.Bitmap and not MaskType.Sparse) m.Apply(logits);
+        foreach (var m in _masks)
+            if (m.Type == MaskType.Sparse) m.Apply(logits);
     }
 }
 
@@ -467,13 +577,51 @@ public sealed class SuppressTokensConstraint : IConstraint
 /// <summary>CompositeConstraint: all sub-constraints at once; it ends when any of them ends.</summary>
 public sealed class CompositeConstraint : IConstraint
 {
+    /// <summary>CompositeState: the states of the sub-constraints, in order.</summary>
+    public sealed class CompositeState
+    {
+        public CompositeState()
+        {
+        }
+
+        public CompositeState(List<object?> subStates) => SubStates = subStates;
+
+        public List<object?> SubStates { get; } = [];
+    }
+
     private readonly List<IConstraint> _constraints = [];
 
+    private CompositeConstraint(int vocabSize) => VocabularySize = vocabSize;
+
     public int VocabularySize { get; private set; }
+
+    /// <summary>Create(vocab_size): an empty composite; a vocabulary size of 0 is inferred from the first
+    /// sub-constraint.</summary>
+    public static CompositeConstraint Create(int vocabSize = 0) =>
+        vocabSize < 0
+            ? throw LiteRtLmException.InvalidArgument($"Vocabulary size cannot be negative: {vocabSize}")
+            : new CompositeConstraint(vocabSize);
+
+    /// <summary>Create(constraints): checks that every constraint is non-null and that the vocabulary sizes agree.</summary>
+    public static CompositeConstraint Create(IEnumerable<IConstraint?> constraints)
+    {
+        var composite = new CompositeConstraint(0);
+        foreach (var constraint in constraints) composite.AddConstraint(constraint);
+        return composite;
+    }
+
+    /// <summary>The sub-constraints.</summary>
+    public IReadOnlyList<IConstraint> Constraints => _constraints;
+
+    /// <summary>size().</summary>
+    public int Count => _constraints.Count;
+
+    /// <summary>empty().</summary>
     public bool IsEmpty => _constraints.Count == 0;
 
-    public void AddConstraint(IConstraint constraint)
+    public void AddConstraint(IConstraint? constraint)
     {
+        if (constraint is null) throw LiteRtLmException.InvalidArgument("Constraint cannot be null.");
         if (VocabularySize <= 0) VocabularySize = constraint.VocabularySize;
         else if (constraint.VocabularySize != VocabularySize)
             throw LiteRtLmException.InvalidArgument(
@@ -481,34 +629,110 @@ public sealed class CompositeConstraint : IConstraint
         _constraints.Add(constraint);
     }
 
-    public object Start() => _constraints.Select(c => c.Start()).ToArray();
+    /// <summary>AddUnownedConstraint.</summary>
+    /// <remarks>Port note: references carry no ownership in .NET, so this is <see cref="AddConstraint"/> (upstream wraps
+    /// the pointer in a forwarding UnownedConstraint).</remarks>
+    public void AddUnownedConstraint(IConstraint? constraint)
+    {
+        if (constraint is null) throw LiteRtLmException.InvalidArgument("Constraint cannot be null.");
+        AddConstraint(constraint);
+    }
+
+    public object Start()
+    {
+        var subStates = new List<object?>(_constraints.Count);
+        foreach (var c in _constraints) subStates.Add(c.Start());
+        return new CompositeState(subStates);
+    }
 
     public bool IsEnded(object state)
     {
-        var states = (object[])state;
+        var subStates = ((CompositeState)state).SubStates;
         for (int i = 0; i < _constraints.Count; i++)
-            if (_constraints[i].IsEnded(states[i])) return true;
+            if (i < subStates.Count && subStates[i] is { } s && _constraints[i].IsEnded(s)) return true;
         return false;
+    }
+
+    private List<object?> CheckedSubStates(object state)
+    {
+        var subStates = ((CompositeState)state).SubStates;
+        if (subStates.Count != _constraints.Count)
+            throw LiteRtLmException.InvalidArgument("CompositeState sub-states size does not match constraints count.");
+        return subStates;
     }
 
     public object ComputeNext(object state, int token)
     {
         if (VocabularySize > 0 && (token < 0 || token >= VocabularySize)) throw LiteRtLmException.InvalidArgument("Invalid token id.");
-        var states = (object[])state;
-        return _constraints.Select((c, i) => c.ComputeNext(states[i], token)).ToArray();
+        var subStates = CheckedSubStates(state);
+        var next = new List<object?>(_constraints.Count);
+        for (int i = 0; i < _constraints.Count; i++)
+            next.Add(_constraints[i].ComputeNext(subStates[i] ?? throw LiteRtLmException.InvalidArgument("Encountered null sub-state."), token));
+        return new CompositeState(next);
     }
 
     public LogitMask? ComputeMask(object state)
     {
-        var states = (object[])state;
+        var subStates = CheckedSubStates(state);
         var mask = new CompositeLogitMask();
         for (int i = 0; i < _constraints.Count; i++)
-            if (_constraints[i].ComputeMask(states[i]) is { } m) mask.AddMask(m);
+            mask.AddMask(_constraints[i].ComputeMask(subStates[i] ?? throw LiteRtLmException.InvalidArgument("Encountered null sub-state.")));
         return mask;
+    }
+
+    /// <summary>ComputeBitmap: the AND of the sub-constraints' bitmaps; a sub-constraint without ComputeBitmap
+    /// (Unimplemented) contributes its mask, which must be a bitmap (LogitMaskToBitmap).</summary>
+    public IBitmap? ComputeBitmap(object state)
+    {
+        if (_constraints.Count == 0) return new AllAllowedBitmap();
+        var subStates = CheckedSubStates(state);
+        var bitmaps = new List<IBitmap>(_constraints.Count);
+        for (int i = 0; i < _constraints.Count; i++)
+        {
+            var subState = subStates[i] ?? throw LiteRtLmException.InvalidArgument("Encountered null sub-state.");
+            IBitmap? bitmap;
+            try
+            {
+                bitmap = _constraints[i].ComputeBitmap(subState);
+            }
+            catch (LiteRtLmException e) when (e.Code == StatusCode.Unimplemented)
+            {
+                bitmap = LogitMaskToBitmap(_constraints[i].ComputeMask(subState));
+            }
+            if (bitmap is not null) bitmaps.Add(bitmap);
+        }
+        return new CompositeBitmap(bitmaps);
+    }
+
+    /// <summary>LogitMaskToBitmap: null is all-allowed, a bitmap mask is wrapped, any other mask is an error.</summary>
+    private static IBitmap LogitMaskToBitmap(LogitMask? mask) => mask switch
+    {
+        null => new AllAllowedBitmap(),
+        BitmapLogitMask { Type: MaskType.Bitmap } bitmap => new BitmapLogitMaskWrapper(bitmap),
+        _ => throw LiteRtLmException.InvalidArgument("Cannot convert non-bitmap LogitMask to Bitmap."),
+    };
+
+    /// <summary>CompositeBitmap: a token is allowed when every bitmap allows it.</summary>
+    private sealed class CompositeBitmap(List<IBitmap> bitmaps) : IBitmap
+    {
+        public bool Get(int index)
+        {
+            foreach (var b in bitmaps)
+                if (!b.Get(index)) return false;
+            return true;
+        }
+    }
+
+    /// <summary>BitmapLogitMaskWrapper.</summary>
+    private sealed class BitmapLogitMaskWrapper(BitmapLogitMask mask) : IBitmap
+    {
+        public bool Get(int index) => mask.IsAllowed(index);
     }
 }
 
 /// <summary>ConstrainedDecoder: one constraint state per output candidate, applied to [batch, 1, vocab] logits.</summary>
+/// <remarks>Port note: only the host path of LiteRtLogitMaskRunner is ported, so the constructor (and
+/// <see cref="CreateForHost"/>) stands for both Create and CreateForHost.</remarks>
 public sealed class ConstrainedDecoder
 {
     private readonly IConstraint _constraint;
@@ -516,25 +740,69 @@ public sealed class ConstrainedDecoder
 
     public ConstrainedDecoder(IConstraint constraint, int batchSize)
     {
+        if (constraint is null) throw LiteRtLmException.Internal("Constraint must not be null.");
         if (batchSize <= 0) throw LiteRtLmException.Internal("Batch size must be positive.");
         _constraint = constraint;
         _states = [.. Enumerable.Range(0, batchSize).Select(_ => constraint.Start())];
     }
 
+    /// <summary>CreateForHost: a decoder that masks logits on the host.</summary>
+    public static ConstrainedDecoder CreateForHost(IConstraint constraint, int batchSize = 1) => new(constraint, batchSize);
+
+    /// <summary>ProcessLogits(TensorBuffer): masks [batch_size, 1, vocab_size] float32 or float16 logits in place
+    /// (LiteRtLogitMaskRunner::ApplySlices' host-memory path).</summary>
+    public void ProcessLogits(TensorBuffer logits)
+    {
+        var type = logits.TensorType;
+        var dims = type.Layout.Dimensions;
+        if (dims.Length != 3) throw LiteRtLmException.Internal("Only support logits with dimensions [batch_size, 1, vocab_size].");
+        if (dims[1] != 1) throw LiteRtLmException.Internal("Only support sequence length 1.");
+        CheckBatchSize(dims[0]);
+        switch (type.ElementType)
+        {
+            case ElementType.Float32: ProcessLogits(logits.AsSpan<float>(), dims[0], dims[2]); break;
+            case ElementType.Float16: ProcessLogits(logits.AsSpan<Half>(), dims[0], dims[2]); break;
+            default: throw LiteRtLmException.Internal("Unsupported logits element type.");
+        }
+    }
+
     /// <summary>ProcessLogits (ApplyMasksToSpan on host memory).</summary>
     public void ProcessLogits(Span<float> logits, int batchSize, int vocabSize)
     {
-        if (batchSize != _states.Length)
-            throw LiteRtLmException.Internal($"Batch size [{batchSize}] does not match the expected batch size [{_states.Length}].");
+        CheckBatchSize(batchSize);
+        CheckSpanSize(logits.Length, vocabSize);
         for (int b = 0; b < batchSize; b++)
             _constraint.ComputeMask(_states[b])?.Apply(logits.Slice(b * vocabSize, vocabSize));
     }
 
+    /// <summary>ProcessLogits (ApplyMasksToSpan on host memory) for half logits.</summary>
+    public void ProcessLogits(Span<Half> logits, int batchSize, int vocabSize)
+    {
+        CheckBatchSize(batchSize);
+        CheckSpanSize(logits.Length, vocabSize);
+        for (int b = 0; b < batchSize; b++)
+            _constraint.ComputeMask(_states[b])?.Apply(logits.Slice(b * vocabSize, vocabSize));
+    }
+
+    private void CheckBatchSize(int batchSize)
+    {
+        if (batchSize != _states.Length)
+            throw LiteRtLmException.Internal($"Batch size [{batchSize}] does not match the expected batch size [{_states.Length}].");
+    }
+
+    private void CheckSpanSize(int length, int vocabSize)
+    {
+        if (length < _states.Length * vocabSize)
+            throw LiteRtLmException.Internal($"Check failed: span.size() >= masks.size() * vocab_size ({length} vs. {_states.Length * vocabSize})");
+    }
+
+    /// <summary>UpdateState(TensorBuffer): the int32 token ids of a [batch_size, 1] buffer.</summary>
+    public void UpdateState(TensorBuffer nextTokenIds) => UpdateState(nextTokenIds.AsSpan<int>());
+
     /// <summary>UpdateState with AdvanceConstraintState: a constraint that ends starts over.</summary>
     public void UpdateState(ReadOnlySpan<int> nextTokenIds)
     {
-        if (nextTokenIds.Length != _states.Length)
-            throw LiteRtLmException.Internal($"Batch size [{nextTokenIds.Length}] does not match the expected batch size [{_states.Length}].");
+        CheckBatchSize(nextTokenIds.Length);
         for (int i = 0; i < _states.Length; i++) _states[i] = AdvanceConstraintState(_constraint, _states[i], nextTokenIds[i]);
     }
 

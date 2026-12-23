@@ -1,7 +1,7 @@
 // Ports of runtime/components/constrained_decoding/: suppress_tokens_config_test.cc, no_repeat_ngram_config_test.cc,
 // repetition_penalty_config_test.cc and suppress_tokens_constraint_test.cc.
 //
-// Port note: the port's logit masks work on float logits only, so the tflite::half variants are not ported.
+// The TEST_P cases run with float and half (tflite::half = System.Half) logits, like upstream's kFloat / kHalf.
 using LiteRT.LM.Components.ConstrainedDecoding;
 using Xunit;
 
@@ -102,8 +102,9 @@ public sealed class DecodingConstraintConfigTests
 
 public sealed class SuppressTokensConstraintTests
 {
-    [Fact]
-    public void SuppressesTokensProperly()
+    [Theory]
+    [MemberData(nameof(LogitsVariant.Values), MemberType = typeof(LogitsVariant))]
+    public void SuppressesTokensProperly(bool half)
     {
         const int vocabSize = 10;
         var constraint = new SuppressTokensConstraint(vocabSize, new SuppressTokensConfig([2, 5, 8]));
@@ -112,12 +113,11 @@ public sealed class SuppressTokensConstraintTests
         Assert.NotNull(state);
         Assert.False(constraint.IsEnded(state));
         var mask = Assert.IsType<BitmapLogitMask>(constraint.ComputeMask(state));
-        var logits = Enumerable.Range(0, vocabSize).Select(i => 1.0f + 0.5f * i).ToArray();
-        mask.Apply(logits);
+        var logits = LogitsVariant.Apply(mask, [.. Enumerable.Range(0, vocabSize).Select(i => 1.0f + 0.5f * i)], half);
         for (int i = 0; i < vocabSize; i++)
         {
-            if (i is 2 or 5 or 8) Assert.True(float.IsNegativeInfinity(logits[i]));
-            else Assert.Equal(1.0f + 0.5f * i, logits[i]);
+            if (i is 2 or 5 or 8) LogitsVariant.ExpectMaskedOut(logits[i], half);
+            else LogitsVariant.ExpectFloatEq(1.0f + 0.5f * i, logits[i]);
         }
     }
 
@@ -156,21 +156,24 @@ public sealed class SuppressTokensConstraintTests
     }
 }
 
-/// <summary>Port of repetition_penalty_constraint_test.cc (float logits).</summary>
+/// <summary>Port of repetition_penalty_constraint_test.cc.</summary>
 public sealed class RepetitionPenaltyConstraintTests
 {
-    private static float[] Apply(RepetitionPenaltyConfig config, int vocabSize, int[] tokens, float[] logits)
+    private static float[] Apply(RepetitionPenaltyConfig config, int vocabSize, int[] tokens, float[] logits, bool half = false)
     {
         var constraint = new RepetitionPenaltyConstraint(vocabSize, config);
         var state = constraint.Start();
         foreach (int t in tokens) state = constraint.ComputeNext(state, t);
         var mask = Assert.IsType<SparseLogitMask>(constraint.ComputeMask(state));
-        mask.Apply(logits);
-        return logits;
+        Assert.Equal(MaskType.Sparse, mask.Type);
+        return LogitsVariant.Apply(mask, logits, half);
     }
 
-    [Fact]
-    public void AppliesMultiplicativePenalty()
+    private static void Eq(float expected, float actual) => LogitsVariant.ExpectFloatEq(expected, actual);
+
+    [Theory]
+    [MemberData(nameof(LogitsVariant.Values), MemberType = typeof(LogitsVariant))]
+    public void AppliesMultiplicativePenalty(bool half)
     {
         var constraint = new RepetitionPenaltyConstraint(3, new RepetitionPenaltyConfig(1.2f, 0.0f, 0.0f, 0));
         Assert.Equal(3, constraint.VocabularySize);
@@ -178,45 +181,59 @@ public sealed class RepetitionPenaltyConstraintTests
         Assert.False(constraint.IsEnded(state));
         // Before seeing any tokens, the mask is a no-op.
         Assert.Empty(Assert.IsType<SparseLogitMask>(constraint.ComputeMask(state)).Entries);
-        var logits = Apply(new RepetitionPenaltyConfig(1.2f, 0.0f, 0.0f, 0), 3, [1], [2.0f, 1.2f, 3.0f]);
-        Assert.Equal(2.0f, logits[0]);
-        Assert.Equal(3.0f, logits[2]);
-        Assert.Equal(1.0f, logits[1], 1e-6f); // 1.2 / 1.2
+        var logits = Apply(new RepetitionPenaltyConfig(1.2f, 0.0f, 0.0f, 0), 3, [1], [2.0f, 1.2f, 3.0f], half);
+        Eq(2.0f, logits[0]);
+        Eq(3.0f, logits[2]);
+        Eq(1.0f, logits[1]); // 1.2 / 1.2
     }
 
-    [Fact]
-    public void AppliesMultiplicativePenaltyToNegativeLogits()
+    [Theory]
+    [MemberData(nameof(LogitsVariant.Values), MemberType = typeof(LogitsVariant))]
+    public void AppliesMultiplicativePenaltyToNegativeLogits(bool half)
     {
-        var logits = Apply(new RepetitionPenaltyConfig(1.5f, 0.0f, 0.0f, 0), 2, [0], [-3.0f, -3.0f]);
-        Assert.Equal(-4.5f, logits[0], 1e-6f);
-        Assert.Equal(-3.0f, logits[1]);
+        var logits = Apply(new RepetitionPenaltyConfig(1.5f, 0.0f, 0.0f, 0), 2, [0], [-3.0f, -3.0f], half);
+        Eq(-4.5f, logits[0]);
+        Eq(-3.0f, logits[1]);
     }
 
-    [Fact]
-    public void AppliesPresenceAndFrequencyPenalties()
+    [Theory]
+    [MemberData(nameof(LogitsVariant.Values), MemberType = typeof(LogitsVariant))]
+    public void AppliesPresenceAndFrequencyPenalties(bool half)
     {
-        var logits = Apply(new RepetitionPenaltyConfig(1.0f, 2.0f, 1.0f, 0), 3, [0, 1, 1], [10.0f, 10.0f, 10.0f]);
-        Assert.Equal([7.0f, 6.0f, 10.0f], logits);
+        var logits = Apply(new RepetitionPenaltyConfig(1.0f, 2.0f, 1.0f, 0), 3, [0, 1, 1], [10.0f, 10.0f, 10.0f], half);
+        Eq(7.0f, logits[0]);
+        Eq(6.0f, logits[1]);
+        Eq(10.0f, logits[2]);
     }
 
-    [Fact]
-    public void AppliesMultiplicativeThenSubtractive() =>
-        Assert.Equal(1.0f, Apply(new RepetitionPenaltyConfig(1.5f, 1.0f, 0.0f, 0), 1, [0], [3.0f])[0], 1e-6f);
+    [Theory]
+    [MemberData(nameof(LogitsVariant.Values), MemberType = typeof(LogitsVariant))]
+    public void AppliesMultiplicativeThenSubtractive(bool half) =>
+        Eq(1.0f, Apply(new RepetitionPenaltyConfig(1.5f, 1.0f, 0.0f, 0), 1, [0], [3.0f], half)[0]);
 
-    [Fact]
-    public void HandlesNegativePresenceAndFrequencyPenalties() =>
-        Assert.Equal(-6.0f, Apply(new RepetitionPenaltyConfig(3.0f, -1.0f, -2.0f, 0), 1, [0], [-3.0f])[0], 1e-6f);
+    [Theory]
+    [MemberData(nameof(LogitsVariant.Values), MemberType = typeof(LogitsVariant))]
+    public void HandlesNegativePresenceAndFrequencyPenalties(bool half) =>
+        Eq(-6.0f, Apply(new RepetitionPenaltyConfig(3.0f, -1.0f, -2.0f, 0), 1, [0], [-3.0f], half)[0]);
 
-    [Fact]
-    public void ObservesSlidingWindowLength() =>
-        Assert.Equal([10.0f, 9.0f, 9.0f], Apply(new RepetitionPenaltyConfig(1.0f, 0.0f, 1.0f, 2), 3, [0, 1, 2], [10.0f, 10.0f, 10.0f]));
-
-    [Fact]
-    public void PreservesDisallowedTokens()
+    [Theory]
+    [MemberData(nameof(LogitsVariant.Values), MemberType = typeof(LogitsVariant))]
+    public void ObservesSlidingWindowLength(bool half)
     {
-        var logits = Apply(new RepetitionPenaltyConfig(1.5f, 1.0f, 0.5f, 0), 2, [0, 1], [float.NegativeInfinity, -2.0f]);
-        Assert.True(float.IsNegativeInfinity(logits[0]));
-        Assert.Equal(-4.5f, logits[1], 1e-6f);
+        var logits = Apply(new RepetitionPenaltyConfig(1.0f, 0.0f, 1.0f, 2), 3, [0, 1, 2], [10.0f, 10.0f, 10.0f], half);
+        Eq(10.0f, logits[0]);
+        Eq(9.0f, logits[1]);
+        Eq(9.0f, logits[2]);
+    }
+
+    [Theory]
+    [MemberData(nameof(LogitsVariant.Values), MemberType = typeof(LogitsVariant))]
+    public void PreservesDisallowedTokens(bool half)
+    {
+        float minVal = half ? (float)Half.MinValue : float.NegativeInfinity;
+        var logits = Apply(new RepetitionPenaltyConfig(1.5f, 1.0f, 0.5f, 0), 2, [0, 1], [minVal, -2.0f], half);
+        LogitsVariant.ExpectMaskedOut(logits[0], half);
+        Eq(-4.5f, logits[1]);
     }
 
     [Fact]
@@ -233,17 +250,18 @@ public sealed class RepetitionPenaltyConstraintTests
     }
 }
 
-/// <summary>Port of no_repeat_ngram_constraint_test.cc (float logits). The hash-collision test and the
+/// <summary>Port of no_repeat_ngram_constraint_test.cc. The hash-collision test and the
 /// prefix_hash_collision_count checks are not ported: the port keys prefixes by their tokens, so there are no
 /// collisions.</summary>
 public sealed class NoRepeatNgramConstraintTests
 {
-    public static TheoryData<int, int> Params()
+    public static TheoryData<int, int, bool> Params()
     {
-        var data = new TheoryData<int, int>();
+        var data = new TheoryData<int, int, bool>();
         foreach (int n in new[] { 1, 2, 3 })
             foreach (int w in new[] { 0, n, n + 1, n + 2 })
-                data.Add(n, w);
+                foreach (bool half in new[] { false, true })
+                    data.Add(n, w, half);
         return data;
     }
 
@@ -257,7 +275,7 @@ public sealed class NoRepeatNgramConstraintTests
 
     [Theory]
     [MemberData(nameof(Params))]
-    public void BansSeenNgramsAccordingToWindowSize(int ngramSize, int windowSize)
+    public void BansSeenNgramsAccordingToWindowSize(int ngramSize, int windowSize, bool half)
     {
         const int vocabSize = 10;
         var constraint = new NoRepeatNgramConstraint(vocabSize, new NoRepeatNgramConfig(ngramSize, windowSize));
@@ -273,21 +291,20 @@ public sealed class NoRepeatNgramConstraintTests
         // The target is banned if the window can hold the prefix pattern twice.
         bool shouldBan = windowSize == 0 || (ngramSize == 1 && windowSize >= ngramSize + 1) ||
             (ngramSize > 1 && windowSize >= 2 * (ngramSize - 1) + 1 + 1);
-        var logits = Enumerable.Range(0, vocabSize).Select(i => 1.0f + 0.5f * i).ToArray();
-        constraint.ComputeMask(state)!.Apply(logits);
-        if (shouldBan) Assert.True(float.IsNegativeInfinity(logits[target]));
-        else Assert.Equal(1.0f + 0.5f * target, logits[target]);
+        var logits = LogitsVariant.Apply(constraint.ComputeMask(state)!, [.. Enumerable.Range(0, vocabSize).Select(i => 1.0f + 0.5f * i)], half);
+        if (shouldBan) LogitsVariant.ExpectMaskedOut(logits[target], half);
+        else LogitsVariant.ExpectFloatEq(1.0f + 0.5f * target, logits[target]);
         for (int i = 0; i < vocabSize; i++)
         {
             if (i == target) continue;
-            if (ngramSize == 1 && i == filler) Assert.True(float.IsNegativeInfinity(logits[i]));
-            else Assert.Equal(1.0f + 0.5f * i, logits[i]);
+            if (ngramSize == 1 && i == filler) LogitsVariant.ExpectMaskedOut(logits[i], half);
+            else LogitsVariant.ExpectFloatEq(1.0f + 0.5f * i, logits[i]);
         }
     }
 
     [Theory]
     [MemberData(nameof(Params))]
-    public void HandlesNotEnoughTokensGeneratedYet(int ngramSize, int windowSize)
+    public void HandlesNotEnoughTokensGeneratedYet(int ngramSize, int windowSize, bool half)
     {
         const int vocabSize = 10;
         var constraint = new NoRepeatNgramConstraint(vocabSize, new NoRepeatNgramConfig(ngramSize, windowSize));
@@ -295,11 +312,13 @@ public sealed class NoRepeatNgramConstraintTests
         for (int i = 0; i < ngramSize; i++)
         {
             state = constraint.ComputeNext(state, 0);
-            var logits = Masked(constraint, state, vocabSize, 2.0f);
+            var filled = new float[vocabSize];
+            Array.Fill(filled, 2.0f);
+            var logits = LogitsVariant.Apply(constraint.ComputeMask(state)!, filled, half);
             for (int t = 0; t < vocabSize; t++)
             {
-                if (i >= ngramSize - 1 && t == 0) Assert.True(float.IsNegativeInfinity(logits[t]));
-                else Assert.Equal(2.0f, logits[t]);
+                if (i >= ngramSize - 1 && t == 0) LogitsVariant.ExpectMaskedOut(logits[t], half);
+                else LogitsVariant.ExpectFloatEq(2.0f, logits[t]);
             }
         }
     }

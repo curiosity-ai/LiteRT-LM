@@ -103,6 +103,7 @@ public sealed class LlmLiteRtVerifierTests : IDisposable
     private sealed class DisallowTokenMask(int token) : LogitMask
     {
         public override void Apply(Span<float> logits) => logits[token] = float.NegativeInfinity;
+        public override void Apply(Span<Half> logits) => logits[token] = Half.MinValue;
     }
 
     /// <summary>Disallows token 0 only through its masks (sparse with a -inf bias, or custom).</summary>
@@ -469,7 +470,7 @@ public sealed class LlmLiteRtVerifierTests : IDisposable
     {
         LoadFakeLm(lm);
         var verifier = CreateVerifier("verify");
-        var suppress = new CompositeConstraint();
+        var suppress = CompositeConstraint.Create();
         suppress.AddConstraint(new SuppressTokensConstraint(VocabSize, new SuppressTokensConfig([0])));
         foreach (IConstraint constraint in new IConstraint[] { suppress, new MaskOnlyConstraint(sparse: true), new MaskOnlyConstraint(sparse: false) })
         {

@@ -140,7 +140,7 @@ internal static class Tasks
         stopTokenDetector = stopTokenDetector.Clone();
         var pendingDraft = draftTokenIds.ToList();
         // DecodeOneStep::Create: the enabled constraints, in upstream's order, over the tokenizer's vocabulary.
-        var composite = new Components.ConstrainedDecoding.CompositeConstraint();
+        var composite = Components.ConstrainedDecoding.CompositeConstraint.Create();
         if (decodeConfig?.RepetitionPenaltyConfig is { Enabled: true } rp)
             composite.AddConstraint(new Components.ConstrainedDecoding.RepetitionPenaltyConstraint(tokenizer.VocabSize, rp));
         if (decodeConfig?.NoRepeatNgramConfig is { Enabled: true } nr)

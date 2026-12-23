@@ -1128,11 +1128,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
             // The constraint state only advances with decode ids: the token fed by the first step after a prefill
             // comes from the prompt.
             if (lastRunIsDecode) constrainedDecoder.UpdateState([.. stepAndToken.Token.Select(t => t.Id)]);
-            var dims = logits.TensorType.Layout.Dimensions;
-            if (dims.Length != 3 || dims[1] != 1) throw LiteRtLmException.Internal("Only support logits with dimensions [batch_size, 1, vocab_size].");
-            if (logits.TensorType.ElementType != ElementType.Float32)
-                throw LiteRtLmException.Unimplemented("Constrained decoding of non-float32 logits is not ported.");
-            constrainedDecoder.ProcessLogits(logits.AsSpan<float>(), dims[0], dims[2]);
+            constrainedDecoder.ProcessLogits(logits);
         }
         RuntimeState.CurrentStep++;
         return logits;

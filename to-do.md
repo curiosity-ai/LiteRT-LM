@@ -583,6 +583,15 @@ Stage 3 — integration (done):
       no_repeat_ngram_{config,constraint}_test (without the hash-collision cases: the port keys prefixes by their
       tokens), repetition_penalty_{config,constraint}_test (float logits; the masks have no tflite::half path); a
       randomized check of the optimized BitmapLogitMask.Apply against the per-bit reference
-- [ ] Unit tests of the earlier constraints not ported yet: logit_mask_test, composite_constraint_test,
-      constrained_decoder_test (covered by the 72 decoding engine goldens and the 103 constrained decoding goldens)
+- [x] Unit tests of the earlier constraints (`LogitMaskTests.cs`, `CompositeConstraintTests.cs`,
+      `ConstrainedDecoderTests.cs`): logit_mask_test, composite_constraint_test, constrained_decoder_test, all cases;
+      the kFloat / kHalf param tests run with `System.Half` logits too (also those of suppress_tokens / repetition_penalty
+      / no_repeat_ngram_constraint_test). Brought up to upstream for them: `MaskType` (`LogitMask.Type`), half
+      `Apply` overloads, the uint32-word / bool-span BitmapLogitMask constructors, `SparseLogitMask.CreateBiases` /
+      `CreateWeights`, `CompositeLogitMask` `Count` / `IsEmpty`, `CompositeConstraint.Create` (validation),
+      `CompositeState`, `AddUnownedConstraint`, `ComputeBitmap` (with the Unimplemented-to-mask fallback),
+      `ConstrainedDecoder.CreateForHost` and the TensorBuffer `ProcessLogits` / `UpdateState` (float32 and float16
+      logits; the executor now masks float16 logits instead of failing). Port bug fixed: a negative vocabulary size made
+      BitmapLogitMask.Apply throw (upstream disallows every logit). The masking graphs (force_graph_on_host) are not
+      ported, so those cases run on the host path
 - [ ] Perf: avoid the per-token llg clone (a state pool or in-place commit when the old state is dropped)
