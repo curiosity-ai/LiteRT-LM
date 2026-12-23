@@ -3,7 +3,11 @@
 // Decode passes the session's speculative decoding config to the executor's steps, verifies a caller's draft in the first
 // step (DecodeConfig.DraftTokenIds), and handles steps of several tokens (speculative rounds): they are cut to the output
 // and context budgets and, after a stop token, rolled back so that the executor ends as after single-token steps.
-// Not ported: external samplers, LLGuidance constraints, benchmark timing.
+// With a BenchmarkInfo (benchmarking enabled), Prefill and Decode time their turns, Decode runs a fixed number of steps
+// when BenchmarkParams.num_decode_tokens is set, and both report the executor's max number of tokens / statistics.
+// Not ported: external samplers, LLGuidance constraints, the executor profile summary (the port's executor has no
+// profiler), and DecodeOneStep's TimeMarkDelta marks ("executor_decode_and_sample", ...): upstream records them on
+// DecodeOneStep's own copy of the BenchmarkInfo, so they never reach the session's.
 using LiteRT.LM.Components;
 using LiteRT.LM.Executor;
 
@@ -15,10 +19,11 @@ internal static class Tasks
     private static int MaxNumTokens(LockedLlmExecutor e) => e.Settings.MaxNumTokens > 0 ? e.Settings.MaxNumTokens : int.MaxValue;
 
     /// <summary>Port of <c>Tasks::Prefill</c> for token ids.</summary>
-    public static Responses Prefill(LockedLlmExecutor executor, int[] tokenIds) => Prefill(executor, new ExecutorInputs(tokenIds));
+    public static Responses Prefill(LockedLlmExecutor executor, int[] tokenIds, BenchmarkInfo? benchmarkInfo = null) =>
+        Prefill(executor, new ExecutorInputs(tokenIds), benchmarkInfo);
 
     /// <summary>Port of <c>Tasks::Prefill</c>.</summary>
-    public static Responses Prefill(LockedLlmExecutor executor, ExecutorInputs inputs)
+    public static Responses Prefill(LockedLlmExecutor executor, ExecutorInputs inputs, BenchmarkInfo? benchmarkInfo = null)
     {
         int[] tokenIds = inputs.TokenIds;
         int max = MaxNumTokens(executor);
@@ -27,7 +32,15 @@ internal static class Tasks
         if (executor.CurrentStep + tokenIds.Length >= max)
             throw ExecutorUtils.ContextLimitReachedError($"Not enough space left in the context window for the input: {executor.CurrentStep} tokens in the context + {tokenIds.Length} input tokens >= {max} max number of tokens.");
         if (tokenIds.Length == 0) throw LiteRtLmException.Internal("Input token ids are empty.");
+        benchmarkInfo?.TimePrefillTurnStart();
         executor.Prefill(inputs);
+        if (benchmarkInfo is not null)
+        {
+            benchmarkInfo.TimePrefillTurnEnd(tokenIds.Length);
+            // Unlike TryGetMaxNumTokens(), don't fall back to a default value: report only the max number of tokens that
+            // the executor actually resolved.
+            benchmarkInfo.SetMaxNumTokens(executor.Settings.MaxNumTokens);
+        }
         return new Responses(TaskState.Done);
     }
 
@@ -81,14 +94,20 @@ internal static class Tasks
         }
     }
 
-    /// <summary>Port of <c>ShouldStop</c> (no benchmark).</summary>
-    private static bool ShouldStop(bool hitStopTokens, int numDecodedSteps, int currentStep, int maxNumTokens, int maxOutputTokens) =>
-        hitStopTokens || currentStep >= maxNumTokens || numDecodedSteps >= maxOutputTokens;
+    /// <summary>Port of <c>ShouldStop</c>: a stop token only ends the turn when the benchmark requests no fixed number of
+    /// decode steps.</summary>
+    private static bool ShouldStop(bool hitStopTokens, int benchmarkDecodeTokenCount, int numDecodedSteps, int currentStep, int maxNumTokens,
+        int maxOutputTokens)
+    {
+        if (hitStopTokens && benchmarkDecodeTokenCount == 0) return true;
+        if (benchmarkDecodeTokenCount > 0 && numDecodedSteps >= benchmarkDecodeTokenCount) return true;
+        return currentStep >= maxNumTokens || numDecodedSteps >= maxOutputTokens;
+    }
 
     /// <summary>Port of <c>Tasks::Decode</c> with the executor's internal sampler.</summary>
     public static Responses Decode(LockedLlmExecutor executor, Tokenizer.Tokenizer tokenizer, StopTokenDetector stopTokenDetector,
         int numOutputCandidates, RandomState randomState, int maxOutputTokens, Action<Responses>? callback = null, CancellationToken cancellation = default,
-        DecodeConfig? decodeConfig = null, SpeculativeDecodingConfig? speculativeDecodingConfig = null)
+        DecodeConfig? decodeConfig = null, SpeculativeDecodingConfig? speculativeDecodingConfig = null, BenchmarkInfo? benchmarkInfo = null)
     {
         var draftTokenIds = decodeConfig?.DraftTokenIds ?? [];
         if (draftTokenIds.Count > 0)
@@ -98,6 +117,15 @@ internal static class Tasks
             if (!executor.SupportsDraftVerification)
                 throw LiteRtLmException.FailedPrecondition("Draft verification is not supported by backend: LiteRT Compiled Model");
             DraftVerification.ValidateDraftTokenIds([.. draftTokenIds], executor.VocabSize);
+        }
+        int benchmarkDecodeTokenCount = 0;
+        if (benchmarkInfo is not null)
+        {
+            // Stats are executor-wide; this also clears steps of other sessions sharing the executor. Benchmarks are
+            // expected to run single-session.
+            if (benchmarkInfo.GetTotalDecodeTurns() == 0) executor.ResetExecutorStats();
+            benchmarkDecodeTokenCount = benchmarkInfo.GetBenchmarkParams().NumDecodeTokens;
+            benchmarkInfo.TimeDecodeTurnStart();
         }
         var pendingDraft = draftTokenIds.ToList();
         // DecodeOneStep::Create: the enabled constraints, in upstream's order, over the tokenizer's vocabulary.
@@ -121,11 +149,27 @@ internal static class Tasks
         var finalTokenIds = Enumerable.Range(0, numOutputCandidates).Select(_ => new List<int>()).ToArray();
         int stepBefore = executor.CurrentStep;
         int maxNumTokens = MaxNumTokens(executor);
+        // Copies the executor's stats into the benchmark info at the end of a decode turn, whether it completed or was
+        // cancelled (record_executor_benchmark_info).
+        void RecordExecutorBenchmarkInfo()
+        {
+            if (executor.GetExecutorStats() is { } stats) benchmarkInfo!.SetExecutorStats(stats);
+        }
+        bool firstDecodeStepTimed = false;
         var detokenizer = new Tokenizer.BufferedStreamingDetokenizer(tokenizer, numOutputCandidates);
         var filter = new StopTokenStreamFilter(stopTokenDetector, numOutputCandidates);
         while (true)
         {
-            if (cancellation.IsCancellationRequested) throw new LiteRtLmException(StatusCode.Cancelled, "Process cancelled.");
+            if (cancellation.IsCancellationRequested)
+            {
+                if (benchmarkInfo is not null)
+                {
+                    // If the process is cancelled, we need to end this benchmark phase.
+                    benchmarkInfo.TimeDecodeTurnEnd((long)(executor.CurrentStep - stepBefore) * numOutputCandidates);
+                    RecordExecutorBenchmarkInfo();
+                }
+                throw new LiteRtLmException(StatusCode.Cancelled, "Process cancelled.");
+            }
             // max_output_tokens and max_num_tokens count tokens, not steps: a speculative step must not take the turn past
             // either limit (at least one token per step, ShouldStop ends the turn).
             int tokensInContext = executor.CurrentStep;
@@ -142,6 +186,11 @@ internal static class Tasks
                 tokenIds = [[.. executor.VerifyDraft(draft, randomState, constrainedDecoder, speculativeDecodingConfig, cancellation).Tokens]];
             }
             else tokenIds = executor.Decode(randomState, constrainedDecoder, speculativeDecodingConfig);
+            if (benchmarkInfo is not null && !firstDecodeStepTimed)
+            {
+                benchmarkInfo.TimeInitToFirstTokenEnd();
+                firstDecodeStepTimed = true;
+            }
             bool allDone = false;
             var stepTexts = new string[numOutputCandidates];
             var stepIds = new int[numOutputCandidates][];
@@ -184,7 +233,7 @@ internal static class Tasks
             if (callback != null && any)
                 callback(new Responses(TaskState.Processing) { Texts = [.. stepTexts.Select(t => t ?? "")], TokenIds = [.. stepIds.Select(t => t ?? [])] });
             int current = executor.CurrentStep;
-            if (ShouldStop(allDone, current - stepBefore, current, maxNumTokens, maxOutputTokens)) break;
+            if (ShouldStop(allDone, benchmarkDecodeTokenCount, current - stepBefore, current, maxNumTokens, maxOutputTokens)) break;
         }
         var flushed = detokenizer.Flush();
         for (int j = 0; j < numOutputCandidates; j++)
@@ -193,6 +242,11 @@ internal static class Tasks
             finalTexts[j].Append(flushed[j].Text);
             finalTokenIds[j].AddRange(flushed[j].TokenIds);
             callback?.Invoke(new Responses(TaskState.Processing) { Texts = [flushed[j].Text], TokenIds = [flushed[j].TokenIds] });
+        }
+        if (benchmarkInfo is not null)
+        {
+            benchmarkInfo.TimeDecodeTurnEnd((long)(executor.CurrentStep - stepBefore) * numOutputCandidates);
+            RecordExecutorBenchmarkInfo();
         }
         var state = executor.CurrentStep >= maxNumTokens ? TaskState.MaxNumTokensReached : TaskState.Done;
         // With the internal sampler the scores are zero (upstream only scores external sampling).

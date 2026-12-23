@@ -64,7 +64,23 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
 
     public RuntimeState RuntimeState { get; } = new();
     public RuntimeConfig RuntimeConfig { get; private set; } = new();
+    /// <summary>The accumulated executor statistics since creation (executor_stats_, GetCumulativeExecutorStats).</summary>
     public ExecutorStats Stats { get; } = new();
+
+    /// <summary>executor_stats_at_reset_: <see cref="Stats"/> at the last <see cref="ResetExecutorStats"/>.</summary>
+    private ExecutorStats _statsAtReset = new();
+
+    /// <summary>Port of <c>GetExecutorStats</c>: the statistics accumulated since creation or the last
+    /// <see cref="ResetExecutorStats"/>; null when there are none.</summary>
+    public ExecutorStats? GetExecutorStats()
+    {
+        var stats = ExecutorStats.Subtract(Stats, _statsAtReset);
+        return stats.IsEmpty ? null : stats;
+    }
+
+    /// <summary>Port of <c>ResetExecutorStats</c>: restarts <see cref="GetExecutorStats"/> from empty statistics (the
+    /// cumulative <see cref="Stats"/> are kept).</summary>
+    public void ResetExecutorStats() => _statsAtReset = Stats.Snapshot();
 
     /// <summary>Called before / after each graph run with (signature, current step, buffers): upstream's
     /// pre_graph_run_callback_ / post_graph_run_callback_.</summary>

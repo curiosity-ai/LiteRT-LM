@@ -82,6 +82,8 @@ internal sealed class LockedLlmExecutor(LlmLiteRtCompiledModelExecutor executor,
     public int VocabSize => executor.VocabSize;
     public bool SupportsDraftVerification => executor.SupportsDraftVerification;
     public LlmExecutorSettings Settings => executor.Settings;
+    public ExecutorStats? GetExecutorStats() => executor.GetExecutorStats();
+    public void ResetExecutorStats() => executor.ResetExecutorStats();
 
     /// <summary>Port of <c>LockedLlmExecutor::Prefill</c>: the input tokens that match the processed tokens past the
     /// step are skipped (their KV entries are already there).</summary>

@@ -1,16 +1,14 @@
 #:project ../../src/LiteRT.LM/LiteRT.LM.csproj
 #:property Configuration=Release
-// Port of runtime/engine/litert_lm_main.cc: loads a model, sends one prompt to a conversation, streams the reply and
-// prints prefill / decode timings.
+// Port of runtime/engine/litert_lm_main.cc: loads a model with benchmarking enabled, sends one prompt to a conversation,
+// streams the reply and prints the conversation's benchmark info.
 //
 // Usage: dotnet run --file tools/litert_lm_main/litert_lm_main.cs -- --model_path=<model.litertlm>
 //            [--input_prompt=<text> | --input_prompt_file=<path>] [--backend=cpu] [--max_num_tokens=N]
 //            [--num_cpu_threads=N] [--max_output_tokens=N]
 //
 // Port note: upstream defaults --backend to gpu; the port's executor runs on the CPU, so the default is cpu and other
-// backends are rejected. Upstream prints its BenchmarkInfo; the port prints the time to first token, the prefill and
-// decode token counts and the decode rate, measured around the streamed reply.
-using System.Diagnostics;
+// backends are rejected.
 using System.Text.Json.Nodes;
 using LiteRT.LM.Conversation;
 using LiteRT.LM.Engine;
@@ -41,6 +39,8 @@ if (prompt.Length == 0) prompt = "What is the tallest building in the world?";
 var settings = new EngineSettings { ModelPath = modelPath, MaxNumTokens = Math.Max(0, IntFlag("max_num_tokens", 0)) };
 int threads = IntFlag("num_cpu_threads", 0);
 if (threads > 0) settings.NumThreads = threads;
+// Enable benchmark by default.
+settings.BenchmarkParams = new Litert.Lm.Proto.BenchmarkParams();
 try
 {
     using var engine = Engine.Create(settings);
@@ -51,12 +51,6 @@ try
     if (maxOutput > 0) optional.MaxOutputTokens = maxOutput;
     var message = new JsonObject { ["role"] = "user", ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = prompt }) };
 
-    int before = conversation.GetTokenCount();
-    // The tokens the turn prefills: the rendered message, and the start token on an empty session.
-    int prefillTokens = engine.Tokenizer.TextToTokenIds(conversation.RenderMessageIntoString(message, optional)).Length
-        + (before == 0 && conversation.Session.Config.StartTokenId >= 0 ? 1 : 0);
-    long start = Stopwatch.GetTimestamp();
-    double firstChunk = double.NaN;
     await foreach (var m in conversation.SendMessageStreamAsync(message, optional))
     {
         if (EndOfTurn.IsEndOfTurnMessage(m))
@@ -64,24 +58,15 @@ try
             Console.WriteLine();
             break;
         }
-        if (double.IsNaN(firstChunk)) firstChunk = Stopwatch.GetElapsedTime(start).TotalSeconds;
         // Port note: upstream iterates (*message)["content"] with nlohmann::json, where a missing key is an empty
         // null, so chunks without content (e.g. a thinking channel) print nothing.
         if (m["content"] is JsonArray content)
             foreach (var c in content) Console.Write((string?)c!["text"]);
         Console.Out.Flush();
     }
-    double total = Stopwatch.GetElapsedTime(start).TotalSeconds;
-    int after = conversation.GetTokenCount();
-    int replyTokens = Math.Max(0, after - before - prefillTokens);
-    Console.WriteLine();
-    Console.WriteLine($"Prefill tokens: {prefillTokens}");
-    Console.WriteLine($"Decode tokens: {replyTokens}");
-    if (!double.IsNaN(firstChunk))
-    {
-        Console.WriteLine($"Time to first token: {firstChunk:F3} s");
-        if (replyTokens > 1) Console.WriteLine($"Decode speed: {(replyTokens - 1) / Math.Max(1e-9, total - firstChunk):F1} tokens/s");
-    }
+    // Print the benchmark info.
+    var benchmarkInfo = conversation.GetBenchmarkInfo();
+    Console.Write($"\n{benchmarkInfo}\n");
     return 0;
 }
 catch (LiteRT.LM.LiteRtLmException e)

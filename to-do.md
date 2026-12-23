@@ -91,7 +91,9 @@ add discovered work. See `CLAUDE.md` for conventions.
 ## Phase 4 — executor (runtime/executor)
 
 - [x] `ProcessedTokens` + ported `llm_executor_processed_tokens_test.cc`
-- [ ] `LlmExecutorSettings`, io types, `ExecutorStats`
+- [ ] `LlmExecutorSettings`, io types, `ExecutorStats`: `ExecutorStats` (with the executor's `GetExecutorStats` /
+      `ResetExecutorStats`) and `BenchmarkInfo` / `BenchmarkTurnData` (`Engine/BenchmarkInfo.cs`, io_types_test.cc's
+      BenchmarkInfo tests ported) are done; still open: the rest of `LlmExecutorSettings` and the other io types
 - [x] `LlmLiteRtCompiledModelExecutor` (static, CPU, token inputs) on the C# `CompiledModel`: signature
       detection, prefill work groups, pending-token flow, causal masks, kInplace / kPingPong `LitertState`,
       greedy and sampled decode, `DecodeLogits`, `SetCurrentStep`, `Reset`; runs `fake_gemma4.litertlm`
@@ -247,15 +249,20 @@ add discovered work. See `CLAUDE.md` for conventions.
   goldens with tools, tool-call history and tool-response turns (also under the Gemma 3n and Gemma 4 templates) match.
 - [x] LLGuidance tool-call constraints (constrained decoding) and `CreateConstraint` per processor (Gemma 3: Python, Gemma 4 /
   FunctionGemma: FC; the others inherit Unimplemented and decode unconstrained)
-- [ ] Conversation leftovers: benchmark info, executor
-  stats in end-of-turn messages, `conversation_test.cc` port
+- [x] Benchmark info: `EngineSettings.BenchmarkParams` (`GetMutableBenchmarkParams`), init phases in `Engine.Create`
+  (tokenizer timed in line: the port doesn't load it in parallel), per-session copies (`Session.GetBenchmarkInfo` /
+  `GetMutableBenchmarkInfo`, copied by `Clone`), prefill / decode / TextToTokenIds turns, `num_prefill_tokens` resizing,
+  `num_decode_tokens` fixed-length decodes, executor stats and max tokens, vision / audio executor marks,
+  `Conversation.GetBenchmarkInfo` with the "Init Conversation" phase and the benchmark special cases (no channel
+  filtering, closing prefill of an appended turn as token ids). Not ported: profile summaries (no executor profiler)
+- [ ] Conversation leftovers: executor stats in end-of-turn messages, `conversation_test.cc` port
 - [x] Benchmark (`tools/benchmark/benchmark.cs`, measured like upstream's `litert_lm.Benchmark`): on fake_gemma4
   with 4 threads (upstream's CPU default), runs interleaved with upstream's engine on this shared 4-core machine give
   prefill 14-18k vs 15-19k tok/s (96 tokens) and decode 606-696 vs 616-651 tok/s: on par within the noise. Decode
   is dominated by the 262144 x 144 int4 logits layer (~680 of ~800 us per step)
-- [x] `litert_lm_main`-style CLI: `dotnet/tools/litert_lm_main/litert_lm_main.cs` (CPU only; prints the token counts, time to
-      first token and decode rate instead of upstream's BenchmarkInfo). `litert_lm_advanced_main` options (sessions,
-      multimodal input, benchmark params) are not ported
+- [x] `litert_lm_main`-style CLI: `dotnet/tools/litert_lm_main/litert_lm_main.cs` (CPU only; enables benchmarking and
+      prints the conversation's BenchmarkInfo like upstream). `litert_lm_advanced_main` options (sessions, multimodal
+      input, benchmark params) are not ported
 
 ## Phase 6 — accelerators and modalities
 
@@ -365,8 +372,8 @@ add discovered work. See `CLAUDE.md` for conventions.
       multimodal, thinking): with the LiteRT port's XNNPACK reduction rewrites every case now matches upstream exactly,
       so the near-tie replays are gone and those tests require identical replies. (Older notes above that mention
       near-ties describe the state before 2026-12-23.)
-- [ ] `litert_lm_main` prints decode tokens / speed from the conversation's token count, which leaves out tokens
-      the history drops (Qwen3's thinking): report the session's benchmark info like upstream instead.
+- [x] `litert_lm_main` printed decode tokens / speed from the conversation's token count, which left out tokens
+      the history drops (Qwen3's thinking): it now prints the session's benchmark info like upstream.
 - [ ] Not tried yet: a Gemma 3 / Gemma 3n model (gated on HuggingFace), multimodal models, models with
       odml.scaled_dot_product_attention / swiglu composites.
 

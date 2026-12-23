@@ -7,6 +7,9 @@
 // handling of those (ContextHandler.cs: a clone shares its source's processed context). Port note: upstream
 // schedules prefill / decode tasks on an execution manager and switches executor contexts between sessions; this port
 // runs the tasks synchronously and switches contexts when a session runs.
+// With EngineSettings.BenchmarkParams set, the engine times its init phases and each session records into its own
+// BenchmarkInfo (the execution manager's SessionInfo::benchmark_info). Port note: without session ids,
+// GetMutableBenchmarkInfo fails with "Session does not have benchmark info." (upstream names the session id).
 using Litert.Lm.Proto;
 using LiteRT.LM.Components;
 using LiteRT.LM.Components.EmbeddingLookup;
@@ -40,8 +43,23 @@ public sealed class EngineSettings
     /// (SetSpeculativeDecodingConfig); a mode other than Off loads the MTP drafter with the engine.</summary>
     public SpeculativeDecodingConfig SpeculativeDecodingConfig { get; set; } = new();
 
+    /// <summary>The benchmark parameters (GetBenchmarkParams); benchmarking is enabled when they are set.</summary>
+    public BenchmarkParams? BenchmarkParams { get; set; }
+
+    /// <summary>Port of <c>IsBenchmarkEnabled</c>.</summary>
+    public bool IsBenchmarkEnabled => BenchmarkParams is not null;
+
+    /// <summary>Port of <c>GetMutableBenchmarkParams</c>: the benchmark parameters, set (enabling benchmarking) to
+    /// defaults if they were not.</summary>
+    public BenchmarkParams GetMutableBenchmarkParams() => BenchmarkParams ??= new BenchmarkParams();
+
     /// <summary>A copy (upstream's engine keeps its EngineSettings by value).</summary>
-    public EngineSettings Clone() => (EngineSettings)MemberwiseClone();
+    public EngineSettings Clone()
+    {
+        var c = (EngineSettings)MemberwiseClone();
+        c.BenchmarkParams = BenchmarkParams?.Clone();
+        return c;
+    }
 }
 
 /// <summary>Port of <c>Engine</c> (EngineAdvancedImpl): loads a .litertlm model and creates sessions.</summary>
@@ -51,6 +69,9 @@ public sealed class Engine : IDisposable
     private readonly VisionLiteRtCompiledModelExecutor? _visionExecutor;
     private readonly AudioLiteRtCompiledModelExecutor? _audioExecutor;
     private readonly Func<string, Model?> _getModel;
+    /// <summary>The engine's benchmark info (init phases); each session starts with a copy. Null when benchmarking is
+    /// disabled.</summary>
+    private readonly BenchmarkInfo? _benchmarkInfo;
     private Session? _activeSession;
     /// <summary>The sessions that are not closed (the execution manager's session list).</summary>
     private readonly HashSet<Session> _livingSessions = new(ReferenceEqualityComparer.Instance);
@@ -60,8 +81,10 @@ public sealed class Engine : IDisposable
     public EngineSettings Settings { get; }
 
     private Engine(EngineSettings settings, Tokenizer.Tokenizer tokenizer, LlmMetadata? metadata, LlmLiteRtCompiledModelExecutor executor,
-        VisionLiteRtCompiledModelExecutor? visionExecutor, AudioLiteRtCompiledModelExecutor? audioExecutor, Func<string, Model?> getModel)
+        VisionLiteRtCompiledModelExecutor? visionExecutor, AudioLiteRtCompiledModelExecutor? audioExecutor, Func<string, Model?> getModel,
+        BenchmarkInfo? benchmarkInfo = null)
     {
+        _benchmarkInfo = benchmarkInfo;
         Settings = settings;
         Tokenizer = tokenizer;
         LlmMetadata = metadata;
@@ -82,17 +105,27 @@ public sealed class Engine : IDisposable
     {
         // The engine updates its own copy (e.g. MaybeSelectVisionSignatures sets the max vision tokens per image).
         settings = settings.Clone();
+        BenchmarkInfo? benchmarkInfo = settings.BenchmarkParams is { } benchmarkParams ? new BenchmarkInfo(benchmarkParams) : null;
+        benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Total);
+        benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.ModelAssets);
         string path = settings.ModelPath;
         using var header = LitertlmHeader.Read(path, new ReadHeaderOptions { Verify = true });
+        benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.ModelAssets);
+        benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.LlmMetadata);
         LlmMetadata? metadata = null;
         var mdSection = header.Sections.FirstOrDefault(s => s.DataType == AnySectionDataType.LlmMetadataProto);
         if (mdSection != null) metadata = LlmMetadata.Parser.ParseFrom(LitertlmReader.ReadSectionBytes(path, mdSection));
+        benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.LlmMetadata);
+        // Port note: upstream loads the tokenizer in parallel with the executor and records its duration
+        // (InitPhaseRecord); the port loads it first, on the calling thread.
+        benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Tokenizer);
         Tokenizer.Tokenizer tokenizer;
         var sp = header.Sections.FirstOrDefault(s => s.DataType == AnySectionDataType.SpTokenizer);
         if (sp != null) tokenizer = SentencePieceTokenizer.CreateFromBuffer(LitertlmReader.ReadSectionBytes(path, sp));
         else if (header.Sections.FirstOrDefault(s => s.DataType == AnySectionDataType.HfTokenizerZlib) is { } hf)
             tokenizer = HuggingFaceTokenizer.CreateFromJson(LitertlmReader.ReadHfTokenizerJson(path, hf));
         else throw LiteRtLmException.NotFound("The model has no tokenizer.");
+        benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Tokenizer);
         if (metadata != null)
         {
             ResolveTokenStrings(metadata, tokenizer);
@@ -113,6 +146,7 @@ public sealed class Engine : IDisposable
                 string.Equals(t as string, modelType, StringComparison.OrdinalIgnoreCase));
             return loaded[modelType] = section is null ? null : LiteRT.Model.CreateFromFile(path, (long)section.BeginOffset, (long)section.Size);
         }
+        benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Executor);
         int maxNumTokens = settings.MaxNumTokens;
         if (maxNumTokens == 0 && metadata is { MaxNumTokens: > 0 }) maxNumTokens = metadata.MaxNumTokens;
         var env = LiteRT.Environment.Create();
@@ -159,7 +193,9 @@ public sealed class Engine : IDisposable
             executor.Dispose();
             throw;
         }
-        return new Engine(settings, tokenizer, metadata, executor, vision, audio, GetModel);
+        benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Executor);
+        benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Total);
+        return new Engine(settings, tokenizer, metadata, executor, vision, audio, GetModel, benchmarkInfo);
     }
 
     /// <summary>Port of <c>ResourceManager::AcquireVisionExecutor</c>.</summary>
@@ -191,7 +227,7 @@ public sealed class Engine : IDisposable
     /// <summary>Port of <c>SerialExecutionManager::ProcessAndCombineContents</c>: token ids of the text, the
     /// images' and audios' embeddings (encoded by the vision / audio executors) with their placeholder ids, and the
     /// end tokens.</summary>
-    internal ExecutorInputs ProcessAndCombineContents(IReadOnlyList<InputData> preprocessedContents)
+    internal ExecutorInputs ProcessAndCombineContents(IReadOnlyList<InputData> preprocessedContents, BenchmarkInfo? benchmarkInfo = null)
     {
         var combined = new List<int>();
         var images = new List<ExecutorVisionData>();
@@ -205,10 +241,12 @@ public sealed class Engine : IDisposable
                     break;
                 case InputImage image:
                 {
+                    benchmarkInfo?.TimeMarkDelta("vision_executor");
                     ExecutorVisionData data;
                     if (image.IsTensorBuffer) data = AcquireVisionExecutor().Encode(image.Tensor!);
                     else if (image.IsTensorBufferMap) data = AcquireVisionExecutor().Encode(image.TensorMap!);
                     else throw LiteRtLmException.FailedPrecondition("Image tensor or tensor map is null in preprocessed_contents.");
+                    benchmarkInfo?.TimeMarkDelta("vision_executor");
                     // The last two dimensions are [..., image_token_num, model_dimension].
                     var dims = data.Embeddings.TensorType.Layout.Dimensions;
                     combined.AddRange(Enumerable.Repeat(MultiModalSpecialTokens.Vision, dims[^2]));
@@ -231,7 +269,10 @@ public sealed class Engine : IDisposable
                     else
                     {
                         if (!audio.IsTensorBuffer) throw LiteRtLmException.FailedPrecondition("The audio is not a preprocessed tensor.");
-                        data = AcquireAudioExecutor().Encode(audio.GetPreprocessedAudioTensor());
+                        var spectrogram = audio.GetPreprocessedAudioTensor();
+                        benchmarkInfo?.TimeMarkDelta("audio_executor");
+                        data = AcquireAudioExecutor().Encode(spectrogram);
+                        benchmarkInfo?.TimeMarkDelta("audio_executor");
                     }
                     if (data.ValidTokens > 0)
                     {
@@ -288,7 +329,16 @@ public sealed class Engine : IDisposable
     public Session CreateSession(SessionConfig? config = null)
     {
         config ??= SessionConfig.CreateDefault();
+        // Each session has its own benchmark info, which is populated with the session-specific information.
+        var sessionBenchmarkInfo = _benchmarkInfo?.Clone();
+        sessionBenchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Session);
         config.MaybeUpdateAndValidate(LlmMetadata, Settings);
+        if (sessionBenchmarkInfo is not null && sessionBenchmarkInfo.GetBenchmarkParams().NumPrefillTokens > 0 && config.ApplyPromptTemplateInSession)
+        {
+            // SessionAdvanced::Create: "Benchmark has num_prefill_tokens > 0; forcing apply_prompt_template_in_session to
+            // false."
+            config.ApplyPromptTemplateInSession = false;
+        }
         // The session's context handler starts with a fresh context; it is restored when the session first runs. The
         // audio context needs no executor state (CreateNewContext builds a fresh one).
         // CreateContextHandler loads the audio executor first; RegisterNewSession then checks both modalities.
@@ -301,7 +351,9 @@ public sealed class Engine : IDisposable
         session.InitializeContextHandler(new SharedProcessedContext(new LlmLiteRtCompiledModelExecutor.ProcessedContext()),
             new RuntimeConfig { SamplerParams = config.SamplerParams, OutputHeads = config.NumOutputCandidates }, new RuntimeState());
         session.AudioContext = audioContext;
+        session.BenchmarkInfo = sessionBenchmarkInfo;
         Register(session);
+        sessionBenchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Session);
         return session;
     }
 
@@ -542,6 +594,19 @@ public class Session
 
     internal Engine Engine => _engine;
 
+    /// <summary>The session's benchmark info (the execution manager's SessionInfo::benchmark_info); null when
+    /// benchmarking is disabled.</summary>
+    internal BenchmarkInfo? BenchmarkInfo { get; set; }
+
+    /// <summary>Port of <c>GetBenchmarkInfo</c>: a copy of the session's benchmark info.</summary>
+    public BenchmarkInfo GetBenchmarkInfo() => BenchmarkInfo?.Clone() ??
+        throw LiteRtLmException.Internal("Benchmark is not enabled. Please make sure the BenchmarkParams is set in the EngineSettings.");
+
+    /// <summary>Port of <c>GetMutableBenchmarkInfo</c> (ExecutionManager::GetMutableBenchmarkInfo): the session's
+    /// benchmark info itself.</summary>
+    public BenchmarkInfo GetMutableBenchmarkInfo() => BenchmarkInfo ??
+        throw LiteRtLmException.InvalidArgument("Session does not have benchmark info.");
+
     public bool IsClosed { get; private set; }
 
     /// <summary>Port of <c>SessionAdvanced::Clone</c> (AddCloneSessionTask): a new session on the same engine that shares
@@ -556,6 +621,8 @@ public class Session
         clone._state = _state;
         clone._lastPrefillTokenId = _lastPrefillTokenId;
         clone._randomState = _randomState.Clone();
+        // The clone task copies the session's benchmark info.
+        clone.BenchmarkInfo = BenchmarkInfo?.Clone();
         // Port note: upstream's clone task follows the session's last task, so it inherits its end state.
         clone.MaxNumTokensReached = MaxNumTokensReached;
         _engine.Register(clone);
@@ -627,9 +694,21 @@ public class Session
     private List<InputData> PreprocessContents(IReadOnlyList<InputData> contents)
     {
         string bos = BosString;
+        // When benchmarking multimodal inputs, ApplyPromptTemplates splits the turn into several InputText chunks around
+        // the image / audio (BOS, user turn prefix, prompt + turn suffix): only the last non-empty raw InputText chunk
+        // is resized to num_prefill_tokens and timed by TimeTextToTokenIds.
+        int lastTextIndex = -1;
+        if (BenchmarkInfo is not null)
+            for (int i = contents.Count - 1; i >= 0; i--)
+                if (contents[i] is InputText { IsTensorBuffer: false } t && t.GetRawTextString().Length > 0)
+                {
+                    lastTextIndex = i;
+                    break;
+                }
         var preprocessed = new List<InputData>();
-        foreach (var content in contents)
+        for (int index = 0; index < contents.Count; index++)
         {
+            var content = contents[index];
             switch (content)
             {
                 case InputText text when text.IsTensorBuffer:
@@ -641,8 +720,21 @@ public class Session
                     if (raw.Length == 0) continue;
                     bool bosFound = bos.Length > 0 && raw.StartsWith(bos, StringComparison.Ordinal);
                     if (bosFound) raw = raw[bos.Length..];
+                    // StringToProcessedInputText.
+                    var benchmarkInfo = index == lastTextIndex ? BenchmarkInfo : null;
+                    int benchmarkPrefillTokenCount = 0;
+                    if (benchmarkInfo is not null)
+                    {
+                        benchmarkPrefillTokenCount = benchmarkInfo.GetBenchmarkParams().NumPrefillTokens;
+                        benchmarkInfo.TimeTextToTokenIdsStart();
+                    }
                     var ids = _engine.Tokenizer.TextToTokenIds(raw);
-                    preprocessed.Add(new InputText(bosFound ? [Config.StartTokenId, .. ids] : ids));
+                    // A benchmark with num_prefill_tokens prefills that many tokens: the ids are truncated or padded with
+                    // zeros (std::vector::resize).
+                    if (benchmarkPrefillTokenCount > 0) Array.Resize(ref ids, benchmarkPrefillTokenCount);
+                    else if (bosFound) ids = [Config.StartTokenId, .. ids];
+                    benchmarkInfo?.TimeTextToTokenIdsEnd(ids.Length);
+                    preprocessed.Add(new InputText(ids));
                     break;
                 }
                 case InputImage image:
@@ -674,8 +766,14 @@ public class Session
         if (contents.Count == 0) throw LiteRtLmException.InvalidArgument("Input is empty.");
         _engine.EnsureActive(this);
         bool isFirstTurn = _state == SessionState.Fresh;
-        var type = Config.ApplyPromptTemplateInSession ? (isFirstTurn || _state == SessionState.Decoded ? ContentType.First : ContentType.Middle) : ContentType.NA;
-        var preprocessed = PreprocessContents(ApplyPromptTemplates(contents, type, isFirstTurn));
+        List<InputData> preprocessed;
+        // A benchmark with num_prefill_tokens > 0 prefills the contents without prompt templates (and BOS).
+        if (BenchmarkInfo is not null && BenchmarkInfo.GetBenchmarkParams().NumPrefillTokens > 0) preprocessed = PreprocessContents(contents);
+        else
+        {
+            var type = Config.ApplyPromptTemplateInSession ? (isFirstTurn || _state == SessionState.Decoded ? ContentType.First : ContentType.Middle) : ContentType.NA;
+            preprocessed = PreprocessContents(ApplyPromptTemplates(contents, type, isFirstTurn));
+        }
         // SessionAdvanced marks the session prefilled when it queues the task; the execution manager
         // (ProcessAndCombineContents) then encodes the media and fails a prefill without any token.
         _state = SessionState.Prefilled;
@@ -684,7 +782,7 @@ public class Session
         ExecutorInputs inputs;
         try
         {
-            inputs = _engine.ProcessAndCombineContents(preprocessed);
+            inputs = _engine.ProcessAndCombineContents(preprocessed, BenchmarkInfo);
         }
         catch (LiteRtLmException e) when (e.Message == "No token IDs found in preprocessed_contents." && Config.AudioModalityEnabled &&
                                           _engine.AcquireAudioExecutor().GetAudioExecutorProperties().IsStreamingModel)
@@ -693,7 +791,7 @@ public class Session
             // chunk; the empty prefill is skipped.
             return;
         }
-        Tasks.Prefill(_engine.Locked(this), inputs);
+        Tasks.Prefill(_engine.Locked(this), inputs, BenchmarkInfo);
         _lastPrefillTokenId = inputs.TokenIds[^1];
     }
 
@@ -720,12 +818,12 @@ public class Session
         if (Config.ApplyPromptTemplateInSession)
         {
             var suffix = PreprocessContents(ApplyPromptTemplates([new InputText("")], ContentType.Last, isFirstTurn: false));
-            if (suffix.Count > 0) Tasks.Prefill(_engine.Locked(this), _engine.ProcessAndCombineContents(suffix));
+            if (suffix.Count > 0) Tasks.Prefill(_engine.Locked(this), _engine.ProcessAndCombineContents(suffix, BenchmarkInfo), BenchmarkInfo);
         }
         _state = SessionState.Decoded;
         _stopTokenDetector.ResetBatch();
         var r = Tasks.Decode(_engine.Locked(this), _engine.Tokenizer, _stopTokenDetector, Config.NumOutputCandidates, _randomState,
-            maxOutputTokens ?? Config.MaxOutputTokens, onStep, cancellation, decodeConfig, Config.SpeculativeDecodingConfig);
+            maxOutputTokens ?? Config.MaxOutputTokens, onStep, cancellation, decodeConfig, Config.SpeculativeDecodingConfig, BenchmarkInfo);
         MaxNumTokensReached = r.TaskState == TaskState.MaxNumTokensReached;
         return r;
     }

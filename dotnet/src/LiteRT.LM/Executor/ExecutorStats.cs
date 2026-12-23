@@ -8,6 +8,8 @@ namespace LiteRT.LM.Executor;
 /// <summary>Port of <c>ExecutorStats</c>.</summary>
 public sealed class ExecutorStats
 {
+    /// <summary>The latency name of the total execution latency (kTotalLatency).</summary>
+    public const string TotalLatencyName = "Total";
     public const string PlainStepsMetric = "plain_steps";
     public const string LogitsStepsMetric = "logits_steps";
     public const string MtpRoundsMetric = "mtp_rounds";
@@ -74,6 +76,19 @@ public sealed class ExecutorStats
         foreach (var (k, v) in Latencies) if (k == name) return v;
         return TimeSpan.Zero;
     }
+
+    /// <summary>Whether the counter <paramref name="name"/> was recorded (GetMetric(name).has_value()).</summary>
+    public bool HasMetric(string name)
+    {
+        foreach (var (k, _) in Metrics) if (k == name) return true;
+        return false;
+    }
+
+    /// <summary>Whether no metric or latency was recorded (empty).</summary>
+    public bool IsEmpty => Metrics.Count == 0 && Latencies.Count == 0;
+
+    /// <summary>Port of <c>GetTotalLatency</c>.</summary>
+    public TimeSpan TotalLatency => GetLatency(TotalLatencyName);
 
     public long PlainSteps => GetMetric(PlainStepsMetric);
     public TimeSpan PlainStepTime => GetLatency(PlainStepTimeLatency);

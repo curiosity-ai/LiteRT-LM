@@ -5,8 +5,7 @@
 // Port notes:
 // - The engine runs one session at a time on the calling thread, so SendMessageAsync's prefill / decode tasks run
 //   synchronously: SendMessage returns when the turn is done and SendMessageStream calls back on the calling thread.
-// - Not ported yet: benchmark info and the fallback for templates that fail with Unimplemented (only the noop template
-//   does).
+// - Not ported yet: the fallback for templates that fail with Unimplemented (only the noop template does).
 using System.Text.Json.Nodes;
 using Litert.Lm.Proto;
 using LiteRT.LM.Components;
@@ -74,6 +73,8 @@ public sealed class ConversationConfig
     internal DataProcessorConfig ResolvedProcessorConfig { get; private set; } = new GenericDataProcessorConfig();
     internal List<Channel> ResolvedChannels { get; private set; } = [];
     internal bool ResolvedEnableRewinding { get; private set; }
+    /// <summary>filter_channel_content_from_kv_cache as resolved by Build (off in a benchmark with num_prefill_tokens &gt; 0).</summary>
+    internal bool ResolvedFilterChannelContentFromKvCache { get; private set; }
     internal bool Built { get; private set; }
 
     public static ConversationConfig CreateDefault(Engine.Engine engine) => new ConversationConfig().Build(engine);
@@ -110,6 +111,12 @@ public sealed class ConversationConfig
         foreach (var c in channels)
             if (c.ChannelName.Length == 0) throw LiteRtLmException.InvalidArgument("Custom channel must have a non-empty channel_name.");
 
+        // A benchmark with num_prefill_tokens > 0 resizes every prefill to that many tokens. Prefilling a reply again
+        // without its channel content would then prefill that many tokens of a truncated or padded history, and record
+        // it as the last prefill turn of the benchmark instead of the prompt.
+        bool filterChannelContentFromKvCache = FilterChannelContentFromKvCache;
+        if (engine.Settings.BenchmarkParams is { NumPrefillTokens: > 0 }) filterChannelContentFromKvCache = false;
+
         DataProcessorConfig processorConfig = OverwriteProcessorConfig ?? ModelDataProcessorFactory.CreateDataProcessorConfigFromLlmModelType(
             metadata?.LlmModelType ?? new LlmModelType { GenericModel = new GenericModel() }, metadata?.ToolCallConfig, channels, metadata?.TextContentConfig);
 
@@ -118,6 +125,7 @@ public sealed class ConversationConfig
         ResolvedPromptTemplate = template;
         ResolvedProcessorConfig = processorConfig;
         ResolvedChannels = channels;
+        ResolvedFilterChannelContentFromKvCache = filterChannelContentFromKvCache;
         // ShouldEnableRewindingByDefault: false on CPU (and GPU / NPU), where contexts are saved and restored instead.
         ResolvedEnableRewinding = EnableRewinding ?? engine.Settings.Backend is not (Executor.Backend.Cpu or Executor.Backend.Gpu or Executor.Backend.Npu);
         Built = true;
@@ -186,6 +194,7 @@ public sealed class Conversation
     /// <summary>Conversation::Create.</summary>
     public static Conversation Create(Engine.Engine engine, ConversationConfig? config = null)
     {
+        long startTime = System.Diagnostics.Stopwatch.GetTimestamp();
         config ??= ConversationConfig.CreateDefault(engine);
         if (!config.Built) config.Build(engine);
         PromptUtils.ValidatePreface(config.ResolvedPreface);
@@ -216,6 +225,9 @@ public sealed class Conversation
             var inputs = processor.ToInputDataVector(text, config.ResolvedPreface.Messages as JsonArray ?? [], new DataProcessorArguments());
             if (inputs.Count > 0) session.RunPrefill(inputs);
         }
+        if (engine.Settings.IsBenchmarkEnabled)
+            conversation.GetMutableBenchmarkInfo().InitPhaseRecord(BenchmarkInfo.InitPhase.Conversation,
+                System.Diagnostics.Stopwatch.GetElapsedTime(startTime));
         return conversation;
     }
 
@@ -344,6 +356,13 @@ public sealed class Conversation
 
     /// <summary>GetTokenCount: the number of tokens in the session.</summary>
     public int GetTokenCount() => _session.CurrentStep;
+
+    /// <summary>Port of <c>GetBenchmarkInfo</c>: the session's benchmark info (a copy); fails with Internal when
+    /// benchmarking is not enabled.</summary>
+    public BenchmarkInfo GetBenchmarkInfo() => _session.GetBenchmarkInfo();
+
+    /// <summary>Port of <c>GetMutableBenchmarkInfo</c>.</summary>
+    public BenchmarkInfo GetMutableBenchmarkInfo() => _session.GetMutableBenchmarkInfo();
 
     /// <summary>SendMessage: sends a message and returns the reply (or the end-of-turn message of an appended message).</summary>
     public JsonObject SendMessage(JsonObject message, OptionalArgs? args = null) =>
@@ -511,7 +530,7 @@ public sealed class Conversation
             _checkpointAfterUserPrefill = false;
         }
 
-        if (_config.FilterChannelContentFromKvCache && Channels.Count > 0 && !isAppending && openChannelName is not null)
+        if (_config.ResolvedFilterChannelContentFromKvCache && Channels.Count > 0 && !isAppending && openChannelName is not null)
         {
             SaveCheckpoint();
             _checkpointMessageIndex = _history.Count - 1;
@@ -521,6 +540,12 @@ public sealed class Conversation
         var messagesForConversion = BuildMessagesForConversion(_preface, [message], wasHistoryEmpty && !_config.PrefillPrefaceOnInit);
         var processorArgs = args.Args ?? new DataProcessorArguments();
         var sessionInputs = _processor.ToInputDataVector(singleTurnText, messagesForConversion, processorArgs);
+
+        // An empty message that closes an appended turn only prefills the closing prompt template tokens. Prefill them as
+        // token ids so that a benchmark with num_prefill_tokens > 0 does not pad them to that many tokens and record them
+        // as an extra full-size prefill turn.
+        if (prevIsAppending && !args.HasPendingMessage && _engine.Settings.BenchmarkParams is { NumPrefillTokens: > 0 } && HasEmptyContent(message))
+            ConvertRawTextInputsToTokenIds(_engine.Tokenizer, sessionInputs);
 
         if (isAppending)
         {
@@ -547,7 +572,7 @@ public sealed class Conversation
         void CompleteMessage(JsonObject complete)
         {
             _history.Add(complete);
-            if (!_config.FilterChannelContentFromKvCache || !complete.ContainsKey(ChannelUtil.ChannelsKey))
+            if (!_config.ResolvedFilterChannelContentFromKvCache || !complete.ContainsKey(ChannelUtil.ChannelsKey))
             {
                 _checkpointMessageIndex = null;
                 _checkpointAfterUserPrefill = false;
@@ -579,7 +604,7 @@ public sealed class Conversation
                 RemoveTurnFromHistory();
                 throw;
             }
-            if (_config.FilterChannelContentFromKvCache && Channels.Count > 0 && openChannelName is null)
+            if (_config.ResolvedFilterChannelContentFromKvCache && Channels.Count > 0 && openChannelName is null)
             {
                 SaveCheckpoint();
                 _checkpointMessageIndex = _history.Count;
@@ -598,6 +623,37 @@ public sealed class Conversation
             throw;
         }
         internalCallback.OnResponses(new Responses(final.TaskState));
+    }
+
+    /// <summary>Port of <c>HasEmptyContent</c>: whether the message has no content, or only empty texts.</summary>
+    private static bool HasEmptyContent(JsonObject message)
+    {
+        if (!message.TryGetPropertyValue("content", out var content) || content is null) return true;
+        if (content is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.String) return ((string)v!).Length == 0;
+        if (content is not JsonArray items) return false;
+        foreach (var item in items)
+        {
+            if (item is not JsonObject o) return false;
+            if (!o.TryGetPropertyValue("type", out var type) || type is not JsonValue tv || tv.GetValueKind() != System.Text.Json.JsonValueKind.String ||
+                (string)tv! != "text")
+                return false;
+            if (o.TryGetPropertyValue("text", out var text) && text is JsonValue xv && xv.GetValueKind() == System.Text.Json.JsonValueKind.String &&
+                ((string)xv!).Length > 0)
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>Port of <c>ConvertRawTextInputsToTokenIds</c>: the non-empty raw texts become token ids.</summary>
+    private static void ConvertRawTextInputsToTokenIds(Tokenizer.Tokenizer tokenizer, List<InputData> inputs)
+    {
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            if (inputs[i] is not InputText { IsTensorBuffer: false } text) continue;
+            string raw = text.GetRawTextString();
+            if (raw.Length == 0) continue;
+            inputs[i] = new InputText(tokenizer.TextToTokenIds(raw));
+        }
     }
 
     /// <summary>CreateDecodeConfig: the decoding constraints of the message, the thinking budget (or, for a channel the
