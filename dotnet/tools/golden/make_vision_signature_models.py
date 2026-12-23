@@ -2,7 +2,9 @@
 (upstream builds them with a flatbuffer builder): signature i maps an input `image_input_names[i]` of
 [1, num_tokens[i] * 4, 3] (or `image_dims`) to a `features` output of [1, num_tokens[i], 8].
 
-Usage: python make_vision_signature_models.py <output dir>
+Also the encoders / adapters of engine_vision_utils_test.cc (budgets_*).
+
+Usage: python make_vision_signature_models.py <output dir> [model names (default: all)]
 """
 import os
 import sys
@@ -17,6 +19,10 @@ MODELS = {
     "non_patchified_4d": (["serving_default"], [16], ["images"], [1, 224, 224, 3]),
     "non_patchified_2d": (["serving_default"], [16], ["images"], [64, 3]),
     "multi_without_images": (["vision_64", "vision_128"], [64, 128], ["images", "pixel_values"], None),
+    # engine_vision_utils_test.cc's encoders / adapters (MaybeSelectVisionSignatures).
+    "budgets_gemma4": (["vision_70", "vision_280", "vision_560"], [70, 280, 560], ["images"] * 3, None),
+    "budgets_lfm2": (["vision_64", "vision_256", "vision_512"], [64, 256, 512], ["images"] * 3, None),
+    "budgets_qwen4": (["vision_64", "vision_256", "vision_576", "vision_1024"], [64, 256, 576, 1024], ["images"] * 4, None),
 }
 
 
@@ -44,7 +50,9 @@ def build(keys, tokens, names, dims):
 def main():
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
-    for name, spec in MODELS.items():
+    names = sys.argv[2:] or list(MODELS)
+    for name in names:
+        spec = MODELS[name]
         with open(os.path.join(out, f"{name}.tflite"), "wb") as f:
             f.write(build(*spec))
         print(name)

@@ -2,11 +2,12 @@
 // generic_data_processor_config.h, data_utils.cc (NormalizeContent, NormalizeMessageContent, ResponseTextToMessage) and
 // model_data_processor_factory.cc (CreateDataProcessorConfigFromLlmModelType, CreateModelDataProcessor).
 //
-// Port note: ToInputDataVector returns InputData (text, images, audio); of the processors, Gemma 3 / 3n splits image /
-// audio prompts (GemmaDataProcessors.cs). The generic processor's multimodal prompts and the vision-only processors
-// (MiniCPM-V, FastVLM) are not ported yet; creating a conversation that needs one fails with Unimplemented.
+// Port note: ToInputDataVector returns InputData (text, images, audio); the generic, Gemma 3 / 3n and Gemma 4 processors
+// split image / audio prompts. The vision-only processors (MiniCPM-V, FastVLM) are not ported yet; creating a
+// conversation that needs one fails with Unimplemented.
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using LiteRT.LM.Components.Preprocessor;
 using LiteRT.LM.Components.ToolUse;
 using Litert.Lm.Proto;
 using LiteRT.LM.Engine;
@@ -24,13 +25,31 @@ public sealed class DataProcessorArguments
 /// <summary>Configuration of a model data processor (one alternative of DataProcessorConfig).</summary>
 public abstract class DataProcessorConfig;
 
+/// <summary>MultimodalConfig: the image / audio settings of the generic processor.</summary>
+public sealed class MultimodalConfig
+{
+    /// <summary>Whether to enable image modality.</summary>
+    public bool ImageEnabled { get; set; }
+    /// <summary>Parameters for image preprocessing.</summary>
+    public ImagePreprocessParameter ImagePreprocessParameter { get; set; } = new();
+    /// <summary>Whether to enable audio modality.</summary>
+    public bool AudioEnabled { get; set; }
+    /// <summary>Configuration for audio preprocessing.</summary>
+    public Components.Preprocessor.AudioPreprocessorConfig AudioPreprocessorConfig { get; set; } =
+        Components.Preprocessor.AudioPreprocessorConfig.CreateDefaultUsmConfig();
+    /// <summary>Configuration for prompt processing.</summary>
+    public MultimodalPromptProcessingConfig ProcessingConfig { get; set; } = new();
+}
+
 /// <summary>GenericDataProcessorConfig.</summary>
 public sealed class GenericDataProcessorConfig : DataProcessorConfig
 {
+    /// <summary>When set, the generic processor operates in multimodal mode.</summary>
+    public MultimodalConfig? Multimodal { get; set; }
+    /// <summary>When set, the generic processor parses tool calls from model responses.</summary>
     public ToolCallConfig? ToolCallConfig { get; set; }
+    /// <summary>When set, the generic processor unwraps assistant text segments delimited by start and end.</summary>
     public TextContentConfig? TextContentConfig { get; set; }
-    /// <summary>Whether the model takes images or audio (multimodal prompt processing is not ported yet).</summary>
-    public bool Multimodal { get; set; }
 }
 
 /// <summary>Converts between conversation messages and model inputs / outputs (ModelDataProcessor).</summary>
@@ -60,6 +79,18 @@ public abstract class ModelDataProcessor
     public virtual string TextContentEnd => "";
 
     public bool ReturnErrorOnParseFailure { get; set; } = true;
+
+    /// <summary>CloneState: copies the state of <paramref name="other"/>, a processor of the same type (its audio
+    /// preprocessor's streaming state); Unimplemented for processors without state to clone.</summary>
+    public void CloneState(ModelDataProcessor other)
+    {
+        if (other.GetType() != GetType()) throw LiteRtLmException.InvalidArgument("The other ModelDataProcessor is not of the expected type.");
+        ReturnErrorOnParseFailure = other.ReturnErrorOnParseFailure;
+        CloneStateImpl(other);
+    }
+
+    /// <summary>CloneStateImpl (TypeSafeModelDataProcessor's default: Unimplemented).</summary>
+    protected virtual void CloneStateImpl(ModelDataProcessor other) => throw LiteRtLmException.Unimplemented("CloneState is not implemented.");
 }
 
 /// <summary>Port of data_utils.cc (message normalization).</summary>
@@ -105,16 +136,21 @@ public static class DataUtils
     }
 }
 
-/// <summary>GenericDataProcessor (text only).</summary>
+/// <summary>GenericDataProcessor.</summary>
 public sealed class GenericDataProcessor : ModelDataProcessor
 {
     private readonly GenericDataProcessorConfig _config;
     private readonly JsonPreface? _preface;
+    private readonly StbImagePreprocessor? _imagePreprocessor;
+    private AudioPreprocessorMiniAudio? _audioPreprocessor;
 
-    private GenericDataProcessor(GenericDataProcessorConfig config, JsonPreface? preface)
+    private GenericDataProcessor(GenericDataProcessorConfig config, JsonPreface? preface, StbImagePreprocessor? imagePreprocessor,
+        AudioPreprocessorMiniAudio? audioPreprocessor)
     {
         _config = config;
         _preface = preface;
+        _imagePreprocessor = imagePreprocessor;
+        _audioPreprocessor = audioPreprocessor;
     }
 
     /// <summary>A compiled tool-call regex with at least two capturing groups (RE2::NumberOfCapturingGroups).</summary>
@@ -174,14 +210,35 @@ public sealed class GenericDataProcessor : ModelDataProcessor
             if (config.ToolCallConfig is not null && config.TextContentConfig.Start == config.ToolCallConfig.FenceStart)
                 throw LiteRtLmException.InvalidArgument("text_content_config.start and tool_call_config.fence_start must not be equal.");
         }
-        if (config.Multimodal) throw LiteRtLmException.Unimplemented("Multimodal prompts are not ported yet.");
-        return new GenericDataProcessor(config, preface) { _toolCallRe = toolCallRe, _argumentRe = argumentRe };
+        StbImagePreprocessor? imagePreprocessor = null;
+        AudioPreprocessorMiniAudio? audioPreprocessor = null;
+        if (config.Multimodal is { } multimodal)
+        {
+            if (multimodal.ImageEnabled) imagePreprocessor = new StbImagePreprocessor();
+            if (multimodal.AudioEnabled) audioPreprocessor = AudioPreprocessorMiniAudio.Create(multimodal.AudioPreprocessorConfig);
+        }
+        return new GenericDataProcessor(config, preface, imagePreprocessor, audioPreprocessor) { _toolCallRe = toolCallRe, _argumentRe = argumentRe };
     }
 
     private Regex? _toolCallRe, _argumentRe;
 
-    public override List<InputData> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
-        [renderedTemplatePrompt];
+    /// <summary>ToInputDataVectorImpl: the rendered prompt as one text input, or, in multimodal mode, split at its image /
+    /// audio placeholders as the multimodal config says.</summary>
+    public override List<InputData> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args)
+    {
+        if (_config.Multimodal is not { } multimodal) return [new InputText(renderedTemplatePrompt)];
+        return MultimodalProcessorHelper.ProcessMultimodalPrompt(renderedTemplatePrompt, messages, _imagePreprocessor, _audioPreprocessor,
+            multimodal.ProcessingConfig, multimodal.ImagePreprocessParameter, args.VisualTokenBudget, args.DryRun);
+    }
+
+    /// <summary>CloneStateImpl: copies the other processor's audio preprocessor.</summary>
+    protected override void CloneStateImpl(ModelDataProcessor other)
+    {
+        var generic = (GenericDataProcessor)other;
+        if (generic._audioPreprocessor is null) return;
+        if (_audioPreprocessor is null) _audioPreprocessor = new AudioPreprocessorMiniAudio(generic._audioPreprocessor);
+        else _audioPreprocessor.CopyFrom(generic._audioPreprocessor);
+    }
 
     public override string CodeFenceStart => _config.ToolCallConfig?.FenceStart ?? "";
     public override string CodeFenceEnd => _config.ToolCallConfig?.FenceEnd ?? "";
@@ -318,8 +375,8 @@ public static class ModelDataProcessorFactory
                         throw LiteRtLmException.InvalidArgument("text_content_config.start and tool_call_config.fence_start must not be equal.");
                     config.TextContentConfig = textContentConfig;
                 }
-                var g = modelType.GenericModel;
-                config.Multimodal = g.ImageEnabled || g.AudioEnabled;
+                if (modelType.GenericModel.ImageEnabled || modelType.GenericModel.AudioEnabled)
+                    config.Multimodal = CreateGenericMultimodalConfig(modelType.GenericModel);
                 return config;
             }
             case LlmModelType.ModelTypeOneofCase.Gemma3:
@@ -345,6 +402,85 @@ public static class ModelDataProcessorFactory
             default:
                 throw LiteRtLmException.InvalidArgument("Unsupported model type");
         }
+    }
+
+    /// <summary>The multimodal part of CreateGenericDataProcessorConfig: the generic model's image / audio settings
+    /// (unset fields keep the defaults below; unset booleans are false).</summary>
+    public static MultimodalConfig CreateGenericMultimodalConfig(GenericModel g)
+    {
+        string GetTokenString(TokenUnion token) => Gemma3DataProcessor.GetTokenString(token);
+        var config = new MultimodalConfig { ImageEnabled = g.ImageEnabled, AudioEnabled = g.AudioEnabled };
+        var processing = new MultimodalPromptProcessingConfig
+        {
+            DelimiterRegex = g.HasDelimiterRegex ? g.DelimiterRegex : "",
+            ImageTokenRegex = g.HasImageTokenRegex ? g.ImageTokenRegex : "",
+            AudioTokenRegex = g.HasAudioTokenRegex ? g.AudioTokenRegex : "",
+            BoiToken = g.StartOfImageToken is not null ? GetTokenString(g.StartOfImageToken) : "",
+            EoiToken = g.EndOfImageToken is not null ? GetTokenString(g.EndOfImageToken) : "",
+            ImagePrefix = g.HasImagePrefix ? g.ImagePrefix : "",
+            ImageSuffix = g.HasImageSuffix ? g.ImageSuffix : "",
+            AddImageEnd = g.AddImageEnd,
+            BoaToken = g.StartOfAudioToken is not null ? GetTokenString(g.StartOfAudioToken) : "",
+            EoaToken = g.EndOfAudioToken is not null ? GetTokenString(g.EndOfAudioToken) : "",
+            AudioPrefix = g.HasAudioPrefix ? g.AudioPrefix : "",
+            AudioSuffix = g.HasAudioSuffix ? g.AudioSuffix : "",
+            AddAudioEnd = g.AddAudioEnd,
+        };
+        config.ProcessingConfig = processing;
+
+        int height = g.HasImageTensorHeight ? g.ImageTensorHeight : 0;
+        int width = g.HasImageTensorWidth ? g.ImageTensorWidth : 0;
+        config.ImagePreprocessParameter.TargetDimensions = [1, height, width, 3];
+        if (g.HasPatchWidth || g.HasPatchHeight || g.HasMaxNumPatches || g.HasPoolingKernelSize)
+            config.ImagePreprocessParameter.Patchify = new ImagePreprocessParameter.PatchifyConfig(g.PatchWidth, g.PatchHeight, g.MaxNumPatches,
+                g.PoolingKernelSize);
+
+        var fftPaddingType = Components.Preprocessor.AudioPreprocessorConfig.FftPaddingType.Right;
+        if (g.HasAudioFftPaddingType)
+        {
+            switch (g.AudioFftPaddingType)
+            {
+                case FftPaddingType.Right:
+                    fftPaddingType = Components.Preprocessor.AudioPreprocessorConfig.FftPaddingType.Right;
+                    break;
+                case FftPaddingType.Center:
+                    fftPaddingType = Components.Preprocessor.AudioPreprocessorConfig.FftPaddingType.Center;
+                    break;
+            }
+        }
+        config.AudioPreprocessorConfig = Components.Preprocessor.AudioPreprocessorConfig.Create(
+            sampleRateHz: g.HasAudioSampleRateHz ? g.AudioSampleRateHz : 16000,
+            numChannels: g.HasAudioNumChannels ? g.AudioNumChannels : 1,
+            frameLength: g.HasAudioFrameLength ? g.AudioFrameLength : 512,
+            hopLength: g.HasAudioHopLength ? g.AudioHopLength : 160,
+            fftLength: g.HasAudioFftLength ? g.AudioFftLength : 1024,
+            inputScale: g.HasAudioInputScale ? g.AudioInputScale : 32768.0f,
+            preEmphasisFactor: g.HasAudioPreEmphasisFactor ? g.AudioPreEmphasisFactor : 0.97f,
+            numMelBins: g.HasAudioNumMelBins ? g.AudioNumMelBins : 128,
+            melLowHz: g.HasAudioMelLowHz ? g.AudioMelLowHz : 125.0f,
+            melHighHz: g.HasAudioMelHighHz ? g.AudioMelHighHz : 7500.0f,
+            melFloor: g.HasAudioMelFloor ? g.AudioMelFloor : 1e-6f,
+            normalizeMel: g.AudioNormalizeMel,
+            addFloorToMelBeforeLog: g.AudioAddFloorToMelBeforeLog,
+            semicausalPadding: g.AudioSemicausalPadding,
+            nonZeroHanning: g.AudioNonZeroHanning,
+            periodicHanning: g.AudioPeriodicHanning,
+            fftPaddingType: fftPaddingType,
+            skipMelSpectrogramExtraction: g.SkipMelSpectrogramExtraction,
+            bufferLastFrame: false);
+        return config;
+    }
+
+    /// <summary>ValidateVisualTokenBudget: a visual token budget must be positive and at most the engine's max vision
+    /// tokens per image. Port note: upstream checks the budget of the Gemma 4, generic and Qwen 4 arguments, the
+    /// alternatives of DataProcessorArguments that carry one; the port's single arguments class always does.</summary>
+    public static void ValidateVisualTokenBudget(DataProcessorArguments args, int maxVisionTokensPerImage)
+    {
+        if (args.VisualTokenBudget is not int budget) return;
+        if (budget <= 0) throw LiteRtLmException.InvalidArgument("Visual token budget must be positive.");
+        if (budget > maxVisionTokensPerImage)
+            throw LiteRtLmException.InvalidArgument(
+                $"Visual token budget ({budget}) cannot be larger than the engine's max vision tokens per image ({maxVisionTokensPerImage}).");
     }
 
     /// <summary>CreateModelDataProcessor.</summary>

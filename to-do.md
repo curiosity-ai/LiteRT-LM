@@ -190,7 +190,7 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] FunctionGemma, Qwen 3 / 2.5, Qwen 4 (regex tool calls), LFM2 and MiniCPM 5 data processors for text, with
   their metadata configs (and Gemma 4's tool settings from the metadata); their processor tests and the factory
   tests are ported
-- [ ] MiniCPM-V and FastVLM processors and multimodal prompt processing (images / audio / video) for all processors
+- [ ] MiniCPM-V and FastVLM processors and video prompts (image / audio prompts: Gemma 3 / 3n, Gemma 4, generic)
 - [x] Tool calls (`Components/ToolUse`): upstream's Rust fc / python / json parsers (ANTLR-style lexers with the
   same longest-match and error-recovery rules), `ParseTextAndToolCalls` and the regex syntax, Python and FC tool /
   value formatting; wired into the generic, Gemma 3 and Gemma 4 processors (`ResponseTextToMessage`,
@@ -243,12 +243,35 @@ add discovered work. See `CLAUDE.md` for conventions.
       prompts with its config from `gemma3n` / `gemma3`. `MultimodalGoldenTests`: all 24 cases match (rendered prompts,
       replies, token counts, error codes and texts). The 6 `executor_runs` cases match input_pos, masks, per-layer
       embeddings and text / end-of-audio / padding embedding rows bit for bit; image / audio rows are within 1.5e-5
-      of the engine's (diagnosed: XNNPACK's vision encoder kernels; the engine's log-mel spectrogram differs from
-      upstream's sources in a few low mel bins of some frames, cause not found - compiler flags of the wheel?); with
-      the engine's image / audio rows put in, the logits are within 6e-7 of the step's logit scale. Remaining:
-      - [ ] bit-exact image / audio embeddings vs the engine (an XNNPACK-order AVERAGE_POOL_2D / FC / TANH in the
-            LiteRT port's default mode; find the log-mel difference of the litert-lm-api build)
+      of the engine's (diagnosed: XNNPACK's vision / audio encoder kernels); with the engine's image / audio rows put
+      in, the logits are within 6e-7 of the step's logit scale.
+- [x] Gemma 4 and generic-model media prompts. Test models + goldens: `tests/golden/multimodal_gemma4` (Gemma 4-style:
+      patchified images through a two-signature ViT encoder `vision_4` / `vision_16` with `positions_xy` and paired
+      adapter signatures, Gemma 4 audio config, end-of-image / end-of-audio models) and `tests/golden/multimodal_generic`
+      (generic model: custom placeholders / tokens / prefixes / suffixes, fixed 48x32 images, a custom 64-bin log-mel
+      config, `add_image_end`, no audio end) (`tools/golden/make_multimodal_gemma4_test_model.py`,
+      `make_multimodal_gemma4_golden.py`, READMEs there). Done: `Gemma4DataProcessor` image / audio prompts (patchify
+      config and media tokens from the `gemma4` metadata, visual token budgets), `GenericDataProcessor` multimodal mode
+      (`MultimodalConfig` from `CreateGenericDataProcessorConfig`), `CloneState` (Gemma 3, generic), RE2's
+      FindAndConsume semantics for a delimiter regex without a group, `MaybeSelectVisionSignatures` (engine max / min
+      vision tokens per image, encoder / adapter signature selection; Engine/EngineVisionUtils.cs) and
+      `ValidateVisualTokenBudgetForEngine`. `MultimodalGoldenTests`: all 29 Gemma 4 and 25 generic cases match
+      (rendered prompts, replies, token counts, errors incl. the budget errors); executor runs bit-exact except image /
+      audio rows (within 6.4e-6, XNNPACK encoder kernels). Ported tests: the media tests of
+      gemma4_data_processor_test.cc / generic_data_processor_test.cc, the factory's Gemma 4 / generic multimodal tests,
+      engine_vision_utils_test.cc (`MultimodalDataProcessorTests`).
+- [x] Log-mel spectrograms bit-exact vs the engine (`EngineLogMelGoldenTests`, USM / Gemma 4 / generic configs, 16 and
+      24 kHz audio; `tools/golden/make_engine_log_mel_golden.py` with pass-through probe models). Cause of the old
+      difference (up to 1.8e-4 with the Gemma 4 config): upstream's shipped build evaluates the Hanning window's
+      `cos(float)` as a correctly rounded `cosf` and `std::log(float)` as a correctly rounded `logf`; the GCC /
+      libstdc++ / glibc harness of `AudioPreprocessorGoldenTests` uses the double `cos` and glibc's `logf`
+      (`AudioPreprocessorConfig.LibstdcxxMath`, set by those tests).
+      Remaining:
+      - [ ] bit-exact image / audio embeddings vs the engine (an XNNPACK-order AVERAGE_POOL_2D / FC / BATCH_MATMUL /
+            TANH in the LiteRT port's default mode)
       - [ ] prefill / decode with embeddings from the inputs when there is no embedding lookup, vision / audio
             per-layer embeddings, mRoPE, video items (`VideoInputExpander`), streaming audio across turns
-            (`AudioSessionAdvanced`, audio contexts per session), Gemma 4 / generic / MiniCPM-V / FastVLM media prompts
+            (`AudioSessionAdvanced`, audio contexts per session), MiniCPM-V / FastVLM media prompts, Gemma 4's
+            `merge_patches` (12B) and `skip_mel_spectrogram_extraction` paths against the engine (ported, not
+            golden-tested)
 - [ ] Embedding engine

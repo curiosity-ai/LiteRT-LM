@@ -3,7 +3,8 @@
 // audio_preprocessor_utils.cc and mel_filterbank.cc unmodified with kissfft 131.1.0, PFFFT v1.0.0 (SSE build) and
 // miniaudio 0.11.22 (the versions upstream pins). Covers kiss_fftr and pffft power spectra, the full log-mel pipelines
 // of AudioPreprocessorMiniAudio (kissfft) and AudioPreprocessorPffft, and miniaudio decoding (WAV in its sample formats,
-// channel downmix, the linear resampler, native FLAC).
+// channel downmix, the linear resampler, native FLAC). The harness builds with GCC / libstdc++ / glibc, whose float math
+// differs from upstream's shipped build (AudioPreprocessorConfig.LibstdcxxMath).
 using System.Security.Cryptography;
 using System.Text.Json;
 using LiteRT.LM.Components.Preprocessor;
@@ -95,7 +96,16 @@ public sealed class AudioPreprocessorGoldenTests
         AssertBitExact(Floats(Blob(c.GetProperty("output"))), [.. power]);
     }
 
+    /// <summary>The harness's config: built with GCC / libstdc++ / glibc, so with their float math (the port's
+    /// LibstdcxxMath; the default math is the engine's, checked by MultimodalGoldenTests).</summary>
     private static AudioPreprocessorConfig Config(string name)
+    {
+        var config = DefaultMathConfig(name);
+        config.LibstdcxxMath = true;
+        return config;
+    }
+
+    private static AudioPreprocessorConfig DefaultMathConfig(string name)
     {
         switch (name)
         {

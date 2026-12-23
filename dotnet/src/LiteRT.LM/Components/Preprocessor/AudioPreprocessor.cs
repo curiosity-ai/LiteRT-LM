@@ -71,6 +71,12 @@ public sealed class AudioPreprocessorConfig
             melFloor, normalizeMel, addFloorToMelBeforeLog, semicausalPadding, nonZeroHanning, periodicHanning, fftPaddingType,
             skipMelSpectrogramExtraction, bufferLastFrame);
 
+    /// <summary>Port note: the float math of upstream's sources as GCC / libstdc++ / glibc build them (the double
+    /// <c>cos</c> in the Hanning window, glibc's <c>logf</c>), which the golden harness of
+    /// tools/golden/audio_preprocessor compiles; false (the default) is the math of upstream's shipped build
+    /// (litert-lm-api: correctly rounded <c>cosf</c> / <c>logf</c>), see <see cref="AudioPreprocessorUtils.GetHanningWindow"/>.</summary>
+    internal bool LibstdcxxMath { get; set; }
+
     /// <summary>Copies the config (upstream copies it by value).</summary>
     public AudioPreprocessorConfig Clone() => (AudioPreprocessorConfig)MemberwiseClone();
 

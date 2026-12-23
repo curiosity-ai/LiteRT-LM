@@ -1,6 +1,8 @@
 // Golden tests of image and audio input through the Conversation API against upstream's engine (litert-lm-api, CPU),
-// recorded by tools/golden/make_multimodal_golden.py on tests/golden/multimodal/multimodal_test.litertlm (see the README
-// there): per turn the rendered prompt, the reply and the token count, or the engine's error; for the cases with
+// recorded by tools/golden/make_multimodal_golden.py on tests/golden/multimodal/multimodal_test.litertlm (Gemma 3n-style)
+// and by tools/golden/make_multimodal_gemma4_golden.py on tests/golden/multimodal_gemma4 (Gemma 4-style: patchified
+// images through a multi-signature ViT with positions_xy, Gemma 4 audio config, visual token budgets) and
+// tests/golden/multimodal_generic (generic model with custom media tokens and log-mel config) (see the READMEs there): per turn the rendered prompt, the reply and the token count, or the engine's error; for the cases with
 // `executor_runs`, every LLM signature run's inputs (input_pos, embeddings, per-layer embeddings, mask) and the decode
 // logits, from the engine debugger's tensor dumps.
 using System.Text.Json.Nodes;
@@ -15,8 +17,12 @@ namespace LiteRT.LM.Tests;
 
 public sealed class MultimodalGoldenTests
 {
-    private static readonly string Dir = Path.Combine(TestData.Root, "dotnet", "tests", "golden", "multimodal");
-    private static readonly JsonObject Golden = (JsonObject)JsonNode.Parse(File.ReadAllText(Path.Combine(Dir, "multimodal.json")))!;
+    /// <summary>The golden sets: tests/golden/&lt;set&gt;/&lt;set&gt;.json (the Gemma 3n-style, Gemma 4-style and generic-model test
+    /// models).</summary>
+    private static readonly string[] Sets = ["multimodal", "multimodal_gemma4", "multimodal_generic"];
+
+    private static readonly Dictionary<string, JsonObject> Goldens = Sets.ToDictionary(s => s,
+        s => (JsonObject)JsonNode.Parse(File.ReadAllText(Path.Combine(TestData.Root, "dotnet", "tests", "golden", s, s + ".json")))!);
 
     /// <summary>
     /// The decode logits may differ from the engine's by this much relative to the step's logits (max |logit|, 30 to 50
@@ -31,24 +37,25 @@ public sealed class MultimodalGoldenTests
 
     /// <summary>
     /// How far the port's image / audio embedding rows may be from the engine's, relative to max(1, |value|); every
-    /// other row (text, end-of-audio, padding, per-layer embeddings) must be bit-exact. Measured: up to 1.5e-5.
-    /// Diagnosis (tools: the engine itself, ai-edge-litert, and encoder / adapter weights patched to expose the encoder
-    /// input): the vision rows differ because the engine runs the vision encoder through XNNPACK, whose
-    /// AVERAGE_POOL_2D / FULLY_CONNECTED / TANH round differently from the port's (and the builtin) kernels -
-    /// ai-edge-litert's XNNPACK reproduces the engine's rows bit for bit from the port's preprocessed image, its builtin
-    /// kernels are 8.5e-6 off like the port's. The audio rows differ because the engine's log-mel spectrogram (built
-    /// into the litert-lm-api wheel) differs from upstream's preprocessing sources compiled as the reference harness of
-    /// AudioPreprocessorGoldenTests (which the port matches bit for bit) in a few low mel bins of some frames: the
-    /// 32-frame means the encoder takes are equal to the ULP except for those groups (up to 8e-6).
+    /// other row (text, end-of-image / end-of-audio, padding, per-layer embeddings) must be bit-exact. Measured: up to
+    /// 1.5e-5 (image rows 1.4e-5 on the Gemma 3n-style model, 4e-6 on the Gemma 4-style ViT and the generic model;
+    /// audio rows 6.4e-6). Diagnosis (tools: the engine itself, ai-edge-litert, and encoder / adapter weights patched to
+    /// expose the encoder input): the engine runs the vision / audio encoders and adapters through XNNPACK, whose
+    /// AVERAGE_POOL_2D / FULLY_CONNECTED / BATCH_MATMUL / TANH round differently from the port's (and the builtin)
+    /// kernels - ai-edge-litert's XNNPACK reproduces the engine's vision rows bit for bit from the port's preprocessed
+    /// image (Gemma 3n-style model), its builtin kernels are 8.5e-6 off like the port's. The audio encoders' inputs, the
+    /// log-mel spectrograms, are the engine's bit for bit (EngineLogMelGoldenTests; they differed by up to 1.8e-4 until
+    /// the port's Hanning window and log took the engine's correctly rounded cosf / logf).
     /// </summary>
     private const double MultimodalEmbeddingTolerance = 3e-5;
 
     /// <summary>-0.7 * FLT_MAX, the masked value of the attention mask.</summary>
     private const float MaskedValue = -0.7f * float.MaxValue;
 
-    public static IEnumerable<object[]> Cases() => ((JsonArray)Golden["cases"]!).Select(c => new object[] { (string)c!["name"]! });
+    public static IEnumerable<object[]> Cases() =>
+        Sets.SelectMany(set => ((JsonArray)Goldens[set]["cases"]!).Select(c => new object[] { set, (string)c!["name"]! }));
 
-    private static JsonObject Case(string name) => (JsonObject)((JsonArray)Golden["cases"]!).First(c => (string)c!["name"]! == name)!;
+    private static JsonObject Case(string set, string name) => (JsonObject)((JsonArray)Goldens[set]["cases"]!).First(c => (string)c!["name"]! == name)!;
 
     /// <summary>One LLM signature run: its inputs before it ran (and the rows whose token is an image / audio
     /// placeholder) and its logits.</summary>
@@ -66,20 +73,20 @@ public sealed class MultimodalGoldenTests
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
-    public void MatchesUpstream(string name)
+    public void MatchesUpstream(string set, string name)
     {
-        var c = Case(name);
-        if (((JsonArray)c["turns"]!).Any(t => t!["executor_runs"] is JsonArray)) RunConversation(c, withEngineEmbeddings: true);
-        RunConversation(c, withEngineEmbeddings: false);
+        var c = Case(set, name);
+        if (((JsonArray)c["turns"]!).Any(t => t!["executor_runs"] is JsonArray)) RunConversation(Goldens[set], c, withEngineEmbeddings: true);
+        RunConversation(Goldens[set], c, withEngineEmbeddings: false);
     }
 
-    private static void RunConversation(JsonObject c, bool withEngineEmbeddings)
+    private static void RunConversation(JsonObject golden, JsonObject c, bool withEngineEmbeddings)
     {
         string name = (string)c["name"]! + (withEngineEmbeddings ? " (engine embeddings)" : "");
         bool multimodal = (string)c["engine"]! == "multimodal";
         using var engine = Engine.Engine.Create(new EngineSettings
         {
-            ModelPath = Path.Combine(TestData.Root, (string)Golden["model"]!),
+            ModelPath = Path.Combine(TestData.Root, (string)golden["model"]!),
             MaxNumTokens = (int)c["max_num_tokens"]!,
             VisionBackend = multimodal ? Backend.Cpu : null,
             AudioBackend = multimodal ? Backend.Cpu : null,
@@ -101,6 +108,12 @@ public sealed class MultimodalGoldenTests
         if (c["system"] is JsonValue sys)
             config.Preface = new JsonPreface { Messages = new JsonArray(new JsonObject { ["role"] = "system", ["content"] = (string)sys! }) };
         var conversation = LiteRT.LM.Conversation.Conversation.Create(engine, config);
+        // The conversation's visual_token_budget, which the C API (GetDataProcessorArguments) passes to the Gemma 4 and
+        // Qwen 4 processors only.
+        DataProcessorArguments? processorArgs = null;
+        if (c["visual_token_budget"] is JsonValue budget && engine.LlmMetadata?.LlmModelType?.ModelTypeCase is
+                LlmModelType.ModelTypeOneofCase.Gemma4 or LlmModelType.ModelTypeOneofCase.Qwen4)
+            processorArgs = new DataProcessorArguments { VisualTokenBudget = (int)budget };
         bool greedy = (int)sampler["top_k"]! == 1;
 
         var runs = new List<Run>();
@@ -130,13 +143,13 @@ public sealed class MultimodalGoldenTests
             if (turn["error"] is JsonValue err)
             {
                 var e = Assert.ThrowsAny<LiteRtLmException>(() =>
-                    conversation.SendMessage(message, new OptionalArgs { MaxOutputTokens = maxOutput, ExtraContext = [] }));
+                    conversation.SendMessage(message, new OptionalArgs { MaxOutputTokens = maxOutput, ExtraContext = [], Args = processorArgs }));
                 AssertUpstreamError((string)err!, e, (JsonObject)turn["message"]!);
                 Assert.Equal((int)turn["token_count_after_error"]!, conversation.GetTokenCount());
                 turnIndex++;
                 continue;
             }
-            var reply = conversation.SendMessage(message, new OptionalArgs { MaxOutputTokens = maxOutput, ExtraContext = [] });
+            var reply = conversation.SendMessage(message, new OptionalArgs { MaxOutputTokens = maxOutput, ExtraContext = [], Args = processorArgs });
             reply.Remove(EndOfTurn.FinishReasonKey);
             reply.Remove(EndOfTurn.ExecutorStatsKey);
             if (withEngineEmbeddings && expectedRuns is not null) AssertRunsMatch(expectedRuns, runs, $"{name} turn {turnIndex}");

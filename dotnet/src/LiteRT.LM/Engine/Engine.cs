@@ -28,6 +28,14 @@ public sealed class EngineSettings
     public Backend? VisionBackend { get; set; }
     /// <summary>The audio executor's backend (its AudioExecutorSettings); null disables audio input.</summary>
     public Backend? AudioBackend { get; set; }
+    /// <summary>The most vision tokens an image may take (GetMaxVisionTokensPerImage); by default the model type's
+    /// patch budget, set when the engine is created (MaybeSelectVisionSignatures).</summary>
+    public int? MaxVisionTokensPerImage { get; set; }
+    /// <summary>The fewest vision tokens of the vision signatures to load (GetMinVisionTokensPerImage).</summary>
+    public int? MinVisionTokensPerImage { get; set; }
+
+    /// <summary>A copy (upstream's engine keeps its EngineSettings by value).</summary>
+    public EngineSettings Clone() => (EngineSettings)MemberwiseClone();
 }
 
 /// <summary>Port of <c>Engine</c> (EngineAdvancedImpl): loads a .litertlm model and creates sessions.</summary>
@@ -58,6 +66,8 @@ public sealed class Engine : IDisposable
     /// <summary>Creates an engine from a .litertlm file (port of <c>EngineFactory::CreateDefault</c> on the CPU).</summary>
     public static Engine Create(EngineSettings settings)
     {
+        // The engine updates its own copy (e.g. MaybeSelectVisionSignatures sets the max vision tokens per image).
+        settings = settings.Clone();
         string path = settings.ModelPath;
         using var header = LitertlmHeader.Read(path, new ReadHeaderOptions { Verify = true });
         LlmMetadata? metadata = null;
@@ -114,8 +124,12 @@ public sealed class Engine : IDisposable
             // Vision / audio executor settings on a model without the encoder disable the modality (upstream logs a
             // warning).
             if (settings.VisionBackend is Backend visionBackend && GetModel("tf_lite_vision_encoder") is { } visionEncoder)
-                vision = VisionLiteRtCompiledModelExecutor.Create(new VisionExecutorSettings { EncoderBackend = visionBackend }, env, visionEncoder,
-                    GetModel("tf_lite_vision_adapter"));
+            {
+                var visionSettings = new VisionExecutorSettings { EncoderBackend = visionBackend };
+                var visionAdapter = GetModel("tf_lite_vision_adapter");
+                EngineVisionUtils.MaybeSelectVisionSignatures(settings, visionSettings, visionEncoder, visionAdapter, metadata);
+                vision = VisionLiteRtCompiledModelExecutor.Create(visionSettings, env, visionEncoder, visionAdapter);
+            }
             if (settings.AudioBackend is Backend audioBackend && GetModel("tf_lite_audio_encoder_hw") is { } audioEncoder)
                 audio = AudioLiteRtCompiledModelExecutor.Create(new AudioExecutorSettings { Backend = audioBackend }, env, audioEncoder,
                     GetModel("tf_lite_audio_adapter"));

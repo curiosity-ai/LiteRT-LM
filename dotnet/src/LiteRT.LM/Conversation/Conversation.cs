@@ -196,6 +196,13 @@ public sealed class Conversation
         var session = _session.Clone();
         var processor = ModelDataProcessorFactory.CreateModelDataProcessor(_config.ResolvedProcessorConfig, _config.ResolvedPreface);
         processor.ReturnErrorOnParseFailure = _config.ReturnErrorOnParseFailure;
+        try
+        {
+            processor.CloneState(_processor);
+        }
+        catch (LiteRtLmException e) when (e.Code == StatusCode.Unimplemented)
+        {
+        }
         var clone = new Conversation(_engine, session, processor, _config) { _isAppendingMessage = _isAppendingMessage };
         foreach (var m in _history) clone._history.Add((JsonObject)m.DeepClone());
         return clone;
@@ -410,6 +417,7 @@ public sealed class Conversation
     private void SendMessageStreamCore(JsonObject message, Action<JsonObject> callback, OptionalArgs? args, CancellationToken cancellation)
     {
         args ??= new OptionalArgs();
+        ValidateVisualTokenBudgetForEngine(args);
         bool prevIsAppending = _isAppendingMessage;
         string singleTurnText = GetSingleTurnText(message, args);
         string? openChannelName = ChannelUtil.GetOpenChannelName(singleTurnText, Channels);
@@ -595,10 +603,19 @@ public sealed class Conversation
         return _processor.ToInputDataVector(text, conversion, args.Args ?? new DataProcessorArguments());
     }
 
+    /// <summary>ValidateVisualTokenBudgetForEngine: the visual token budget of <paramref name="args"/>, if any, against the
+    /// engine's max vision tokens per image, if set.</summary>
+    private void ValidateVisualTokenBudgetForEngine(OptionalArgs args)
+    {
+        if (args.Args is { } processorArgs && _engine.Settings.MaxVisionTokensPerImage is int max)
+            ModelDataProcessorFactory.ValidateVisualTokenBudget(processorArgs, max);
+    }
+
     /// <summary>CountTokens: the number of tokens <paramref name="messages"/> would add to the conversation.</summary>
     public int CountTokens(IReadOnlyList<JsonObject> messages, OptionalArgs? args = null)
     {
         args ??= new OptionalArgs();
+        ValidateVisualTokenBudgetForEngine(args);
         if (messages.Count == 0) return 0;
         var dryRun = _processor.WithDryRun(args.Args ?? new DataProcessorArguments());
         bool includePreface = _history.Count == 0 && !_config.PrefillPrefaceOnInit;

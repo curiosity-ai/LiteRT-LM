@@ -87,17 +87,38 @@ public static class AudioPreprocessorUtils
     }
 
     /// <summary>GetHanningWindow: a Hanning window of length windowLength.</summary>
-    public static float[] GetHanningWindow(int windowLength, bool usePeriodicHanning = true, bool nonZeroHanning = true)
+    /// <remarks>Port note: upstream computes <c>0.5 - (0.5 * cos(arg * (i + shift)))</c> with a float argument. As
+    /// upstream ships it (litert-lm-api 0.21.0), that <c>cos</c> is a single-precision, correctly rounded cosine (the
+    /// float overload of <c>cos</c>, as libc++ declares it, with a correctly rounded cosf) whose result is widened for
+    /// the double arithmetic; with it (and a correctly rounded logf in <see cref="ToLogMelSpectrogram"/>) the port
+    /// reproduces the engine's log-mel spectrograms bit for bit (EngineLogMelGoldenTests: USM, Gemma 4 and a custom
+    /// config). Built with GCC / libstdc++ / glibc, as the golden harness of tools/golden/audio_preprocessor builds it,
+    /// it is the double <c>cos</c>: <paramref name="libstdcxxMath"/>.</remarks>
+    public static float[] GetHanningWindow(int windowLength, bool usePeriodicHanning = true, bool nonZeroHanning = true,
+        bool libstdcxxMath = false)
     {
         if (windowLength <= 0) return [];
         int n = usePeriodicHanning && windowLength % 2 == 0 ? windowLength : windowLength - 1;
-        // C++: float arg = M_PI * 2.0 / n; float shift; 0.5 - (0.5 * cos(arg * (i + shift))) in double, then narrowed.
         float arg = (float)(Math.PI * 2.0 / n);
         var hanningWindow = new float[windowLength];
         float shift = nonZeroHanning ? 0.5f : 0.0f;
-        for (int i = 0; i < windowLength; ++i) hanningWindow[i] = (float)(0.5 - 0.5 * Math.Cos(arg * (i + shift)));
+        for (int i = 0; i < windowLength; ++i)
+        {
+            float x = arg * (i + shift);
+            double cos = libstdcxxMath ? Math.Cos(x) : CorrectlyRoundedCosF(x);
+            hanningWindow[i] = (float)(0.5 - 0.5 * cos);
+        }
         return hanningWindow;
     }
+
+    /// <summary>cosf, correctly rounded (the cosf of upstream's shipped build): the double cosine rounded to float.
+    /// It can only differ from the exact rounding when the double result is within an ulp (2^-53) of a float midpoint.
+    /// </summary>
+    internal static float CorrectlyRoundedCosF(float x) => (float)Math.Cos(x);
+
+    /// <summary>logf, correctly rounded (the logf of upstream's shipped build), like <see cref="CorrectlyRoundedCosF"/>.
+    /// </summary>
+    internal static float CorrectlyRoundedLogF(float x) => (float)Math.Log(x);
 
     /// <summary>GetNextWindowOfSamples: fills inputQueue with the next window of samples from pcmFrames; returns true if a
     /// full window is available in inputQueue.</summary>
@@ -236,7 +257,7 @@ public static class AudioPreprocessorUtils
         var scaledPcmFrames = new float[pcmFrames.Length];
         for (int i = 0; i < pcmFrames.Length; i++) scaledPcmFrames[i] = pcmFrames[i] * inputScale;
 
-        float[] hanningWindow = GetHanningWindow(frameLength, config.PeriodicHanning, config.NonZeroHanning);
+        float[] hanningWindow = GetHanningWindow(frameLength, config.PeriodicHanning, config.NonZeroHanning, config.LibstdcxxMath);
         var windowedSignal = new float[fftLength];
 
         // `windowedSignal` is zero-initialized once; [padLeft, padLeft + copyLen) is overwritten every frame while the
@@ -273,6 +294,8 @@ public static class AudioPreprocessorUtils
         return windowedSignals;
     }
 
+    private static float LogF(float x, bool libstdcxxMath) => libstdcxxMath ? MathF.Log(x) : CorrectlyRoundedLogF(x);
+
     /// <summary>ToLogMelSpectrogram: converts power spectrograms to log mel spectrograms (appended to logMelSpectrograms).</summary>
     public static void ToLogMelSpectrogram(AudioPreprocessorConfig config, MelFilterbank melFilterbank, ReadOnlySpan<float> spectrograms,
         List<float> logMelSpectrograms)
@@ -291,11 +314,13 @@ public static class AudioPreprocessorUtils
             for (int j = 0; j < numMelBins; ++j)
             {
                 float logMel;
-                if (config.AddFloorToMelBeforeLog) logMel = MathF.Log((float)tmpLogMel[j] + melFloor);
+                // std::log(float): logf, correctly rounded as upstream ships it (see GetHanningWindow); glibc's logf with
+                // config.LibstdcxxMath, like the golden harness.
+                if (config.AddFloorToMelBeforeLog) logMel = LogF((float)tmpLogMel[j] + melFloor, config.LibstdcxxMath);
                 else
                 {
                     // std::max(a, b) returns a unless a < b.
-                    float a = MathF.Log((float)tmpLogMel[j]);
+                    float a = LogF((float)tmpLogMel[j], config.LibstdcxxMath);
                     logMel = a < melFloor ? melFloor : a;
                 }
                 if (config.NormalizeMel)

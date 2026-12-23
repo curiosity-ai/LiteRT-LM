@@ -16,9 +16,9 @@ namespace LiteRT.LM.Conversation;
 public sealed class MultimodalPromptProcessingConfig
 {
     /// <summary>The delimiters between the modalities (one capturing group).</summary>
-    public required string DelimiterRegex { get; init; }
-    public required string ImageTokenRegex { get; init; }
-    public required string AudioTokenRegex { get; init; }
+    public string DelimiterRegex { get; init; } = "";
+    public string ImageTokenRegex { get; init; } = "";
+    public string AudioTokenRegex { get; init; } = "";
     public string BoiToken { get; init; } = "";
     public string EoiToken { get; init; } = "";
     public string ImagePrefix { get; init; } = "";
@@ -154,10 +154,13 @@ public static class MultimodalProcessorHelper
         }
 
         // 4. Parse the rendered prompt and replace placeholders.
+        // RE2::FindAndConsume(&input, re, &part) fails when the regex has no capturing group to fill (e.g. an unset
+        // delimiter regex), so such a prompt stays one text.
         int start = 0;
-        for (var match = delimiter.Match(renderedTemplatePrompt); match.Success; match = match.NextMatch())
+        bool hasGroup = delimiter.GetGroupNumbers().Length > 1;
+        for (var match = delimiter.Match(renderedTemplatePrompt); hasGroup && match.Success; match = match.NextMatch())
         {
-            string part = match.Groups.Count > 1 ? match.Groups[1].Value : match.Value;
+            string part = match.Groups[1].Value;
             string textPart = renderedTemplatePrompt[start..(match.Index + match.Length - part.Length)];
             start = match.Index + match.Length;
             if (image.IsMatch(part))
