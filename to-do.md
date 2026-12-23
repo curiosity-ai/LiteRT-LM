@@ -349,6 +349,19 @@ add discovered work. See `CLAUDE.md` for conventions.
             `gemma4_merged` of the generators), 26 cases match bit for bit (executor runs included)
 - [ ] Embedding engine
 
+## Real model check (2026-12-23)
+
+- [x] Qwen3-0.6B (`litert-community/Qwen3-0.6B`, `Qwen3-0.6B.litertlm`, 614 MB) runs end to end through
+      `litert_lm_main` and conversations (thinking channel, multi-turn): coherent replies; prefill 63 / decode 7 tok/s
+      at 4 threads vs. upstream's engine (litert-lm-api 0.21.0, `Benchmark`) 65 / 7.5 tok/s.
+- [ ] Greedy replies match upstream's for 10-60 tokens, then diverge at non-near-tie choices (0.06-0.57 logits):
+      LiteRT's default (XNNPACK-order) float kernels do not yet match XNNPACK bit for bit on this model; exact mode
+      now matches the builtin kernels bit for bit. Tracked in the LiteRT port's to-do.md ("Real LLM check").
+- [ ] `litert_lm_main` prints decode tokens / speed from the conversation's token count, which leaves out tokens
+      the history drops (Qwen3's thinking): report the session's benchmark info like upstream instead.
+- [ ] Not tried yet: a Gemma 3 / Gemma 3n model (gated on HuggingFace), multimodal models, models with
+      odml.scaled_dot_product_attention / swiglu composites.
+
 ## LLGuidance (pure C#)
 
 Port of the Rust constrained-decoding library upstream links (llguidance 1.9.1; versions from upstream's
