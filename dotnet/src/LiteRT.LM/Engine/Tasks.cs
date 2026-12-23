@@ -12,16 +12,20 @@ internal static class Tasks
     /// <summary>Port of <c>TryGetMaxNumTokens</c>.</summary>
     private static int MaxNumTokens(LlmLiteRtCompiledModelExecutor e) => e.Settings.MaxNumTokens > 0 ? e.Settings.MaxNumTokens : int.MaxValue;
 
+    /// <summary>Port of <c>Tasks::Prefill</c> for token ids.</summary>
+    public static Responses Prefill(LlmLiteRtCompiledModelExecutor executor, int[] tokenIds) => Prefill(executor, new ExecutorInputs(tokenIds));
+
     /// <summary>Port of <c>Tasks::Prefill</c>.</summary>
-    public static Responses Prefill(LlmLiteRtCompiledModelExecutor executor, int[] tokenIds)
+    public static Responses Prefill(LlmLiteRtCompiledModelExecutor executor, ExecutorInputs inputs)
     {
+        int[] tokenIds = inputs.TokenIds;
         int max = MaxNumTokens(executor);
         if (tokenIds.Length >= max)
             throw ExecutorUtils.ContextLimitReachedError($"Input token ids are too long. Exceeding the maximum number of tokens allowed: {tokenIds.Length} >= {max}");
         if (executor.CurrentStep + tokenIds.Length >= max)
             throw ExecutorUtils.ContextLimitReachedError($"Not enough space left in the context window for the input: {executor.CurrentStep} tokens in the context + {tokenIds.Length} input tokens >= {max} max number of tokens.");
         if (tokenIds.Length == 0) throw LiteRtLmException.Internal("Input token ids are empty.");
-        executor.Prefill(tokenIds);
+        executor.Prefill(inputs);
         return new Responses(TaskState.Done);
     }
 

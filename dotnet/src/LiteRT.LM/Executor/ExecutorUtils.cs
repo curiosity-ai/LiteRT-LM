@@ -1,6 +1,8 @@
 // Ports from runtime/executor/litert_compiled_model_executor_utils.{h,cc} and
-// llm_litert_compiled_model_cache_utils.cc: signature detection, prefill work groups and attention masks.
+// llm_litert_compiled_model_cache_utils.cc: signature detection, prefill work groups, attention masks and the
+// embedding lookups of a model's resources (InitializeEmbeddingLookups).
 using LiteRT;
+using LiteRT.LM.Components.EmbeddingLookup;
 
 namespace LiteRT.LM.Executor;
 
@@ -223,6 +225,34 @@ public static class ExecutorUtils
                 }
                 FillRange(mask, offset + causalStart, offset + causalEnd);
             }
+    }
+
+    /// <summary>Port of <c>InitializeEmbeddingLookups</c>: the text embedding lookup (with the end-of-audio and
+    /// end-of-vision embeddings) from the tf_lite_embedder model and the per-layer embedding lookup from the
+    /// tf_lite_per_layer_embedder model, each null when the model is absent. <paramref name="getModel"/> returns the
+    /// TFLite model of a model type (e.g. "tf_lite_embedder"), or null.</summary>
+    /// <remarks>Port note: external weights (GetExternalWeightResources) are not ported; the models carry their
+    /// weights.</remarks>
+    public static (EmbeddingLookupManager? EmbeddingLookup, EmbeddingLookupManager? PerLayerEmbeddingLookup) InitializeEmbeddingLookups(
+        LiteRT.Environment env, Func<string, Model?> getModel)
+    {
+        var endOfMultiModal = new Dictionary<int, Model>();
+        foreach (var (modelType, endToken) in new[] { ("tf_lite_end_of_audio", MultiModalSpecialTokens.AudioEnd), ("tf_lite_end_of_vision", MultiModalSpecialTokens.VisionEnd) })
+            if (getModel(modelType) is { } m) endOfMultiModal[endToken] = m;
+        EmbeddingLookupManager? embeddingLookup = null, perLayerEmbeddingLookup = null;
+        try
+        {
+            if (getModel("tf_lite_embedder") is { } text)
+                embeddingLookup = EmbeddingLookupManager.Create(env, text, endOfMultiModal, fullySupportsMultiModal: true);
+            if (getModel("tf_lite_per_layer_embedder") is { } perLayer)
+                perLayerEmbeddingLookup = EmbeddingLookupManager.Create(env, perLayer, fullySupportsMultiModal: false);
+        }
+        catch
+        {
+            embeddingLookup?.Dispose();
+            throw;
+        }
+        return (embeddingLookup, perLayerEmbeddingLookup);
     }
 }
 

@@ -1,10 +1,14 @@
 // Port of runtime/executor/llm_litert_compiled_model_executor.{h,cc}: LlmLiteRtCompiledModelExecutorBase and
-// LlmLiteRtCompiledModelExecutorStatic for models with token inputs on the CPU (kInplace KV cache).
-// Not ported yet: embedding / per-layer-embedding inputs, multimodal inputs, mRoPE, LoRA, speculative decoding
-// (MTP drafter, verifier), multiple output heads, samplers that handle the decode input, dynamic-shape models.
+// LlmLiteRtCompiledModelExecutorStatic on the CPU (kInplace KV cache), for models with token inputs or with embedding
+// (and per-layer embedding) inputs filled by the embedding lookups, including the vision / audio embeddings of
+// multimodal prefills.
+// Not ported yet: mRoPE, LoRA, speculative decoding (MTP drafter, verifier), multiple output heads, samplers that handle
+// the decode input, dynamic-shape models, prefills / decodes whose embeddings come from the inputs instead of an
+// embedding lookup.
 using System.Diagnostics;
 using Litert.Lm.Proto;
 using LiteRT.LM.Components;
+using LiteRT.LM.Components.EmbeddingLookup;
 using LiteRT;
 
 namespace LiteRT.LM.Executor;
@@ -24,6 +28,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     private readonly Dictionary<string, Dictionary<string, TensorBuffer>> _prefillInputBuffers = [];
     private readonly Dictionary<string, Dictionary<string, TensorBuffer>> _prefillOutputBuffers = [];
     private readonly AttentionMaskType _globalMaskType = AttentionMaskType.Causal;
+    private readonly EmbeddingLookupManager? _embeddingLookup;
+    private readonly EmbeddingLookupManager? _perLayerEmbeddingLookup;
     private ProcessedTokens _processedTokens = new();
     private Sampler? _sampler;
     private float[] _samplingUniforms = [];
@@ -40,9 +46,12 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
 
     private LlmLiteRtCompiledModelExecutor(LlmExecutorSettings settings, Model model, CompiledModel compiled, LitertState state,
         ModelSignatures signatures, ModelSignatures prefillSignatures, SortedDictionary<int, string> prefillMap,
-        Dictionary<string, TensorBuffer> decodeInputs, Dictionary<string, TensorBuffer> decodeOutputs)
+        Dictionary<string, TensorBuffer> decodeInputs, Dictionary<string, TensorBuffer> decodeOutputs,
+        EmbeddingLookupManager? embeddingLookup, EmbeddingLookupManager? perLayerEmbeddingLookup)
     {
         _settings = settings;
+        _embeddingLookup = embeddingLookup;
+        _perLayerEmbeddingLookup = perLayerEmbeddingLookup;
         _model = model;
         _compiled = compiled;
         _state = state;
@@ -57,8 +66,11 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     public ProcessedTokens ProcessedTokens => _processedTokens;
     public int NumEntries => _state.NumEntries;
 
-    /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic::Create</c>.</summary>
-    public static LlmLiteRtCompiledModelExecutor Create(LlmExecutorSettings settings, LiteRT.Environment env, Model model)
+    /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic::Create</c>. The embedding lookups (from
+    /// <c>InitializeEmbeddingLookups</c>, see <see cref="ExecutorUtils.InitializeEmbeddingLookups"/>) fill the
+    /// embedding inputs of models without a token input; the executor owns them.</summary>
+    public static LlmLiteRtCompiledModelExecutor Create(LlmExecutorSettings settings, LiteRT.Environment env, Model model,
+        EmbeddingLookupManager? embeddingLookup = null, EmbeddingLookupManager? perLayerEmbeddingLookup = null)
     {
         if (settings.Backend != Backend.Cpu && settings.Backend != Backend.Unspecified)
             throw LiteRtLmException.Unimplemented($"Backend {settings.Backend} is not ported yet; use the CPU.");
@@ -75,7 +87,6 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
                 throw LiteRtLmException.InvalidArgument("Selected signatures must include decode and an available prefill.");
             var decodeSig = model.GetSignature(ExecutorUtils.DecodeSignatureRunner);
             var signatures = ExecutorUtils.GetModelSignaturesFromInputOutputNames(decodeSig.InputNames, decodeSig.OutputNames);
-            if (signatures.InputTokens.Length == 0) throw LiteRtLmException.Unimplemented("Models that take embeddings are not ported yet.");
             if (signatures.InputInt32Param != null || signatures.InputMropePositions != null)
                 throw LiteRtLmException.Unimplemented("GPU single-buffer caches and mRoPE inputs are not ported yet.");
             bool clear = settings.AdvancedSettings?.ClearKvCacheBeforePrefill ?? true;
@@ -101,7 +112,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
             var prefillMap = ExecutorUtils.GetPrefillRunnerSetFromModel(model, compiled, ExecutorUtils.PrefillSignatureRunner,
                 prefillSignatures.InputPositions, selected);
             if (prefillMap.Count == 0) throw LiteRtLmException.Internal("No prefill runner available.");
-            return new LlmLiteRtCompiledModelExecutor(settings, model, compiled, state, signatures, prefillSignatures, prefillMap, decodeInputs, decodeOutputs);
+            return new LlmLiteRtCompiledModelExecutor(settings, model, compiled, state, signatures, prefillSignatures, prefillMap, decodeInputs, decodeOutputs,
+                embeddingLookup, perLayerEmbeddingLookup);
         }
         catch
         {
@@ -130,10 +142,30 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     // ---- Prefill ------------------------------------------------------------------------------------------
 
     /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic::Prefill</c> for token ids.</summary>
-    public void Prefill(ReadOnlySpan<int> ids)
+    public void Prefill(ReadOnlySpan<int> ids) => Prefill(new ExecutorInputs(ids.ToArray()));
+
+    /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic::Prefill</c>: the token ids, whose negative
+    /// placeholders take the vision / audio embeddings of <paramref name="inputs"/> in order.</summary>
+    public void Prefill(ExecutorInputs inputs)
     {
-        if (ids.IsEmpty) throw LiteRtLmException.Internal("Prefill token ids must be non-empty.");
         PrepareFirstPrefillAfterDecode();
+        if (inputs.TokenIds.Length == 0) throw LiteRtLmException.Internal("Prefill token ids must be non-empty.");
+        _embeddingLookup?.UpdateMultiModalEmbeddings(inputs.VisionEmbeddings, inputs.ProjectedAudioEmbeddings);
+        try
+        {
+            PrefillTokens(inputs.TokenIds);
+        }
+        finally
+        {
+            // Port note: upstream returns on the first error without cleaning up (the next prefill's update adds to
+            // the stale lookups); the port drops them either way so that a failed prefill does not leak embeddings
+            // into the next one.
+            _embeddingLookup?.CleanupMultiModalEmbeddings();
+        }
+    }
+
+    private void PrefillTokens(ReadOnlySpan<int> ids)
+    {
         int remaining = _state.NumEntries - RuntimeState.CurrentStep;
         var workGroups = ExecutorUtils.GetOptimizedPrefillWorkGroups(_prefillSignatureMap, ids.Length, remaining,
             useGreedyChunking: _settings.Backend == Backend.Cpu || _settings.Backend == Backend.Unspecified);
@@ -149,14 +181,21 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         if (!ids.IsEmpty) throw LiteRtLmException.Internal("Work groups not covering the entire prefill input.");
     }
 
-    /// <summary>Port of <c>CreatePrefillInputBuffers</c> (token inputs).</summary>
+    /// <summary>Port of <c>CreatePrefillInputBuffers</c> (static shapes).</summary>
     private Dictionary<string, TensorBuffer> CreatePrefillInputBuffers(string signature)
     {
-        var b = new Dictionary<string, TensorBuffer>
+        var b = new Dictionary<string, TensorBuffer>();
+        if (_prefillSignatures.InputTokens.Length > 0)
+            b[_prefillSignatures.InputTokens] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputTokens);
+        else
         {
-            [_prefillSignatures.InputTokens] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputTokens),
-            [_prefillSignatures.InputPositions] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputPositions),
-        };
+            if (_prefillSignatures.InputEmbeddings is not string embeddings)
+                throw LiteRtLmException.FailedPrecondition("Input tokens or embeddings must be provided.");
+            b[embeddings] = _compiled.CreateInputBuffer(signature, embeddings);
+            if (_prefillSignatures.InputPerLayerEmbeddings is string perLayer)
+                b[perLayer] = _compiled.CreateInputBuffer(signature, perLayer);
+        }
+        b[_prefillSignatures.InputPositions] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputPositions);
         if (_prefillSignatures.InputAttnMask != null)
         {
             b[_prefillSignatures.InputAttnMask] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputAttnMask);
@@ -189,14 +228,22 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         if (pending.Count > 1) throw LiteRtLmException.Internal("A prefill has one pending token at most.");
         int startStep = internalStartStep;
         bool hasPending = pending.Count > 0;
+        bool useTokenAsLookup = _prefillSignatures.InputTokens.Length > 0;
+        bool usePerLayerEmbedding = _prefillSignatures.InputPerLayerEmbeddings is not null;
         bool skipPrefill = !hasPending && prefillLength == 0;
         if (!skipPrefill)
         {
-            var tokens = inputs[_prefillSignatures.InputTokens].AsSpan<int>();
             int inputIdx = 0;
             if (hasPending)
             {
-                FillInputBufferWithToken(pending, inputs[_prefillSignatures.InputTokens]);
+                if (useTokenAsLookup) FillInputBufferWithToken(pending, inputs[_prefillSignatures.InputTokens], writeTokenId: true);
+                else
+                {
+                    LookupPendingTokenEmbeddings(pending[0]);
+                    FillInputBufferWithToken(pending, inputs[_prefillSignatures.InputEmbeddings!]);
+                    if (usePerLayerEmbedding)
+                        FillInputBufferWithToken(pending, inputs[_prefillSignatures.InputPerLayerEmbeddings!], isPerLayerEmbedding: true);
+                }
                 posSpan[0] = internalStartStep;
                 _processedTokens.MarkPendingInputTokenAsProcessed();
                 RuntimeState.CurrentStep = internalStartStep + 1;
@@ -205,15 +252,110 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
             for (int i = 0; i < prefillLength; i++) posSpan[inputIdx + i] = RuntimeState.CurrentStep++;
             var processed = ids[..prefillLength].ToArray();
             _processedTokens.AddProcessedTokens(processed);
-            processed.CopyTo(tokens[inputIdx..]);
-            int pad = _settings.PadTokenId == -1 ? 0 : _settings.PadTokenId;
-            tokens[(inputIdx + processed.Length)..].Fill(pad);
+            if (useTokenAsLookup)
+            {
+                var tokens = inputs[_prefillSignatures.InputTokens].AsSpan<int>();
+                processed.CopyTo(tokens[inputIdx..]);
+                int pad = _settings.PadTokenId == -1 ? 0 : _settings.PadTokenId;
+                tokens[(inputIdx + processed.Length)..].Fill(pad);
+            }
+            else
+            {
+                // If not using token as lookup, we must have input_embeddings.
+                var embeddingsBuffer = inputs[_prefillSignatures.InputEmbeddings!];
+                if (_embeddingLookup is null)
+                    throw LiteRtLmException.Unimplemented("Prefill with the embeddings of the inputs (no embedding lookup) is not ported yet.");
+                _embeddingLookup.LookupPrefill(processed, embeddingsBuffer, inputIdx);
+                if (usePerLayerEmbedding)
+                {
+                    var perLayerBuffer = inputs[_prefillSignatures.InputPerLayerEmbeddings!];
+                    if (_perLayerEmbeddingLookup is null)
+                        throw LiteRtLmException.Unimplemented("Prefill with the per-layer embeddings of the inputs (no per-layer embedding lookup) is not ported yet.");
+                    int historySize = GetTokenWindowSize(_perLayerEmbeddingLookup) - 1;
+                    if (historySize > 0)
+                        _perLayerEmbeddingLookup.LookupPrefill(processed, perLayerBuffer, inputIdx,
+                            GetPrecedingTokens(_processedTokens, historySize, numTrailingTokensToSkip: processed.Length));
+                    else _perLayerEmbeddingLookup.LookupPrefill(processed, perLayerBuffer, inputIdx);
+                }
+            }
             PrepareAttentionMasks(inputs, _prefillSignatures, startStep, prefillLength + inputIdx);
         }
-        _processedTokens.AddPendingInputToken([new TokenData(ids[^1])]);
+        // The last token of the input becomes the pending input token, used in the next prefill or decode. Its
+        // embeddings are looked up now so that multimodal embeddings are consumed in order.
+        var lastInputToken = new TokenData(ids[^1]);
+        if (!useTokenAsLookup)
+        {
+            lastInputToken.Embedding = PopulateLastTokenEmbedding(lastInputToken.Id, _embeddingLookup);
+            if (usePerLayerEmbedding)
+            {
+                int historySize = GetTokenWindowSize(_perLayerEmbeddingLookup) - 1;
+                lastInputToken.PerLayerEmbedding = PopulateLastTokenEmbedding(lastInputToken.Id, _perLayerEmbeddingLookup,
+                    GetPrecedingTokens(_processedTokens, historySize));
+            }
+        }
+        _processedTokens.AddPendingInputToken([lastInputToken]);
         RuntimeState.CurrentStep++;
         if (skipPrefill) return;
         BindTensorsAndRunPrefill(signature, inputs, outputs);
+    }
+
+    /// <summary>Port of <c>GetTokenWindowSize</c>.</summary>
+    private static int GetTokenWindowSize(EmbeddingLookupManager? lookup) => lookup is null ? 1 : lookup.TextEmbeddingLookup.TokenWindowSize;
+
+    /// <summary>Port of <c>GetPrecedingTokens</c>: up to <paramref name="numTokens"/> token ids before the last
+    /// <paramref name="numTrailingTokensToSkip"/> tokens.</summary>
+    private static int[] GetPrecedingTokens(ProcessedTokens processedTokens, int numTokens, int numTrailingTokensToSkip = 0, int candidateIndex = 0)
+    {
+        if (numTokens <= 0) return [];
+        int end = processedTokens.TokenCount - numTrailingTokensToSkip;
+        if (end <= 0) return [];
+        var preceding = new List<int>(numTokens);
+        for (int step = Math.Max(0, end - numTokens); step < end; step++)
+        {
+            var token = processedTokens.GetTokenAtStep(step);
+            preceding.Add(candidateIndex >= 0 && candidateIndex < token.Length ? token[candidateIndex] : -1);
+        }
+        return [.. preceding];
+    }
+
+    /// <summary>Port of <c>PopulateLastTokenEmbedding</c> with an embedding lookup.</summary>
+    private static float[] PopulateLastTokenEmbedding(int tokenId, EmbeddingLookupManager? lookup, int[]? precedingTokens = null)
+    {
+        if (lookup is null)
+            throw LiteRtLmException.Unimplemented("Prefill with the embeddings of the inputs (no embedding lookup) is not ported yet.");
+        if (precedingTokens is not { Length: > 0 }) return lookup.LookupPrefill(tokenId);
+        return lookup.LookupPrefill([.. precedingTokens, tokenId]);
+    }
+
+    /// <summary>Port of <c>LookupPendingTokenEmbeddings</c>: looks up the embeddings of a pending token that has
+    /// none (e.g. a sampled token, or one restored by a rollback).</summary>
+    private void LookupPendingTokenEmbeddings(TokenData token)
+    {
+        if (_prefillSignatures.InputTokens.Length > 0) return;
+        if (token.Embedding.Length == 0)
+        {
+            if (_embeddingLookup is null)
+                throw LiteRtLmException.FailedPrecondition("Pending input token requires embedding_lookup_ when input_embeddings are used, but " +
+                    "embedding_lookup_ is null.");
+            token.Embedding = _embeddingLookup.LookupPrefill(token.Id);
+        }
+        if (_prefillSignatures.InputPerLayerEmbeddings is not null && token.PerLayerEmbedding.Length == 0)
+        {
+            if (_perLayerEmbeddingLookup is null)
+                throw LiteRtLmException.FailedPrecondition("Pending input token requires per_layer_embedding_lookup_ when required by signature, " +
+                    "but per_layer_embedding_lookup_ is null.");
+            int historySize = GetTokenWindowSize(_perLayerEmbeddingLookup) - 1;
+            if (historySize > 0)
+            {
+                var next = _processedTokens.GetNextUnprocessedToken();
+                // Skipping the pending token (if any) assumes that it is `token` itself: the window must end before it.
+                int skip = next.Token.Count > 0 ? 1 : 0;
+                if (next.Token.Count > 0 && !next.Token.Any(t => ReferenceEquals(t, token)))
+                    throw LiteRtLmException.Internal("Pending token embeddings must be looked up for the pending token itself.");
+                token.PerLayerEmbedding = _perLayerEmbeddingLookup.LookupPrefill([.. GetPrecedingTokens(_processedTokens, historySize, skip), token.Id]);
+            }
+            else token.PerLayerEmbedding = _perLayerEmbeddingLookup.LookupPrefill(token.Id);
+        }
     }
 
     private void BindTensorsAndRunPrefill(string signature, Dictionary<string, TensorBuffer> prefillInputs, Dictionary<string, TensorBuffer> prefillOutputs)
@@ -233,18 +375,34 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         PostGraphRunCallback?.Invoke(signature, RuntimeState.CurrentStep, outputs);
     }
 
-    /// <summary>Port of <c>FillInputBufferWithToken</c> (token ids).</summary>
-    private static void FillInputBufferWithToken(IReadOnlyList<TokenData> tokens, TensorBuffer buffer)
+    /// <summary>Port of <c>FillInputBufferWithToken</c>: per token, its id (when <paramref name="writeTokenId"/> or
+    /// it has no embedding) or its (per-layer) embedding, zero-padded to the token's stride.</summary>
+    private static void FillInputBufferWithToken(IReadOnlyList<TokenData> tokens, TensorBuffer buffer, bool isPerLayerEmbedding = false,
+        bool writeTokenId = false)
     {
         if (tokens.Count == 0) throw LiteRtLmException.InvalidArgument("Unprocessed token is null.");
-        var bytes = buffer.AsSpan<byte>();
+        var bytes = buffer.AsSpan<byte>()[..(int)buffer.PackedSize];
         int stride = bytes.Length / tokens.Count;
-        if (stride < sizeof(int)) throw LiteRtLmException.Internal("The token buffer is too small.");
         for (int i = 0; i < tokens.Count; i++)
         {
             var slot = bytes.Slice(i * stride, stride);
-            slot.Clear();
-            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(slot, tokens[i].Id);
+            var token = tokens[i];
+            int sizeToFill;
+            if (writeTokenId || token.Embedding.Length == 0)
+            {
+                sizeToFill = sizeof(int);
+                if (stride < sizeToFill) throw LiteRtLmException.Internal("Check failed: stride >= size_to_fill");
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(slot, token.Id);
+            }
+            else
+            {
+                var embedding = isPerLayerEmbedding ? token.PerLayerEmbedding : token.Embedding;
+                var src = System.Runtime.InteropServices.MemoryMarshal.AsBytes(embedding.AsSpan());
+                sizeToFill = src.Length;
+                if (stride < sizeToFill) throw LiteRtLmException.Internal("Check failed: stride >= size_to_fill");
+                src.CopyTo(slot);
+            }
+            slot[sizeToFill..].Clear();
         }
     }
 
@@ -272,7 +430,13 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         if (tokenAtStep.Length > 0)
         {
             if (tokenAtStep.Length != 1) throw LiteRtLmException.Internal("One token per step is expected.");
-            if (tokenAtStep[0] >= 0) _processedTokens.AddPendingInputToken([new TokenData(tokenAtStep[0])]);
+            // Multimodal input (negative sentinel token ids) cannot become a pending input token.
+            if (tokenAtStep[0] >= 0)
+            {
+                var pendingToken = new TokenData(tokenAtStep[0]);
+                LookupPendingTokenEmbeddings(pendingToken);
+                _processedTokens.AddPendingInputToken([pendingToken]);
+            }
             else _processedTokens.AddProcessedTokens([tokenAtStep[0]]);
         }
     }
@@ -308,6 +472,26 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
                 _processedTokens.AddPendingInputToken([new TokenData(inputTokenIds[0])]);
             }
         }
+        // A token without embedding gets its embeddings looked up here.
+        var pendingTokens = _processedTokens.GetNextUnprocessedToken().Token;
+        for (int i = 0; i < pendingTokens.Count; i++)
+        {
+            var token = pendingTokens[i];
+            if (_signatures.InputEmbeddings is null || token.Embedding.Length != 0) continue;
+            if (_embeddingLookup is null)
+                throw LiteRtLmException.FailedPrecondition("Decode requires embedding_lookup_ when input_embeddings are used, but embedding_lookup_ is null.");
+            token.Embedding = _embeddingLookup.LookupDecode(token.Id);
+            if (_signatures.InputPerLayerEmbeddings is not null)
+            {
+                if (_perLayerEmbeddingLookup is null)
+                    throw LiteRtLmException.FailedPrecondition("Decode requires per_layer_embedding_lookup_ when required by signature, but " +
+                        "per_layer_embedding_lookup_ is null.");
+                int historySize = GetTokenWindowSize(_perLayerEmbeddingLookup) - 1;
+                token.PerLayerEmbedding = historySize > 0
+                    ? _perLayerEmbeddingLookup.LookupDecode([.. GetPrecedingTokens(_processedTokens, historySize, numTrailingTokensToSkip: 1, candidateIndex: i), token.Id])
+                    : _perLayerEmbeddingLookup.LookupDecode(token.Id);
+            }
+        }
         return _processedTokens.GetNextUnprocessedToken();
     }
 
@@ -323,7 +507,14 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     private void DecodeInternal(IReadOnlyList<TokenData> token, TensorBuffer outputLogits)
     {
         int step = RuntimeState.CurrentStep - 1;
-        FillInputBufferWithToken(token, _decodeInputBuffers[_signatures.InputTokens]);
+        if (_signatures.InputTokens.Length > 0) FillInputBufferWithToken(token, _decodeInputBuffers[_signatures.InputTokens], writeTokenId: true);
+        else
+        {
+            if (_signatures.InputEmbeddings is null) throw LiteRtLmException.InvalidArgument("Input tokens or embeddings must be provided.");
+            FillInputBufferWithToken(token, _decodeInputBuffers[_signatures.InputEmbeddings]);
+            if (_signatures.InputPerLayerEmbeddings is not null)
+                FillInputBufferWithToken(token, _decodeInputBuffers[_signatures.InputPerLayerEmbeddings], isPerLayerEmbedding: true);
+        }
         var pos = _decodeInputBuffers[_signatures.InputPositions];
         var posDims = pos.TensorType.Layout.Dimensions;
         if (posDims[0] != 1) throw LiteRtLmException.Internal("Decode positions for several output heads are not ported yet.");
@@ -529,5 +720,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         foreach (var m in _prefillOutputBuffers.Values) foreach (var b in m.Values) b.Dispose();
         _state.Dispose();
         _compiled.Dispose();
+        _embeddingLookup?.Dispose();
+        _perLayerEmbeddingLookup?.Dispose();
     }
 }

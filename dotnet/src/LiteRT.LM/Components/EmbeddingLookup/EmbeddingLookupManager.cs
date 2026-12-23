@@ -7,11 +7,14 @@ using System.Runtime.InteropServices;
 
 namespace LiteRT.LM.Components.EmbeddingLookup;
 
-/// <summary>The special token ids of vision and audio soft tokens (ExecutorVisionData / ExecutorAudioData::kSpecialToken).</summary>
+/// <summary>The special token ids of vision and audio soft tokens (ExecutorVisionData / ExecutorAudioData::kSpecialToken)
+/// and of the end of an image / audio (kEndToken).</summary>
 public static class MultiModalSpecialTokens
 {
     public const int Vision = -1;
     public const int Audio = -2;
+    public const int VisionEnd = -3;
+    public const int AudioEnd = -4;
 }
 
 /// <summary>EmbeddingLookupMultiModal: hands out a vision or audio encoder's embeddings, in order, to the positions of

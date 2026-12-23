@@ -82,7 +82,7 @@ public sealed class FunctionGemmaDataProcessor(FunctionGemmaDataProcessorConfig 
     public override JsonNode? FormatTools(JsonNode? tools) =>
         config.UseTemplateForFcFormat ? tools?.DeepClone() : PythonToolFormat.FormatToolsArray(tools, t => FcToolFormat.FormatToolAsFc(t));
 
-    public override List<string> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
+    public override List<InputData> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
         [renderedTemplatePrompt];
 
     public override JsonObject ToMessage(Responses responses, DataProcessorArguments args) =>
@@ -125,7 +125,7 @@ public sealed class Qwen3DataProcessor(Qwen3DataProcessorConfig config, JsonPref
     public override string CodeFenceStart => config.CodeFenceStart;
     public override string CodeFenceEnd => config.CodeFenceEnd;
 
-    public override List<string> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
+    public override List<InputData> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
         [renderedTemplatePrompt];
 
     public override JsonObject ToMessage(Responses responses, DataProcessorArguments args) =>
@@ -210,7 +210,7 @@ public sealed class Qwen4DataProcessor : ModelDataProcessor
     public override string CodeFenceStart => _config.ToolCallConfig?.FenceStart ?? "";
     public override string CodeFenceEnd => _config.ToolCallConfig?.FenceEnd ?? "";
 
-    public override List<string> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
+    public override List<InputData> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
         GemmaText.ProcessTextPrompt(renderedTemplatePrompt, messages, Delimiter);
 
     public override JsonObject ToMessage(Responses responses, DataProcessorArguments args)
@@ -270,7 +270,7 @@ public sealed class Lfm2DataProcessor(Lfm2DataProcessorConfig config, JsonPrefac
     public override string CodeFenceStart => config.CodeFenceStart;
     public override string CodeFenceEnd => config.CodeFenceEnd;
 
-    public override List<string> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
+    public override List<InputData> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
         GemmaText.ProcessTextPrompt(renderedTemplatePrompt, messages, Delimiter);
 
     public override JsonObject ToMessage(Responses responses, DataProcessorArguments args) =>
@@ -314,7 +314,7 @@ public sealed class MiniCpm5DataProcessor(MiniCpm5DataProcessorConfig config, Js
     public override string CodeFenceStart => config.CodeFenceStart;
     public override string CodeFenceEnd => config.CodeFenceEnd;
 
-    public override List<string> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
+    public override List<InputData> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
         [renderedTemplatePrompt];
 
     public override JsonObject ToMessage(Responses responses, DataProcessorArguments args)

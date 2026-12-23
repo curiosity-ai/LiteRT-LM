@@ -1,0 +1,315 @@
+// Golden tests of image and audio input through the Conversation API against upstream's engine (litert-lm-api, CPU),
+// recorded by tools/golden/make_multimodal_golden.py on tests/golden/multimodal/multimodal_test.litertlm (see the README
+// there): per turn the rendered prompt, the reply and the token count, or the engine's error; for the cases with
+// `executor_runs`, every LLM signature run's inputs (input_pos, embeddings, per-layer embeddings, mask) and the decode
+// logits, from the engine debugger's tensor dumps.
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using LiteRT.LM.Conversation;
+using LiteRT.LM.Engine;
+using LiteRT.LM.Executor;
+using Litert.Lm.Proto;
+using Xunit;
+
+namespace LiteRT.LM.Tests;
+
+public sealed class MultimodalGoldenTests
+{
+    private static readonly string Dir = Path.Combine(TestData.Root, "dotnet", "tests", "golden", "multimodal");
+    private static readonly JsonObject Golden = (JsonObject)JsonNode.Parse(File.ReadAllText(Path.Combine(Dir, "multimodal.json")))!;
+
+    /// <summary>
+    /// The decode logits may differ from the engine's by this much relative to the step's logits (max |logit|, 30 to 50
+    /// here). Measured: at most 3.1e-5 absolute (1.2e-5 on logits below 1), 6e-7 relative. The engine's LLM runs on its
+    /// CPU accelerator (YNNPACK); on the engine's own inputs, ai-edge-litert's XNNPACK is up to 2.7e-5 off its logits and
+    /// the builtin kernels 3.4e-5, so a per-logit bound would be below the kernels' rounding noise.
+    /// </summary>
+    private const double LogitTolerance = 1e-5;
+
+    /// <summary>The largest logit gap between the engine's top choice and the port's that a near-tie may hide.</summary>
+    private const double NearTieTolerance = 5e-3;
+
+    /// <summary>
+    /// How far the port's image / audio embedding rows may be from the engine's, relative to max(1, |value|); every
+    /// other row (text, end-of-audio, padding, per-layer embeddings) must be bit-exact. Measured: up to 1.5e-5.
+    /// Diagnosis (tools: the engine itself, ai-edge-litert, and encoder / adapter weights patched to expose the encoder
+    /// input): the vision rows differ because the engine runs the vision encoder through XNNPACK, whose
+    /// AVERAGE_POOL_2D / FULLY_CONNECTED / TANH round differently from the port's (and the builtin) kernels -
+    /// ai-edge-litert's XNNPACK reproduces the engine's rows bit for bit from the port's preprocessed image, its builtin
+    /// kernels are 8.5e-6 off like the port's. The audio rows differ because the engine's log-mel spectrogram (built
+    /// into the litert-lm-api wheel) differs from upstream's preprocessing sources compiled as the reference harness of
+    /// AudioPreprocessorGoldenTests (which the port matches bit for bit) in a few low mel bins of some frames: the
+    /// 32-frame means the encoder takes are equal to the ULP except for those groups (up to 8e-6).
+    /// </summary>
+    private const double MultimodalEmbeddingTolerance = 3e-5;
+
+    /// <summary>-0.7 * FLT_MAX, the masked value of the attention mask.</summary>
+    private const float MaskedValue = -0.7f * float.MaxValue;
+
+    public static IEnumerable<object[]> Cases() => ((JsonArray)Golden["cases"]!).Select(c => new object[] { (string)c!["name"]! });
+
+    private static JsonObject Case(string name) => (JsonObject)((JsonArray)Golden["cases"]!).First(c => (string)c!["name"]! == name)!;
+
+    /// <summary>One LLM signature run: its inputs before it ran (and the rows whose token is an image / audio
+    /// placeholder) and its logits.</summary>
+    private sealed record Run(string Signature, int Step, int[] InputPos, int[] EmbeddingsShape, float[] Embeddings, int[] PerLayerShape,
+        float[] PerLayer, int[] MaskAttendedColumns, bool MaskOtherwiseMasked, HashSet<int> MultimodalRows)
+    {
+        public float[]? Logits { get; set; }
+    }
+
+    /// <summary>
+    /// The conversation through the port, end to end: rendered prompts, replies, token counts and errors as the engine
+    /// produced them. For the cases with executor runs, the conversation is also run with the engine's image / audio
+    /// embeddings (see <see cref="MultimodalEmbeddingTolerance"/>) put in the LLM's inputs, so that every input of every
+    /// LLM run is compared with the engine's exactly and the logits within <see cref="LogitTolerance"/>.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void MatchesUpstream(string name)
+    {
+        var c = Case(name);
+        if (((JsonArray)c["turns"]!).Any(t => t!["executor_runs"] is JsonArray)) RunConversation(c, withEngineEmbeddings: true);
+        RunConversation(c, withEngineEmbeddings: false);
+    }
+
+    private static void RunConversation(JsonObject c, bool withEngineEmbeddings)
+    {
+        string name = (string)c["name"]! + (withEngineEmbeddings ? " (engine embeddings)" : "");
+        bool multimodal = (string)c["engine"]! == "multimodal";
+        using var engine = Engine.Engine.Create(new EngineSettings
+        {
+            ModelPath = Path.Combine(TestData.Root, (string)Golden["model"]!),
+            MaxNumTokens = (int)c["max_num_tokens"]!,
+            VisionBackend = multimodal ? Backend.Cpu : null,
+            AudioBackend = multimodal ? Backend.Cpu : null,
+        });
+        // The session config the Python binding builds for SamplerConfig(**sampler).
+        var sampler = (JsonObject)c["sampler"]!;
+        float Get(string key, float dflt) => sampler[key] is JsonValue v ? (float)v : dflt;
+        var config = new ConversationConfig
+        {
+            SessionConfig = new SessionConfig
+            {
+                SamplerParams = new SamplerParameters
+                {
+                    Type = SamplerParameters.Types.Type.TopP, K = (int)sampler["top_k"]!, P = Get("top_p", 0.95f), Temperature = Get("temperature", 1.0f),
+                    Seed = sampler["seed"] is JsonValue seed ? (int)seed : 0,
+                },
+            },
+        };
+        if (c["system"] is JsonValue sys)
+            config.Preface = new JsonPreface { Messages = new JsonArray(new JsonObject { ["role"] = "system", ["content"] = (string)sys! }) };
+        var conversation = LiteRT.LM.Conversation.Conversation.Create(engine, config);
+        bool greedy = (int)sampler["top_k"]! == 1;
+
+        var runs = new List<Run>();
+        JsonArray? expectedRuns = null;
+        var executor = engine.Executor;
+        executor.PreGraphRunCallback = (signature, step, inputs) =>
+        {
+            var run = Capture(signature, step, inputs, executor.ProcessedTokens.GetCopyOfTokens()[0]);
+            if (withEngineEmbeddings && expectedRuns is not null && runs.Count < expectedRuns.Count)
+                PutEngineEmbeddings((JsonObject)expectedRuns[runs.Count]!, run, inputs["embeddings"]);
+            runs.Add(run);
+        };
+        executor.PostGraphRunCallback = (signature, _, outputs) =>
+        {
+            if (outputs.TryGetValue("logits", out var logits)) runs[^1].Logits = logits.AsSpan<float>()[..(int)logits.TensorType.Layout.NumElements].ToArray();
+        };
+
+        int maxOutput = (int)c["max_output_tokens"]!;
+        int turnIndex = 0;
+        foreach (var t in (JsonArray)c["turns"]!)
+        {
+            var turn = (JsonObject)t!;
+            var message = Resolve((JsonObject)turn["message"]!);
+            Assert.Equal((string)turn["rendered"]!, conversation.RenderMessageIntoString(message));
+            runs.Clear();
+            expectedRuns = turn["executor_runs"] as JsonArray;
+            if (turn["error"] is JsonValue err)
+            {
+                var e = Assert.ThrowsAny<LiteRtLmException>(() =>
+                    conversation.SendMessage(message, new OptionalArgs { MaxOutputTokens = maxOutput, ExtraContext = [] }));
+                AssertUpstreamError((string)err!, e, (JsonObject)turn["message"]!);
+                Assert.Equal((int)turn["token_count_after_error"]!, conversation.GetTokenCount());
+                turnIndex++;
+                continue;
+            }
+            var reply = conversation.SendMessage(message, new OptionalArgs { MaxOutputTokens = maxOutput, ExtraContext = [] });
+            reply.Remove(EndOfTurn.FinishReasonKey);
+            reply.Remove(EndOfTurn.ExecutorStatsKey);
+            if (withEngineEmbeddings && expectedRuns is not null) AssertRunsMatch(expectedRuns, runs, $"{name} turn {turnIndex}");
+            string expectedReply = turn["reply"]!.ToJsonString();
+            if (expectedReply != reply.ToJsonString())
+            {
+                // A greedy reply may differ only where the engine's own logits nearly tie (the logits are XNNPACK's).
+                Assert.True(greedy && expectedRuns is not null, $"{name} turn {turnIndex}: reply {reply.ToJsonString()} != {expectedReply}");
+                AssertDivergesAtNearTie(expectedRuns!, runs, $"{name} turn {turnIndex}");
+                // The rest of the conversation continues from a different reply.
+                return;
+            }
+            Assert.Equal((int)turn["token_count"]!, conversation.GetTokenCount());
+            turnIndex++;
+        }
+    }
+
+    /// <summary>Overwrites the image / audio rows of a run's embeddings input with the engine's (they are compared
+    /// with <see cref="MultimodalEmbeddingTolerance"/> afterwards).</summary>
+    private static void PutEngineEmbeddings(JsonObject expected, Run run, TensorBuffer embeddings)
+    {
+        var values = Floats(expected["embeddings"]!);
+        var dst = embeddings.AsSpan<float>();
+        int rowSize = run.EmbeddingsShape[^1];
+        if (values.Length != run.Embeddings.Length) return;
+        foreach (int r in run.MultimodalRows) values.AsSpan(r * rowSize, rowSize).CopyTo(dst.Slice(r * rowSize, rowSize));
+    }
+
+    /// <summary>The message with media paths made absolute and "@path" blobs replaced by the file's base64, like the
+    /// golden script sent it.</summary>
+    private static JsonObject Resolve(JsonObject message)
+    {
+        var m = (JsonObject)message.DeepClone();
+        if (m["content"] is JsonArray items)
+            foreach (var node in items)
+            {
+                var item = (JsonObject)node!;
+                if (item["path"] is JsonValue p) item["path"] = Path.Combine(TestData.Root, (string)p!);
+                if (item["blob"] is JsonValue b && ((string)b!).StartsWith('@'))
+                    item["blob"] = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(TestData.Root, ((string)b!)[1..])));
+            }
+        return m;
+    }
+
+    /// <summary>The inputs of a run; <paramref name="tokens"/> are the executor's processed tokens (and the pending
+    /// one), which give each row's token through its position.</summary>
+    private static Run Capture(string signature, int step, IReadOnlyDictionary<string, TensorBuffer> inputs, int[] tokens)
+    {
+        static float[] Floats(TensorBuffer b) => b.AsSpan<float>()[..(int)b.TensorType.Layout.NumElements].ToArray();
+        static int[] Shape(TensorBuffer b) => [.. b.TensorType.Layout.Dimensions];
+        var pos = inputs["input_pos"];
+        var mask = inputs["mask"];
+        var maskDims = mask.TensorType.Layout.Dimensions;
+        int rows = maskDims[2], columns = maskDims[3];
+        var maskValues = Floats(mask);
+        var attended = new int[rows];
+        bool otherwiseMasked = true;
+        for (int r = 0; r < rows; r++)
+        {
+            var row = maskValues.AsSpan(r * columns, columns);
+            int n = 0;
+            while (n < columns && row[n] == 0) n++;
+            attended[r] = n;
+            for (int k = n; k < columns; k++) otherwiseMasked &= row[k] == MaskedValue;
+        }
+        var positions = pos.AsSpan<int>()[..(int)pos.TensorType.Layout.NumElements].ToArray();
+        // Padding rows (position 0 after row 0) hold no token.
+        var multimodalRows = new HashSet<int>();
+        for (int r = 0; r < positions.Length; r++)
+            if ((r == 0 || positions[r] != 0) && positions[r] < tokens.Length && tokens[positions[r]] is -1 or -2) multimodalRows.Add(r);
+        return new Run(signature, step, positions, Shape(inputs["embeddings"]), Floats(inputs["embeddings"]), Shape(inputs["per_layer_embeddings"]),
+            Floats(inputs["per_layer_embeddings"]), attended, otherwiseMasked, multimodalRows);
+    }
+
+    private static int[] Ints(JsonNode n) => [.. ((JsonArray)n).Select(x => (int)x!)];
+    private static float[] Floats(JsonNode n) => [.. ((JsonArray)n).Select(x => (float)(double)x!)];
+
+    private static void AssertRunsMatch(JsonArray expected, List<Run> actual, string where)
+    {
+        Assert.Equal(expected.Select(r => $"{r!["signature"]}@{r["step"]}"), actual.Select(r => $"{r.Signature}@{r.Step}"));
+        for (int i = 0; i < expected.Count; i++)
+        {
+            var e = (JsonObject)expected[i]!;
+            var a = actual[i];
+            string at = $"{where} run {i} ({a.Signature} at step {a.Step})";
+            Assert.True(Ints(e["input_pos"]!).SequenceEqual(a.InputPos), $"{at}: input_pos");
+            Assert.True(Ints(e["embeddings_shape"]!).SequenceEqual(a.EmbeddingsShape), $"{at}: embeddings shape");
+            AssertRowsEqual(Floats(e["embeddings"]!), a.Embeddings, a.EmbeddingsShape[^1], $"{at}: embeddings", a.MultimodalRows);
+            Assert.True(Ints(e["per_layer_embeddings_shape"]!).SequenceEqual(a.PerLayerShape), $"{at}: per-layer embeddings shape");
+            AssertRowsEqual(Floats(e["per_layer_embeddings"]!), a.PerLayer, a.PerLayerShape[^1] * a.PerLayerShape[^2], $"{at}: per-layer embeddings", []);
+            Assert.True(Ints(e["mask_attended_columns"]!).SequenceEqual(a.MaskAttendedColumns), $"{at}: mask");
+            Assert.True(a.MaskOtherwiseMasked, $"{at}: mask values other than 0 and -0.7 * FLT_MAX");
+            if (e["top_logits"] is JsonObject top)
+            {
+                Assert.NotNull(a.Logits);
+                double scale = a.Logits!.Max(x => Math.Abs((double)x));
+                var ids = Ints(top["ids"]!);
+                var values = Floats(top["values"]!);
+                for (int k = 0; k < ids.Length; k++) AssertLogit(values[k], a.Logits[ids[k]], scale, $"{at}: logit {ids[k]}");
+            }
+            if (e["logits"] is JsonArray all)
+            {
+                var values = Floats(all);
+                Assert.Equal(values.Length, a.Logits!.Length);
+                double scale = values.Max(x => Math.Abs((double)x));
+                for (int k = 0; k < values.Length; k++) AssertLogit(values[k], a.Logits[k], scale, $"{at}: logit {k}");
+            }
+        }
+    }
+
+    /// <summary>Bit-exact rows, except the image / audio rows, which are compared with
+    /// <see cref="MultimodalEmbeddingTolerance"/>.</summary>
+    private static void AssertRowsEqual(float[] expected, float[] actual, int rowSize, string what, HashSet<int> multimodalRows)
+    {
+        Assert.Equal(expected.Length, actual.Length);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            int row = i / rowSize;
+            bool equal = multimodalRows.Contains(row)
+                ? Math.Abs(actual[i] - expected[i]) <= MultimodalEmbeddingTolerance * Math.Max(1.0, Math.Abs(expected[i]))
+                : BitConverter.SingleToInt32Bits(expected[i]) == BitConverter.SingleToInt32Bits(actual[i]);
+            if (!equal) Assert.Fail($"{what}: row {row} column {i % rowSize}: {actual[i]:R} != {expected[i]:R}");
+        }
+    }
+
+    private static void AssertLogit(float expected, float actual, double scale, string what) =>
+        Assert.True(Math.Abs(actual - expected) <= LogitTolerance * scale, $"{what}: {actual:R} != {expected:R}");
+
+    /// <summary>Where a greedy reply differs, requires that at the first decode step whose choice differs the engine's
+    /// own logits put the port's token within <see cref="NearTieTolerance"/> of the engine's.</summary>
+    private static void AssertDivergesAtNearTie(JsonArray expected, List<Run> actual, string where)
+    {
+        var decodes = expected.Where(r => (string)r!["signature"]! == "decode").Select(r => (JsonObject)r!).ToList();
+        var portDecodes = actual.Where(r => r.Signature == "decode").ToList();
+        for (int i = 0; i < Math.Min(decodes.Count, portDecodes.Count); i++)
+        {
+            var top = (JsonObject)decodes[i]["top_logits"]!;
+            var ids = Ints(top["ids"]!);
+            var values = Floats(top["values"]!);
+            var logits = portDecodes[i].Logits!;
+            int chosen = 0;
+            for (int k = 1; k < logits.Length; k++) if (logits[k] > logits[chosen]) chosen = k;
+            if (chosen == ids[0]) continue;
+            int j = Array.IndexOf(ids, chosen);
+            Assert.True(j >= 0 && values[0] - values[j] < NearTieTolerance,
+                $"{where} decode {i}: the port chose {chosen}, the engine {ids[0]}, which is no near-tie in the engine's logits.");
+            return;
+        }
+        Assert.Fail($"{where}: the replies differ but every decode step chose the engine's token.");
+    }
+
+    /// <summary>Checks a port exception against the engine's error ("... failed with status NAME (n): NAME: message").
+    /// The machine-specific parts of the engine's message are normalized: the repository root of media paths, the
+    /// source location LiteRT's error macros prefix ("ERROR: [file:line]\n└ ") and the status payload
+    /// (" [type.googleapis.com/...]").</summary>
+    private static void AssertUpstreamError(string upstream, LiteRtLmException e, JsonObject message)
+    {
+        var m = Regex.Match(upstream, @"status (\w+) \(\d+\): \1: (.*)\z", RegexOptions.Singleline);
+        Assert.True(m.Success, upstream);
+        string code = m.Groups[1].Value;
+        Assert.Equal(code.Replace("_", ""), e.Code.ToString(), ignoreCase: true);
+        string expected = m.Groups[2].Value;
+        expected = Regex.Replace(expected, @"\AERROR: \[[^\]]+:\d+\]\n└ ", "");
+        expected = Regex.Replace(expected, @" \[type\.googleapis\.com/[^\]]*\]\z", "");
+        string actual = e.Message;
+        if (message["content"] is JsonArray items)
+            foreach (var item in items)
+                if (item!["path"] is JsonValue p)
+                {
+                    string rel = (string)p!;
+                    expected = Regex.Replace(expected, @"/\S*/" + Regex.Escape(rel), "<root>/" + rel);
+                    actual = actual.Replace(Path.Combine(TestData.Root, rel), "<root>/" + rel, StringComparison.Ordinal);
+                }
+        Assert.Equal(expected, actual);
+    }
+}

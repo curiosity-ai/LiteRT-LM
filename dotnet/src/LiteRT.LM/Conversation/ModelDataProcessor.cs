@@ -2,8 +2,9 @@
 // generic_data_processor_config.h, data_utils.cc (NormalizeContent, NormalizeMessageContent, ResponseTextToMessage) and
 // model_data_processor_factory.cc (CreateDataProcessorConfigFromLlmModelType, CreateModelDataProcessor).
 //
-// Port note: text prompts only. Multimodal prompts (images / audio) and the vision-only processors (MiniCPM-V,
-// FastVLM) are not ported yet; creating a conversation that needs one fails with Unimplemented.
+// Port note: ToInputDataVector returns InputData (text, images, audio); of the processors, Gemma 3 / 3n splits image /
+// audio prompts (GemmaDataProcessors.cs). The generic processor's multimodal prompts and the vision-only processors
+// (MiniCPM-V, FastVLM) are not ported yet; creating a conversation that needs one fails with Unimplemented.
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using LiteRT.LM.Components.ToolUse;
@@ -35,8 +36,8 @@ public sealed class GenericDataProcessorConfig : DataProcessorConfig
 /// <summary>Converts between conversation messages and model inputs / outputs (ModelDataProcessor).</summary>
 public abstract class ModelDataProcessor
 {
-    /// <summary>ToInputDataVector: the model inputs for a rendered prompt (text only: the prompt itself).</summary>
-    public abstract List<string> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args);
+    /// <summary>ToInputDataVector: the model inputs for a rendered prompt (texts, preprocessed images and audio).</summary>
+    public abstract List<InputData> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args);
 
     /// <summary>WithDryRun.</summary>
     public virtual DataProcessorArguments WithDryRun(DataProcessorArguments args) =>
@@ -179,7 +180,7 @@ public sealed class GenericDataProcessor : ModelDataProcessor
 
     private Regex? _toolCallRe, _argumentRe;
 
-    public override List<string> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
+    public override List<InputData> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
         [renderedTemplatePrompt];
 
     public override string CodeFenceStart => _config.ToolCallConfig?.FenceStart ?? "";

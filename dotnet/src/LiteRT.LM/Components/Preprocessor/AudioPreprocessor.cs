@@ -234,7 +234,7 @@ public sealed class AudioPreprocessorConfig
 }
 
 /// <summary>InputAudio (support/util/io_types.h): raw audio bytes, PCM frames, or a preprocessed audio tensor.</summary>
-public sealed class InputAudio
+public sealed class InputAudio : Engine.InputData
 {
     private readonly byte[]? _rawBytes;
     private readonly float[]? _pcmFrames;
@@ -271,7 +271,10 @@ public sealed class InputAudio
     public float[] GetPcmFrames() => _pcmFrames ?? throw LiteRtLmException.FailedPrecondition("The audio is not a float vector.");
 
     /// <summary>CreateCopy: tensors are shared (upstream duplicates the buffer handle), PCM frames and bytes are copied.</summary>
-    public InputAudio CreateCopy()
+    public override Engine.InputData CreateCopy() => CreateAudioCopy();
+
+    /// <summary>CreateCopy as an InputAudio.</summary>
+    public InputAudio CreateAudioCopy()
     {
         if (_rawBytes is not null) return new InputAudio((byte[])_rawBytes.Clone());
         if (_tensor is not null) return new InputAudio(_tensor, IsAudioEmbeddings);

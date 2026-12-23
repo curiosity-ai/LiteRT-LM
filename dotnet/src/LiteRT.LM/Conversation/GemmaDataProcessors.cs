@@ -1,20 +1,33 @@
 // Port of runtime/conversation/model_data_processor/gemma3_data_processor.{h,cc}, gemma4_data_processor.{h,cc}, their
 // configs and CreateGemma3DataProcessorConfig / CreateGemma4DataProcessorConfig (model_data_processor_factory_common.cc),
-// for text prompts.
+// with the image / audio prompts of Gemma 3 / 3n (ProcessMultimodalPrompt with StbImagePreprocessor and
+// AudioPreprocessorMiniAudio).
 //
-// Port note: image / audio prompts (ProcessMultimodalPrompt with the image and audio preprocessors) and the LLGuidance
-// tool-call constraints are not ported yet; media prompts fail with Unimplemented.
+// Port note: Gemma 4's image / audio prompts and the LLGuidance tool-call constraints are not ported yet; Gemma 4 media
+// prompts fail with Unimplemented.
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using LiteRT.LM.Components.Preprocessor;
 using LiteRT.LM.Components.ToolUse;
 using Litert.Lm.Proto;
 using LiteRT.LM.Engine;
 
 namespace LiteRT.LM.Conversation;
 
-/// <summary>Gemma3DataProcessorConfig (the text-relevant fields).</summary>
+/// <summary>Gemma3DataProcessorConfig.</summary>
 public sealed class Gemma3DataProcessorConfig : DataProcessorConfig
 {
+    /// <summary>The string for beginning of image token.</summary>
+    public string BoiToken { get; set; } = "<start_of_image>";
+    /// <summary>The string for end of image token.</summary>
+    public string EoiToken { get; set; } = "<end_of_image>";
+    public int ImageTensorHeight { get; set; } = 768;
+    public int ImageTensorWidth { get; set; } = 768;
+    /// <summary>The string for beginning of audio token.</summary>
+    public string BoaToken { get; set; } = "<start_of_audio>";
+    /// <summary>The string for end of audio token.</summary>
+    public string EoaToken { get; set; } = "<end_of_audio>";
+
     public string CodeFenceStart { get; set; } = "```tool_code\n";
     public string CodeFenceEnd { get; set; } = "\n```";
     public string SyntaxType { get; set; } = "python";
@@ -42,7 +55,7 @@ internal static class GemmaText
 {
     /// <summary>ProcessMultimodalPrompt for prompts without media: validates the content items (LoadItemData) and
     /// returns the prompt as one text input (none for an empty prompt).</summary>
-    public static List<string> ProcessTextPrompt(string prompt, JsonArray messages, Regex delimiter)
+    public static List<InputData> ProcessTextPrompt(string prompt, JsonArray messages, Regex delimiter)
     {
         foreach (var m in messages)
         {
@@ -70,18 +83,19 @@ internal static class GemmaText
             }
         }
         if (delimiter.IsMatch(prompt)) throw LiteRtLmException.Unimplemented("Image and audio placeholders are not ported yet.");
-        return prompt.Length == 0 ? [] : [prompt];
+        return prompt.Length == 0 ? [] : [new InputText(prompt)];
     }
 
     public static bool IsToolMessage(JsonObject message) => message["role"] is JsonValue r && r.TryGetValue(out string? role) && role == "tool";
 }
 
-/// <summary>Gemma3DataProcessor (Gemma 3 and 3n), text prompts.</summary>
+/// <summary>Gemma3DataProcessor (Gemma 3 and 3n).</summary>
 public sealed class Gemma3DataProcessor : ModelDataProcessor
 {
-    private static readonly Regex Delimiter = new("(<start_of_image>|<image_soft_token>|<start_of_audio>|<audio_soft_token>)", RegexOptions.CultureInvariant);
     private readonly Gemma3DataProcessorConfig _config;
     private readonly JsonPreface? _preface;
+    private readonly StbImagePreprocessor _imagePreprocessor = new();
+    private readonly AudioPreprocessorMiniAudio _audioPreprocessor = AudioPreprocessorMiniAudio.Create(Components.Preprocessor.AudioPreprocessorConfig.CreateDefaultUsmConfig());
 
     public Gemma3DataProcessor(Gemma3DataProcessorConfig config, JsonPreface? preface)
     {
@@ -130,16 +144,68 @@ public sealed class Gemma3DataProcessor : ModelDataProcessor
 
     public override JsonNode? FormatTools(JsonNode? tools) => PythonToolFormat.FormatToolsArray(tools, PythonToolFormat.FormatToolAsPython);
 
-    public override List<string> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
-        GemmaText.ProcessTextPrompt(renderedTemplatePrompt, messages, Delimiter);
+    /// <summary>ToInputDataVectorImpl: the prompt split at its image / audio placeholders, with the media preprocessed
+    /// (images resized to the configured tensor size).</summary>
+    public override List<InputData> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args)
+    {
+        var config = new MultimodalPromptProcessingConfig
+        {
+            DelimiterRegex = "(<start_of_image>|<image_soft_token>|<start_of_audio>|<audio_soft_token>)",
+            ImageTokenRegex = "(<start_of_image>|<image_soft_token>)",
+            AudioTokenRegex = "(<start_of_audio>|<audio_soft_token>)",
+            BoiToken = _config.BoiToken,
+            EoiToken = _config.EoiToken,
+            ImagePrefix = "\n\n",
+            ImageSuffix = "\n\n",
+            AddImageEnd = false,
+            BoaToken = _config.BoaToken,
+            EoaToken = _config.EoaToken,
+            AudioPrefix = "\n\n",
+            AudioSuffix = "\n\n",
+            AddAudioEnd = true,
+        };
+        var imageParameter = new ImagePreprocessParameter { TargetDimensions = [1, _config.ImageTensorHeight, _config.ImageTensorWidth, 3] };
+        return MultimodalProcessorHelper.ProcessMultimodalPrompt(renderedTemplatePrompt, messages, _imagePreprocessor, _audioPreprocessor, config,
+            imageParameter, visualTokenBudget: null, args.DryRun);
+    }
 
     public override JsonObject ToMessage(Responses responses, DataProcessorArguments args) =>
         DataUtils.ResponseTextToMessage(responses.Texts[0], _preface, _config.CodeFenceStart, _config.CodeFenceEnd,
             ToolCallParsing.GetSyntaxType(_config.SyntaxType),
             new ParserOptions { EscapeFenceStrings = _config.EscapeFenceStrings, ToolCodeRegex = _config.ToolCodeRegex, ReturnErrorOnParseFailure = ReturnErrorOnParseFailure });
 
-    /// <summary>CreateGemma3DataProcessorConfig: the image / audio tokens it reads only matter for media prompts.</summary>
-    public static Gemma3DataProcessorConfig CreateConfig(LlmModelType modelType) => new();
+    /// <summary>GetTokenString: a token's string; the token ids form is not accepted.</summary>
+    private static string GetTokenString(TokenUnion token) =>
+        token.HasTokenStr ? token.TokenStr : throw LiteRtLmException.InvalidArgument("token_str field is not set in TokenUnion.");
+
+    /// <summary>CreateGemma3DataProcessorConfig: the image / audio tokens and the image tensor size of the Gemma 3n
+    /// or Gemma 3 model type (a proto field equal to its default keeps the config's default).</summary>
+    public static Gemma3DataProcessorConfig CreateConfig(LlmModelType modelType)
+    {
+        var config = new Gemma3DataProcessorConfig();
+        if (modelType.ModelTypeCase == LlmModelType.ModelTypeOneofCase.Gemma3N)
+        {
+            var g = modelType.Gemma3N;
+            if (g.StartOfImageToken is not null) config.BoiToken = GetTokenString(g.StartOfImageToken);
+            if (g.EndOfImageToken is not null) config.EoiToken = GetTokenString(g.EndOfImageToken);
+            if (g.StartOfAudioToken is not null) config.BoaToken = GetTokenString(g.StartOfAudioToken);
+            if (g.EndOfAudioToken is not null) config.EoaToken = GetTokenString(g.EndOfAudioToken);
+            var d = new Gemma3N();
+            if (g.ImageTensorHeight != d.ImageTensorHeight) config.ImageTensorHeight = g.ImageTensorHeight;
+            if (g.ImageTensorWidth != d.ImageTensorWidth) config.ImageTensorWidth = g.ImageTensorWidth;
+        }
+        else if (modelType.ModelTypeCase == LlmModelType.ModelTypeOneofCase.Gemma3)
+        {
+            var g = modelType.Gemma3;
+            if (g.StartOfImageToken is not null) config.BoiToken = GetTokenString(g.StartOfImageToken);
+            if (g.EndOfImageToken is not null) config.EoiToken = GetTokenString(g.EndOfImageToken);
+            var d = new Gemma3();
+            if (g.ImageTensorHeight != d.ImageTensorHeight) config.ImageTensorHeight = g.ImageTensorHeight;
+            if (g.ImageTensorWidth != d.ImageTensorWidth) config.ImageTensorWidth = g.ImageTensorWidth;
+        }
+        else throw LiteRtLmException.InvalidArgument("Gemma3N or Gemma3 LlmModelType is required to create Gemma3DataProcessorConfig.");
+        return config;
+    }
 }
 
 /// <summary>Gemma4DataProcessor, text prompts.</summary>
@@ -158,7 +224,7 @@ public sealed class Gemma4DataProcessor : ModelDataProcessor
     public override string CodeFenceStart => _config.CodeFenceStart;
     public override string CodeFenceEnd => _config.CodeFenceEnd;
 
-    public override List<string> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
+    public override List<InputData> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
         GemmaText.ProcessTextPrompt(renderedTemplatePrompt, messages, Delimiter);
 
     public override JsonObject ToMessage(Responses responses, DataProcessorArguments args) =>

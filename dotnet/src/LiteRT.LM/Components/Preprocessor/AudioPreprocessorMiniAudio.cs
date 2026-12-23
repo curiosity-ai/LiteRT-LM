@@ -164,9 +164,22 @@ public sealed class AudioPreprocessorMiniAudio : AudioPreprocessor
     public override InputAudio Preprocess(InputAudio inputAudio)
     {
         if (inputAudio.IsTensorBuffer) return new InputAudio(inputAudio.GetPreprocessedAudioTensor());
-        float[] pcmFrames = inputAudio.IsPcmFrames
-            ? inputAudio.GetPcmFrames()
-            : DecodeAudio(inputAudio.GetRawAudioBytes(), _config.NumChannels, _config.SampleRateHz);
+        float[] pcmFrames;
+        if (inputAudio.IsPcmFrames) pcmFrames = inputAudio.GetPcmFrames();
+        else
+        {
+            try
+            {
+                pcmFrames = DecodeAudio(inputAudio.GetRawAudioBytes(), _config.NumChannels, _config.SampleRateHz);
+            }
+            catch (LiteRtLmException e) when (e.Code != StatusCode.Unknown)
+            {
+                // Port note: upstream calls DecodeAudio through LITERT_RETURN_IF_ERROR, whose litert::Error drops the
+                // absl status code: the error surfaces as UNKNOWN, its message prefixed with the macro's source location
+                // ("ERROR: [.../audio_preprocessor_miniaudio.cc:263]\n└ "), which the port leaves out.
+                throw new LiteRtLmException(StatusCode.Unknown, e.Message);
+            }
+        }
         return AudioPreprocessorCommon.PreprocessPcm(_config, pcmFrames, _inputQueue, ref _samplesToNextStep, _melFilterbank,
             PcmFramesToSpectrogram);
     }

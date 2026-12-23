@@ -1,16 +1,22 @@
-// Port of the text path of runtime/core/engine_advanced_impl.cc and runtime/core/session_advanced.cc, with the
-// session utilities of runtime/core/session_utils.cc. Port note: upstream schedules prefill / decode tasks on an
+// Port of runtime/core/engine_advanced_impl.cc and runtime/core/session_advanced.cc, with the session utilities of
+// runtime/core/session_utils.cc, the vision / audio executor handling of
+// runtime/framework/resource_management/resource_manager.cc (AcquireVisionExecutor, AcquireAudioExecutor) and
+// SerialExecutionManager::ProcessAndCombineContents. Port note: upstream schedules prefill / decode tasks on an
 // execution manager and switches executor contexts between sessions; this port runs the tasks synchronously
 // and gives the most recently created session the executor (creating a session resets the context).
 using Litert.Lm.Proto;
 using LiteRT.LM.Components;
+using LiteRT.LM.Components.EmbeddingLookup;
+using LiteRT.LM.Components.Preprocessor;
 using LiteRT.LM.Executor;
+using LiteRT.LM.Executor.Audio;
+using LiteRT.LM.Executor.Vision;
 using LiteRT.LM.Schema;
 using LiteRT.LM.Tokenizer;
 
 namespace LiteRT.LM.Engine;
 
-/// <summary>Port of <c>EngineSettings</c> (the CPU text settings).</summary>
+/// <summary>Port of <c>EngineSettings</c> (the CPU settings).</summary>
 public sealed class EngineSettings
 {
     public string ModelPath { get; set; } = "";
@@ -18,24 +24,35 @@ public sealed class EngineSettings
     /// <summary>The context size; 0 uses the model's.</summary>
     public int MaxNumTokens { get; set; }
     public int NumThreads { get; set; } = -1;
+    /// <summary>The vision executor's backend (its VisionExecutorSettings); null disables image input.</summary>
+    public Backend? VisionBackend { get; set; }
+    /// <summary>The audio executor's backend (its AudioExecutorSettings); null disables audio input.</summary>
+    public Backend? AudioBackend { get; set; }
 }
 
 /// <summary>Port of <c>Engine</c> (EngineAdvancedImpl): loads a .litertlm model and creates sessions.</summary>
 public sealed class Engine : IDisposable
 {
     private readonly LlmLiteRtCompiledModelExecutor _executor;
+    private readonly VisionLiteRtCompiledModelExecutor? _visionExecutor;
+    private readonly AudioLiteRtCompiledModelExecutor? _audioExecutor;
+    private readonly Func<string, Model?> _getModel;
     private Session? _activeSession;
 
     public Tokenizer.Tokenizer Tokenizer { get; }
     public LlmMetadata? LlmMetadata { get; }
     public EngineSettings Settings { get; }
 
-    private Engine(EngineSettings settings, Tokenizer.Tokenizer tokenizer, LlmMetadata? metadata, LlmLiteRtCompiledModelExecutor executor)
+    private Engine(EngineSettings settings, Tokenizer.Tokenizer tokenizer, LlmMetadata? metadata, LlmLiteRtCompiledModelExecutor executor,
+        VisionLiteRtCompiledModelExecutor? visionExecutor, AudioLiteRtCompiledModelExecutor? audioExecutor, Func<string, Model?> getModel)
     {
         Settings = settings;
         Tokenizer = tokenizer;
         LlmMetadata = metadata;
         _executor = executor;
+        _visionExecutor = visionExecutor;
+        _audioExecutor = audioExecutor;
+        _getModel = getModel;
     }
 
     /// <summary>Creates an engine from a .litertlm file (port of <c>EngineFactory::CreateDefault</c> on the CPU).</summary>
@@ -63,12 +80,155 @@ public sealed class Engine : IDisposable
                        string.Equals(t as string, "tf_lite_prefill_decode", StringComparison.OrdinalIgnoreCase))
                    ?? (models.Count == 1 ? models[0] : throw LiteRtLmException.NotFound("No prefill / decode model in the file."));
         var model = LiteRT.Model.CreateFromFile(path, (long)main.BeginOffset, (long)main.Size);
+        // ModelResources::GetTFLiteModel: the models of the other TFLite sections, by model type (loaded once).
+        var loaded = new Dictionary<string, Model?>(StringComparer.OrdinalIgnoreCase);
+        Model? GetModel(string modelType)
+        {
+            if (loaded.TryGetValue(modelType, out var m)) return m;
+            var section = models.FirstOrDefault(s => s.Items.TryGetValue("model_type", out var t) &&
+                string.Equals(t as string, modelType, StringComparison.OrdinalIgnoreCase));
+            return loaded[modelType] = section is null ? null : LiteRT.Model.CreateFromFile(path, (long)section.BeginOffset, (long)section.Size);
+        }
         int maxNumTokens = settings.MaxNumTokens;
         if (maxNumTokens == 0 && metadata is { MaxNumTokens: > 0 }) maxNumTokens = metadata.MaxNumTokens;
-        var executor = LlmLiteRtCompiledModelExecutor.Create(
-            new LlmExecutorSettings { Backend = settings.Backend, MaxNumTokens = maxNumTokens, NumThreads = settings.NumThreads },
-            LiteRT.Environment.Create(), model);
-        return new Engine(settings, tokenizer, metadata, executor);
+        var env = LiteRT.Environment.Create();
+        // InitializeAuxiliaryExecutorComponents: the embedding lookups of models that take embeddings.
+        var (embeddingLookup, perLayerEmbeddingLookup) = ExecutorUtils.InitializeEmbeddingLookups(env, GetModel);
+        LlmLiteRtCompiledModelExecutor executor;
+        try
+        {
+            executor = LlmLiteRtCompiledModelExecutor.Create(
+                new LlmExecutorSettings { Backend = settings.Backend, MaxNumTokens = maxNumTokens, NumThreads = settings.NumThreads },
+                env, model, embeddingLookup, perLayerEmbeddingLookup);
+        }
+        catch
+        {
+            embeddingLookup?.Dispose();
+            perLayerEmbeddingLookup?.Dispose();
+            throw;
+        }
+        VisionLiteRtCompiledModelExecutor? vision = null;
+        AudioLiteRtCompiledModelExecutor? audio = null;
+        try
+        {
+            // Vision / audio executor settings on a model without the encoder disable the modality (upstream logs a
+            // warning).
+            if (settings.VisionBackend is Backend visionBackend && GetModel("tf_lite_vision_encoder") is { } visionEncoder)
+                vision = VisionLiteRtCompiledModelExecutor.Create(new VisionExecutorSettings { EncoderBackend = visionBackend }, env, visionEncoder,
+                    GetModel("tf_lite_vision_adapter"));
+            if (settings.AudioBackend is Backend audioBackend && GetModel("tf_lite_audio_encoder_hw") is { } audioEncoder)
+                audio = AudioLiteRtCompiledModelExecutor.Create(new AudioExecutorSettings { Backend = audioBackend }, env, audioEncoder,
+                    GetModel("tf_lite_audio_adapter"));
+        }
+        catch
+        {
+            vision?.Dispose();
+            executor.Dispose();
+            throw;
+        }
+        return new Engine(settings, tokenizer, metadata, executor, vision, audio, GetModel);
+    }
+
+    /// <summary>Port of <c>ResourceManager::AcquireVisionExecutor</c>.</summary>
+    internal VisionLiteRtCompiledModelExecutor AcquireVisionExecutor() => _visionExecutor ??
+        throw LiteRtLmException.InvalidArgument("Vision executor should not be null, please TryLoadingVisionExecutor() first.");
+
+    /// <summary>Port of <c>ResourceManager::AcquireAudioExecutor</c>.</summary>
+    internal AudioLiteRtCompiledModelExecutor AcquireAudioExecutor() => _audioExecutor ??
+        throw LiteRtLmException.InvalidArgument("Audio executor should not be null, please TryLoadingAudioExecutor() first.");
+
+    /// <summary>The vision executor, null when image input is disabled.</summary>
+    public VisionLiteRtCompiledModelExecutor? VisionExecutor => _visionExecutor;
+
+    /// <summary>The audio executor, null when audio input is disabled.</summary>
+    public AudioLiteRtCompiledModelExecutor? AudioExecutor => _audioExecutor;
+
+    /// <summary>Port of <c>GetVisionExecutorProperties</c> (GetVisionExecutorPropertiesFromModelResources).</summary>
+    public VisionExecutorProperties GetVisionExecutorProperties() =>
+        VisionLiteRtCompiledModelExecutor.GetVisionExecutorProperties(
+            _getModel("tf_lite_vision_encoder") ?? throw LiteRtLmException.NotFound("TF_LITE_VISION_ENCODER not found in the model."),
+            _getModel("tf_lite_vision_adapter"));
+
+    /// <summary>Port of <c>GetAudioExecutorProperties</c> (GetAudioExecutorPropertiesFromModelResources).</summary>
+    public AudioExecutorProperties GetAudioExecutorProperties() =>
+        AudioLiteRtCompiledModelExecutor.GetAudioExecutorProperties(
+            _getModel("tf_lite_audio_encoder_hw") ?? throw LiteRtLmException.NotFound("TF_LITE_AUDIO_ENCODER_HW not found in the model."),
+            _getModel("tf_lite_audio_adapter"));
+
+    /// <summary>Port of <c>SerialExecutionManager::ProcessAndCombineContents</c>: token ids of the text, the
+    /// images' and audios' embeddings (encoded by the vision / audio executors) with their placeholder ids, and the
+    /// end tokens.</summary>
+    internal ExecutorInputs ProcessAndCombineContents(IReadOnlyList<InputData> preprocessedContents)
+    {
+        var combined = new List<int>();
+        var images = new List<ExecutorVisionData>();
+        var audios = new List<ExecutorAudioData>();
+        foreach (var content in preprocessedContents)
+        {
+            switch (content)
+            {
+                case InputText text:
+                    combined.AddRange(text.GetPreprocessedTextTensor());
+                    break;
+                case InputImage image:
+                {
+                    ExecutorVisionData data;
+                    if (image.IsTensorBuffer) data = AcquireVisionExecutor().Encode(image.Tensor!);
+                    else if (image.IsTensorBufferMap) data = AcquireVisionExecutor().Encode(image.TensorMap!);
+                    else throw LiteRtLmException.FailedPrecondition("Image tensor or tensor map is null in preprocessed_contents.");
+                    // The last two dimensions are [..., image_token_num, model_dimension].
+                    var dims = data.Embeddings.TensorType.Layout.Dimensions;
+                    combined.AddRange(Enumerable.Repeat(MultiModalSpecialTokens.Vision, dims[^2]));
+                    images.Add(data);
+                    break;
+                }
+                case InputImageEnd:
+                    combined.Add(MultiModalSpecialTokens.VisionEnd);
+                    break;
+                case InputAudio audio:
+                {
+                    ExecutorAudioData data;
+                    if (audio.IsAudioEmbeddings)
+                    {
+                        var tensor = audio.GetPreprocessedAudioTensor();
+                        var dims = tensor.TensorType.Layout.Dimensions;
+                        int validTokens = dims.Length == 5 ? dims[2] : dims.Length >= 2 ? dims[^2] : 0;
+                        data = new ExecutorAudioData { ProjectedAudioEmbeddings = tensor, ValidTokens = validTokens };
+                    }
+                    else
+                    {
+                        if (!audio.IsTensorBuffer) throw LiteRtLmException.FailedPrecondition("The audio is not a preprocessed tensor.");
+                        data = AcquireAudioExecutor().Encode(audio.GetPreprocessedAudioTensor());
+                    }
+                    if (data.ValidTokens > 0)
+                    {
+                        audios.Add(data);
+                        combined.AddRange(Enumerable.Repeat(MultiModalSpecialTokens.Audio, data.ValidTokens));
+                    }
+                    break;
+                }
+                case InputAudioEnd:
+                    // The audio end token is allowed without an audio executor; with one, the frames a streaming
+                    // encoder buffered are flushed first.
+                    if (_audioExecutor is not null)
+                    {
+                        var flushed = _audioExecutor.Flush();
+                        if (flushed.ValidTokens > 0)
+                        {
+                            audios.Add(flushed);
+                            combined.AddRange(Enumerable.Repeat(MultiModalSpecialTokens.Audio, flushed.ValidTokens));
+                        }
+                    }
+                    combined.Add(MultiModalSpecialTokens.AudioEnd);
+                    break;
+                default:
+                    throw LiteRtLmException.InvalidArgument("Unsupported input type in preprocessed_contents.");
+            }
+        }
+        if (combined.Count == 0) throw LiteRtLmException.InvalidArgument("No token IDs found in preprocessed_contents.");
+        return new ExecutorInputs([.. combined],
+            images.Count > 0 ? ExecutorDataUtil.CombineExecutorVisionData(images) : null,
+            audios.Count > 0 ? ExecutorDataUtil.CombineExecutorAudioData(audios) : null);
     }
 
     /// <summary>Port of the token-string resolution of <c>EngineSettings::MaybeUpdateAndValidate</c>.</summary>
@@ -165,7 +325,12 @@ public sealed class Engine : IDisposable
         s.SavedContext = null;
     }
 
-    public void Dispose() => _executor.Dispose();
+    public void Dispose()
+    {
+        _executor.Dispose();
+        _visionExecutor?.Dispose();
+        _audioExecutor?.Dispose();
+    }
 }
 
 /// <summary>Port of <c>SessionAdvanced</c> for text input.</summary>
@@ -223,66 +388,108 @@ public sealed class Session
 
     private string BosString => Config.StartTokenId >= 0 ? _engine.Tokenizer.TokenIdsToText([Config.StartTokenId]) : "";
 
-    /// <summary>Port of <c>ApplyPromptTemplates</c> for text contents.</summary>
-    private List<string> ApplyPromptTemplates(IReadOnlyList<string> contents, ContentType type, bool isFirstTurn)
+    /// <summary>Port of <c>ApplyPromptTemplates</c>: the BOS on the first turn, and the user prefix / user suffix plus
+    /// model prefix around the contents.</summary>
+    private List<InputData> ApplyPromptTemplates(IReadOnlyList<InputData> contents, ContentType type, bool isFirstTurn)
     {
         string bos = BosString;
-        var templated = new List<string>();
+        var templated = new List<InputData>();
         if (!Config.ApplyPromptTemplateInSession)
         {
-            if (isFirstTurn && bos.Length > 0) templated.Add(bos);
-            templated.AddRange(contents);
+            if (isFirstTurn && bos.Length > 0) templated.Add(new InputText(bos));
+            foreach (var c in contents) templated.Add(c.CreateCopy());
             return templated;
         }
-        if (isFirstTurn && bos.Length > 0) templated.Add(bos);
+        if (isFirstTurn && bos.Length > 0) templated.Add(new InputText(bos));
         string prefix = Config.PromptTemplates?.User?.Prefix ?? "";
         string suffix = (Config.PromptTemplates?.User?.Suffix ?? "") + (Config.PromptTemplates?.Model?.Prefix ?? "");
         for (int i = 0; i < contents.Count; i++)
         {
-            string raw = contents[i];
-            if (bos.Length > 0 && raw.StartsWith(bos, StringComparison.Ordinal))
-                throw LiteRtLmException.InvalidArgument("Input contains bos control token. Control token should not be included in the input.");
-            string text = i == 0 && type == ContentType.First ? prefix + raw : type == ContentType.Last ? raw + suffix : raw;
-            if (text.Length > 0) templated.Add(text);
+            bool isFirstChunk = i == 0;
+            if (contents[i] is InputText inputText)
+            {
+                string raw = inputText.GetRawTextString();
+                if (bos.Length > 0 && raw.StartsWith(bos, StringComparison.Ordinal))
+                    throw LiteRtLmException.InvalidArgument("Input contains bos control token. Control token should not be included in the input.");
+                string text = isFirstChunk && type == ContentType.First ? prefix + raw : type == ContentType.Last ? raw + suffix : raw;
+                if (text.Length > 0) templated.Add(new InputText(text));
+            }
+            else
+            {
+                if (isFirstChunk && type == ContentType.First && prefix.Length > 0) templated.Add(new InputText(prefix));
+                templated.Add(contents[i].CreateCopy());
+                if (type == ContentType.Last && suffix.Length > 0) templated.Add(new InputText(suffix));
+            }
         }
         return templated;
     }
 
-    /// <summary>Port of <c>PreprocessContents</c> / <c>StringToProcessedInputText</c>: text to token ids.</summary>
-    private int[] PreprocessContents(IReadOnlyList<string> contents)
+    /// <summary>Port of <c>PreprocessContents</c> / <c>StringToProcessedInputText</c>: raw texts become token ids
+    /// (empty texts are dropped); images and audio must already be preprocessed tensors.</summary>
+    private List<InputData> PreprocessContents(IReadOnlyList<InputData> contents)
     {
         string bos = BosString;
-        var ids = new List<int>();
-        foreach (var c in contents)
+        var preprocessed = new List<InputData>();
+        foreach (var content in contents)
         {
-            if (c.Length == 0) continue;
-            string text = c;
-            bool bosFound = bos.Length > 0 && text.StartsWith(bos, StringComparison.Ordinal);
-            if (bosFound) text = text[bos.Length..];
-            var t = _engine.Tokenizer.TextToTokenIds(text);
-            if (bosFound) ids.Add(Config.StartTokenId);
-            ids.AddRange(t);
+            switch (content)
+            {
+                case InputText text when text.IsTensorBuffer:
+                    preprocessed.Add(text.CreateCopy());
+                    break;
+                case InputText text:
+                {
+                    string raw = text.GetRawTextString();
+                    if (raw.Length == 0) continue;
+                    bool bosFound = bos.Length > 0 && raw.StartsWith(bos, StringComparison.Ordinal);
+                    if (bosFound) raw = raw[bos.Length..];
+                    var ids = _engine.Tokenizer.TextToTokenIds(raw);
+                    preprocessed.Add(new InputText(bosFound ? [Config.StartTokenId, .. ids] : ids));
+                    break;
+                }
+                case InputImage image:
+                    if (!image.IsTensorBuffer && !image.IsTensorBufferMap)
+                        throw LiteRtLmException.Internal("Image must be preprocessed before being used in SessionAdvanced.");
+                    preprocessed.Add(image.CreateCopy());
+                    break;
+                case InputImageEnd:
+                    preprocessed.Add(new InputImageEnd());
+                    break;
+                case InputAudio audio:
+                    if (!audio.IsTensorBuffer && !audio.IsAudioEmbeddings)
+                        throw LiteRtLmException.Internal("Audio must be preprocessed before being used in SessionAdvanced.");
+                    preprocessed.Add(audio.CreateCopy());
+                    break;
+                case InputAudioEnd:
+                    preprocessed.Add(new InputAudioEnd());
+                    break;
+                default:
+                    throw LiteRtLmException.Internal("Unsupported input type in preprocessed_contents.");
+            }
         }
-        return [.. ids];
+        return preprocessed;
     }
 
     /// <summary>Port of <c>RunPrefill</c>.</summary>
-    public void RunPrefill(IReadOnlyList<string> contents)
+    public void RunPrefill(IReadOnlyList<InputData> contents)
     {
         if (contents.Count == 0) throw LiteRtLmException.InvalidArgument("Input is empty.");
         _engine.EnsureActive(this);
         bool isFirstTurn = _state == SessionState.Fresh;
         var type = Config.ApplyPromptTemplateInSession ? (isFirstTurn || _state == SessionState.Decoded ? ContentType.First : ContentType.Middle) : ContentType.NA;
-        var ids = PreprocessContents(ApplyPromptTemplates(contents, type, isFirstTurn));
+        var preprocessed = PreprocessContents(ApplyPromptTemplates(contents, type, isFirstTurn));
         // SessionAdvanced marks the session prefilled when it queues the task; the execution manager
-        // (ProcessAndCombineContents) then fails a prefill without any token.
+        // (ProcessAndCombineContents) then encodes the media and fails a prefill without any token.
         _state = SessionState.Prefilled;
-        if (ids.Length == 0) throw LiteRtLmException.InvalidArgument("No token IDs found in preprocessed_contents.");
-        Tasks.Prefill(_engine.Executor, ids);
-        _lastPrefillTokenId = ids[^1];
+        var inputs = _engine.ProcessAndCombineContents(preprocessed);
+        Tasks.Prefill(_engine.Executor, inputs);
+        _lastPrefillTokenId = inputs.TokenIds[^1];
     }
 
-    public void RunPrefill(string text) => RunPrefill([text]);
+    /// <summary>RunPrefill of raw texts.</summary>
+    public void RunPrefill(IReadOnlyList<string> contents) => RunPrefill(contents.Select(c => (InputData)new InputText(c)).ToList());
+
+    public void RunPrefill(string text) => RunPrefill([new InputText(text)]);
 
     /// <summary>Port of <c>RunDecode</c>: decodes until a stop token, the output budget or the context limit.</summary>
     public Responses RunDecode(int? maxOutputTokens = null, Action<Responses>? onStep = null, CancellationToken cancellation = default) =>
@@ -296,8 +503,8 @@ public sealed class Session
         if (_state != SessionState.Prefilled) throw LiteRtLmException.Internal("Session is not prefilled yet.");
         if (Config.ApplyPromptTemplateInSession)
         {
-            var suffix = PreprocessContents(ApplyPromptTemplates([""], ContentType.Last, isFirstTurn: false));
-            if (suffix.Length > 0) Tasks.Prefill(_engine.Executor, suffix);
+            var suffix = PreprocessContents(ApplyPromptTemplates([new InputText("")], ContentType.Last, isFirstTurn: false));
+            if (suffix.Count > 0) Tasks.Prefill(_engine.Executor, _engine.ProcessAndCombineContents(suffix));
         }
         _state = SessionState.Decoded;
         _stopTokenDetector.ResetBatch();
@@ -373,5 +580,79 @@ public sealed class Session
         DropCheckpointsAfter(cp.Step);
         _engine.Executor.SetCurrentStep(cp.Step);
         _engine.Executor.RestoreContext(cp.Context);
+    }
+}
+
+/// <summary>Port of <c>CalculateInputDataTokens</c> (session_utils.cc): the number of tokens a prompt's inputs take in
+/// the context.</summary>
+public static class SessionUtils
+{
+    public static int CalculateInputDataTokens(IReadOnlyList<InputData> contents, Engine engine)
+    {
+        int total = 0;
+        VisionExecutorProperties? visionProps = null;
+        AudioExecutorProperties? audioProps = null;
+        for (int i = 0; i < contents.Count; i++)
+        {
+            switch (contents[i])
+            {
+                case InputText text:
+                    total += text.IsTensorBuffer ? text.GetPreprocessedTextTensor().Length : engine.Tokenizer.TextToTokenIds(text.GetRawTextString()).Length;
+                    break;
+                case InputImage image:
+                    visionProps ??= engine.GetVisionExecutorProperties();
+                    total += CalculateImageTokens(image, visionProps);
+                    break;
+                case InputAudio audio:
+                    audioProps ??= engine.GetAudioExecutorProperties();
+                    bool isFlush = i + 1 < contents.Count && contents[i + 1] is InputAudioEnd;
+                    total += CalculateAudioTokens(audio, audioProps, isFlush);
+                    break;
+                case InputImageEnd:
+                case InputAudioEnd:
+                    total += 1;
+                    break;
+            }
+        }
+        return total;
+    }
+
+    private static int CalculateImageTokens(InputImage image, VisionExecutorProperties props)
+    {
+        int tokens = props.NumTokensPerImage;
+        if (props.PatchNumShrinkFactor is int shrink && image.IsTensorBufferMap && image.TensorMap!.TryGetValue("positions_xy", out var positions))
+        {
+            var dims = positions.TensorType.Layout.Dimensions;
+            if (dims.Length >= 2)
+            {
+                if (shrink <= 0) throw LiteRtLmException.InvalidArgument("vision_properties.patch_num_shrink_factor must be strictly positive.");
+                tokens = (dims[1] + shrink - 1) / shrink;
+            }
+        }
+        return tokens;
+    }
+
+    private static int CalculateStreamingAudioTokens(int inputSequenceLength, AudioExecutorProperties props, bool isFlush)
+    {
+        int window = props.StreamingChunkSize, overlap = props.StreamingChunkOverlapSize, stride = window - overlap, shrink = props.AudioShrinkFactor;
+        if (stride <= 0 || window <= overlap) throw LiteRtLmException.InvalidArgument("Invalid audio streaming chunk/overlap size.");
+        int chunkOutputTokens = stride / shrink;
+        if (!isFlush) return inputSequenceLength >= window ? (inputSequenceLength - overlap) / stride * chunkOutputTokens : 0;
+        if (inputSequenceLength <= overlap) return 0;
+        int numChunks = (inputSequenceLength - overlap + stride - 1) / stride;
+        int lastChunkLength = Math.Min(window, inputSequenceLength - (numChunks - 1) * stride);
+        int lastChunkTokens = Math.Min(chunkOutputTokens, (lastChunkLength + shrink - 1) / shrink);
+        return (numChunks - 1) * chunkOutputTokens + lastChunkTokens;
+    }
+
+    private static int CalculateAudioTokens(InputAudio audio, AudioExecutorProperties props, bool isFlush)
+    {
+        var dims = audio.GetPreprocessedAudioTensor().TensorType.Layout.Dimensions;
+        int inputSequenceLength = dims.Length >= 2 ? dims[^2] : 0;
+        if (inputSequenceLength <= 0) throw LiteRtLmException.InvalidArgument("Invalid or empty audio sequence length in TensorBuffer.");
+        int shrink = props.AudioShrinkFactor;
+        if (shrink <= 0) throw LiteRtLmException.InvalidArgument("audio_properties.audio_shrink_factor must be strictly positive.");
+        if (props.IsStreamingModel) return CalculateStreamingAudioTokens(inputSequenceLength, props, isFlush);
+        return (inputSequenceLength + shrink - 1) / shrink;
     }
 }

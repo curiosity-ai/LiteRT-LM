@@ -541,7 +541,7 @@ public sealed class Conversation
         internalCallback.OnResponses(new Responses(final.TaskState));
     }
 
-    private void Prefill(List<string> inputs) => _session.RunPrefill(inputs);
+    private void Prefill(List<InputData> inputs) => _session.RunPrefill(inputs);
 
     private void SaveCheckpoint()
     {
@@ -551,7 +551,7 @@ public sealed class Conversation
 
     /// <summary>RewindAndGetInputDataVector: rewinds to the checkpoint saved before the reply and renders the turn again
     /// without the channel content.</summary>
-    private List<string> RewindAndGetInputDataVector(OptionalArgs args)
+    private List<InputData> RewindAndGetInputDataVector(OptionalArgs args)
     {
         if (_checkpointMessageIndex is not int index) return [];
         bool addGenerationPromptToOld = _checkpointAfterUserPrefill;
@@ -587,7 +587,7 @@ public sealed class Conversation
         return newString[oldString.Length..];
     }
 
-    private List<string> GetInputDataVectorForMessages(List<JsonObject> oldMessages, List<JsonObject> newMessages, OptionalArgs args,
+    private List<InputData> GetInputDataVectorForMessages(List<JsonObject> oldMessages, List<JsonObject> newMessages, OptionalArgs args,
         bool includePreface, bool addGenerationPromptToOld)
     {
         string text = GetPrefillTextForMessages(oldMessages, newMessages, args, includePreface, addGenerationPromptToOld);
@@ -604,8 +604,6 @@ public sealed class Conversation
         bool includePreface = _history.Count == 0 && !_config.PrefillPrefaceOnInit;
         string text = GetPrefillTextForMessages(_history, [.. messages], args, includePreface);
         var inputs = _processor.ToInputDataVector(text, BuildMessagesForConversion(_preface, messages, includePreface), dryRun);
-        int n = 0;
-        foreach (var s in inputs) n += _engine.Tokenizer.TextToTokenIds(s).Length;
-        return n;
+        return SessionUtils.CalculateInputDataTokens(inputs, _engine);
     }
 }

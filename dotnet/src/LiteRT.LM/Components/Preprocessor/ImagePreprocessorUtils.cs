@@ -37,7 +37,7 @@ public sealed record DecodedImage(byte[] Pixels, int Width, int Height);
 public readonly record struct ImageSize(int Width, int Height);
 
 /// <summary>InputImage: raw image bytes, a preprocessed image tensor, or a tensor map (patchified images).</summary>
-public sealed class InputImage
+public sealed class InputImage : Engine.InputData
 {
     public byte[]? RawBytes { get; }
     public TensorBuffer? Tensor { get; }
@@ -51,6 +51,10 @@ public sealed class InputImage
     public bool IsTensorBufferMap => TensorMap is not null;
 
     public byte[] GetRawImageBytes() => RawBytes ?? throw LiteRtLmException.FailedPrecondition("The image is not raw image bytes.");
+
+    /// <summary>CreateCopy: tensors are shared (upstream duplicates the buffer handles), raw bytes are copied.</summary>
+    public override Engine.InputData CreateCopy() =>
+        Tensor is not null ? new InputImage(Tensor) : TensorMap is not null ? new InputImage(TensorMap) : new InputImage((byte[])RawBytes!.Clone());
 }
 
 /// <summary>pixel_convert.h: ConvertUint8ToFloat.</summary>

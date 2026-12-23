@@ -95,7 +95,9 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] `LlmLiteRtCompiledModelExecutor` (static, CPU, token inputs) on the C# `CompiledModel`: signature
       detection, prefill work groups, pending-token flow, causal masks, kInplace / kPingPong `LitertState`,
       greedy and sampled decode, `DecodeLogits`, `SetCurrentStep`, `Reset`; runs `fake_gemma4.litertlm`
-- [ ] Executor: embeddings / per-layer embeddings, mRoPE, LoRA, local (sliding-window / ring-buffer) masks from
+- [x] Executor: embeddings / per-layer embeddings filled by the embedding lookups, multimodal prefills (see "Image /
+      audio inputs in the engine")
+- [ ] Executor: embeddings from the inputs without an embedding lookup, mRoPE, LoRA, local (sliding-window / ring-buffer) masks from
       `ExecutorMetadata`, several output heads, dynamic-shape (`LlmLiteRtCompiledModelExecutorDynamic`) models
 - [ ] `CompiledModel.Run(name map)` allocates per call (LINQ); add a cached binding path for the decode loop
 - [ ] Magic-number configs helper, model signature utils
@@ -224,8 +226,29 @@ add discovered work. See `CLAUDE.md` for conventions.
       preprocessor): all upstream tests ported and passing, and 42 goldens bit-exact against a harness that compiles
       upstream's sources with kissfft 131.1.0, pffft and miniaudio 0.11.22 (`tools/golden/audio_preprocessor`).
       MP3 / Wave64 / AIFF / ADPCM decoding are not ported (no upstream test uses them)
-- [ ] Image / audio inputs in the engine (embedding the encoder outputs in the prefill). Test model and engine
+- [x] Image / audio inputs in the engine (embedding the encoder outputs in the prefill). Test model and engine
       goldens: `tests/golden/multimodal` (a tiny Gemma 3n-style model with embedder, per-layer embedder, vision
       encoder / adapter, static audio encoder / adapter and end-of-modality sections; `tools/golden/
-      make_multimodal_test_model.py`, `make_multimodal_golden.py`, layout in the README there)
+      make_multimodal_test_model.py`, `make_multimodal_golden.py`, layout in the README there).
+      Done: `InputData` (`InputText` / `InputImage` / `InputImageEnd` / `InputAudio` / `InputAudioEnd`,
+      Engine/InputData.cs); `ExecutorInputs` + `CombineExecutorVisionData` / `CombineExecutorAudioData`; the executor's
+      embedding path (models without a token input: `embeddings` / `per_layer_embeddings` filled by the embedding
+      lookups, `LookupPendingTokenEmbeddings`, `FillInputBufferWithToken` with embeddings, `PopulateLastTokenEmbedding`,
+      decode lookups, multimodal update / cleanup per prefill); `InitializeEmbeddingLookups` from the model's
+      `tf_lite_embedder` / `tf_lite_per_layer_embedder` / `tf_lite_end_of_audio` / `tf_lite_end_of_vision` sections;
+      `EngineSettings.VisionBackend` / `AudioBackend` (vision / audio executors, `AcquireVisionExecutor` /
+      `AcquireAudioExecutor` errors), `ProcessAndCombineContents`, session `ApplyPromptTemplates` / `PreprocessContents`
+      for media, `CalculateInputDataTokens` (Conversation.CountTokens); `ProcessMultimodalPrompt` / `LoadItemData` /
+      `LoadMediaBytes` (Conversation/MultimodalProcessorHelper.cs) and the Gemma 3 / 3n processor's image / audio
+      prompts with its config from `gemma3n` / `gemma3`. `MultimodalGoldenTests`: all 24 cases match (rendered prompts,
+      replies, token counts, error codes and texts). The 6 `executor_runs` cases match input_pos, masks, per-layer
+      embeddings and text / end-of-audio / padding embedding rows bit for bit; image / audio rows are within 1.5e-5
+      of the engine's (diagnosed: XNNPACK's vision encoder kernels; the engine's log-mel spectrogram differs from
+      upstream's sources in a few low mel bins of some frames, cause not found - compiler flags of the wheel?); with
+      the engine's image / audio rows put in, the logits are within 6e-7 of the step's logit scale. Remaining:
+      - [ ] bit-exact image / audio embeddings vs the engine (an XNNPACK-order AVERAGE_POOL_2D / FC / TANH in the
+            LiteRT port's default mode; find the log-mel difference of the litert-lm-api build)
+      - [ ] prefill / decode with embeddings from the inputs when there is no embedding lookup, vision / audio
+            per-layer embeddings, mRoPE, video items (`VideoInputExpander`), streaming audio across turns
+            (`AudioSessionAdvanced`, audio contexts per session), Gemma 4 / generic / MiniCPM-V / FastVLM media prompts
 - [ ] Embedding engine
