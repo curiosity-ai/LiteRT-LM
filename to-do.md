@@ -245,8 +245,11 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [ ] Conversation on the async session API (upstream's conversation.cc is callback based; the port's runs turns
       synchronously and doesn't map DependentTaskFailed / Cancelled prefills to errors yet); executor stats in the
       end-of-turn message
-- [ ] Ported `session_utils_test.cc` (ApplyPromptTemplates / PreprocessContents are private to `Session`;
-      CalculateInputDataTokens is `SessionUtils`)
+- [x] Ported `session_utils_test.cc` (`SessionUtilsTests`): `MaybeGetBosString`, `StringToProcessedInputText`,
+      `ApplyPromptTemplates`, `PreprocessContents` moved from `Session` into `SessionUtils` (`Engine/SessionUtils.cs`,
+      like upstream's free functions), `CalculateInputDataTokens` with an overload over the engine's getters for the
+      test's MockEngine. Fixed on the way: ApplyPromptTemplates lacked upstream's RET_CHECKs on the content type (NA
+      exactly when the session applies no prompt templates; kFirst on the first turn)
 - [x] `Conversation` core (`Conversation/`): `ConversationConfig` (prompt template, channels and data processor
   config from the metadata), single-turn and full-history prompt rendering (`prompt_utils`), the streaming callback
   (`internal_callback_util`: text, channels, text-content blocks, tool-call fences), channel extraction and the

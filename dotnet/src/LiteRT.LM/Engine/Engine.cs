@@ -1,5 +1,5 @@
-// Port of runtime/core/engine_advanced_impl.cc and runtime/core/session_advanced.cc, with the session utilities of
-// runtime/core/session_utils.cc, the vision / audio executor handling of
+// Port of runtime/core/engine_advanced_impl.cc and runtime/core/session_advanced.cc (the session utilities of
+// runtime/core/session_utils.cc are in SessionUtils.cs), the vision / audio executor handling of
 // runtime/framework/resource_management/resource_manager.cc (AcquireVisionExecutor, AcquireAudioExecutor) and
 // SerialExecutionManager::ProcessAndCombineContents / EncodeAudio / ResetAudio / FlushAudio, and the audio contexts of
 // ResourceManager::CreateContextHandler / CloneContextHandler / AcquireExecutorWithContextHandler (each session with the
@@ -756,116 +756,14 @@ public class Session
         return _engine.ExecutionManager;
     }
 
-    private enum ContentType { NA, First, Middle, Last }
+    /// <summary>SessionUtils.ApplyPromptTemplates with the session's config and the engine's tokenizer.</summary>
+    private List<InputData> ApplyPromptTemplates(IReadOnlyList<InputData> contents, SessionUtils.ContentType contentType, bool isFirstTurn) =>
+        SessionUtils.ApplyPromptTemplates(contents, contentType, Config, _engine.Tokenizer, isFirstTurn);
 
-    private string BosString => Config.StartTokenId >= 0 ? _engine.Tokenizer.TokenIdsToText([Config.StartTokenId]) : "";
-
-    /// <summary>Port of <c>ApplyPromptTemplates</c>: the BOS on the first turn, and the user prefix / user suffix plus
-    /// model prefix around the contents.</summary>
-    private List<InputData> ApplyPromptTemplates(IReadOnlyList<InputData> contents, ContentType type, bool isFirstTurn)
-    {
-        string bos = BosString;
-        var templated = new List<InputData>();
-        if (!Config.ApplyPromptTemplateInSession)
-        {
-            if (isFirstTurn && bos.Length > 0) templated.Add(new InputText(bos));
-            foreach (var c in contents) templated.Add(c.CreateCopy());
-            return templated;
-        }
-        if (isFirstTurn && bos.Length > 0) templated.Add(new InputText(bos));
-        string prefix = Config.PromptTemplates?.User?.Prefix ?? "";
-        string suffix = (Config.PromptTemplates?.User?.Suffix ?? "") + (Config.PromptTemplates?.Model?.Prefix ?? "");
-        for (int i = 0; i < contents.Count; i++)
-        {
-            bool isFirstChunk = i == 0;
-            if (contents[i] is InputText inputText)
-            {
-                string raw = inputText.GetRawTextString();
-                if (bos.Length > 0 && raw.StartsWith(bos, StringComparison.Ordinal))
-                    throw LiteRtLmException.InvalidArgument("Input contains bos control token. Control token should not be included in the input.");
-                string text = isFirstChunk && type == ContentType.First ? prefix + raw : type == ContentType.Last ? raw + suffix : raw;
-                if (text.Length > 0) templated.Add(new InputText(text));
-            }
-            else
-            {
-                if (isFirstChunk && type == ContentType.First && prefix.Length > 0) templated.Add(new InputText(prefix));
-                templated.Add(contents[i].CreateCopy());
-                if (type == ContentType.Last && suffix.Length > 0) templated.Add(new InputText(suffix));
-            }
-        }
-        return templated;
-    }
-
-    /// <summary>Port of <c>PreprocessContents</c> / <c>StringToProcessedInputText</c>: raw texts become token ids
-    /// (empty texts are dropped); images and audio must already be preprocessed tensors.</summary>
-    private List<InputData> PreprocessContents(IReadOnlyList<InputData> contents)
-    {
-        string bos = BosString;
-        // When benchmarking multimodal inputs, ApplyPromptTemplates splits the turn into several InputText chunks around
-        // the image / audio (BOS, user turn prefix, prompt + turn suffix): only the last non-empty raw InputText chunk
-        // is resized to num_prefill_tokens and timed by TimeTextToTokenIds.
-        int lastTextIndex = -1;
-        if (BenchmarkInfo is not null)
-            for (int i = contents.Count - 1; i >= 0; i--)
-                if (contents[i] is InputText { IsTensorBuffer: false } t && t.GetRawTextString().Length > 0)
-                {
-                    lastTextIndex = i;
-                    break;
-                }
-        var preprocessed = new List<InputData>();
-        for (int index = 0; index < contents.Count; index++)
-        {
-            var content = contents[index];
-            switch (content)
-            {
-                case InputText text when text.IsTensorBuffer:
-                    preprocessed.Add(text.CreateCopy());
-                    break;
-                case InputText text:
-                {
-                    string raw = text.GetRawTextString();
-                    if (raw.Length == 0) continue;
-                    bool bosFound = bos.Length > 0 && raw.StartsWith(bos, StringComparison.Ordinal);
-                    if (bosFound) raw = raw[bos.Length..];
-                    // StringToProcessedInputText.
-                    var benchmarkInfo = index == lastTextIndex ? BenchmarkInfo : null;
-                    int benchmarkPrefillTokenCount = 0;
-                    if (benchmarkInfo is not null)
-                    {
-                        benchmarkPrefillTokenCount = benchmarkInfo.GetBenchmarkParams().NumPrefillTokens;
-                        benchmarkInfo.TimeTextToTokenIdsStart();
-                    }
-                    var ids = _engine.Tokenizer.TextToTokenIds(raw);
-                    // A benchmark with num_prefill_tokens prefills that many tokens: the ids are truncated or padded with
-                    // zeros (std::vector::resize).
-                    if (benchmarkPrefillTokenCount > 0) Array.Resize(ref ids, benchmarkPrefillTokenCount);
-                    else if (bosFound) ids = [Config.StartTokenId, .. ids];
-                    benchmarkInfo?.TimeTextToTokenIdsEnd(ids.Length);
-                    preprocessed.Add(new InputText(ids));
-                    break;
-                }
-                case InputImage image:
-                    if (!image.IsTensorBuffer && !image.IsTensorBufferMap)
-                        throw LiteRtLmException.Internal("Image must be preprocessed before being used in SessionAdvanced.");
-                    preprocessed.Add(image.CreateCopy());
-                    break;
-                case InputImageEnd:
-                    preprocessed.Add(new InputImageEnd());
-                    break;
-                case InputAudio audio:
-                    if (!audio.IsTensorBuffer && !audio.IsAudioEmbeddings)
-                        throw LiteRtLmException.Internal("Audio must be preprocessed before being used in SessionAdvanced.");
-                    preprocessed.Add(audio.CreateCopy());
-                    break;
-                case InputAudioEnd:
-                    preprocessed.Add(new InputAudioEnd());
-                    break;
-                default:
-                    throw LiteRtLmException.Internal("Unsupported input type in preprocessed_contents.");
-            }
-        }
-        return preprocessed;
-    }
+    /// <summary>SessionUtils.PreprocessContents with the session's config, the engine's tokenizer and the session's
+    /// benchmark info.</summary>
+    private List<InputData> PreprocessContents(IReadOnlyList<InputData> contents) =>
+        SessionUtils.PreprocessContents(contents, Config, _engine.Tokenizer, BenchmarkInfo);
 
     /// <summary>Port of <c>ForgetPrefillIfInputDoesNotFit</c>: the callback of prefill task <paramref name="taskId"/>,
     /// which calls <paramref name="callback"/>. A prefill whose input does not fit in the context window fails with
@@ -941,8 +839,8 @@ public class Session
             {
                 bool isFirstTurn = _state == SessionState.Fresh;
                 var contentType = Config.ApplyPromptTemplateInSession
-                    ? isFirstTurn || _state == SessionState.Decoded ? ContentType.First : ContentType.Middle
-                    : ContentType.NA;
+                    ? isFirstTurn || _state == SessionState.Decoded ? SessionUtils.ContentType.First : SessionUtils.ContentType.Middle
+                    : SessionUtils.ContentType.NA;
                 preprocessedContents = PreprocessContents(ApplyPromptTemplates(contents, contentType, isFirstTurn));
             }
             int taskId = executionManager.GetNewTaskId();
@@ -1094,7 +992,7 @@ public class Session
         // A last prefill before the decode sets the prompt up for it (the model turn prefix).
         if (Config.ApplyPromptTemplateInSession)
         {
-            var templatedContents = ApplyPromptTemplates([new InputText("")], ContentType.Last, isFirstTurn: false);
+            var templatedContents = ApplyPromptTemplates([new InputText("")], SessionUtils.ContentType.Last, isFirstTurn: false);
             if (templatedContents.Count > 0)
             {
                 var preprocessedContents = PreprocessContents(templatedContents);
@@ -1419,79 +1317,5 @@ public class Session
                 executor.RestoreContext(cp.Context);
             }
         }
-    }
-}
-
-/// <summary>Port of <c>CalculateInputDataTokens</c> (session_utils.cc): the number of tokens a prompt's inputs take in
-/// the context.</summary>
-public static class SessionUtils
-{
-    public static int CalculateInputDataTokens(IReadOnlyList<InputData> contents, Engine engine)
-    {
-        int total = 0;
-        VisionExecutorProperties? visionProps = null;
-        AudioExecutorProperties? audioProps = null;
-        for (int i = 0; i < contents.Count; i++)
-        {
-            switch (contents[i])
-            {
-                case InputText text:
-                    total += text.IsTensorBuffer ? text.GetPreprocessedTextTensor().Length : engine.Tokenizer.TextToTokenIds(text.GetRawTextString()).Length;
-                    break;
-                case InputImage image:
-                    visionProps ??= engine.GetVisionExecutorProperties();
-                    total += CalculateImageTokens(image, visionProps);
-                    break;
-                case InputAudio audio:
-                    audioProps ??= engine.GetAudioExecutorProperties();
-                    bool isFlush = i + 1 < contents.Count && contents[i + 1] is InputAudioEnd;
-                    total += CalculateAudioTokens(audio, audioProps, isFlush);
-                    break;
-                case InputImageEnd:
-                case InputAudioEnd:
-                    total += 1;
-                    break;
-            }
-        }
-        return total;
-    }
-
-    private static int CalculateImageTokens(InputImage image, VisionExecutorProperties props)
-    {
-        int tokens = props.NumTokensPerImage;
-        if (props.PatchNumShrinkFactor is int shrink && image.IsTensorBufferMap && image.TensorMap!.TryGetValue("positions_xy", out var positions))
-        {
-            var dims = positions.TensorType.Layout.Dimensions;
-            if (dims.Length >= 2)
-            {
-                if (shrink <= 0) throw LiteRtLmException.InvalidArgument("vision_properties.patch_num_shrink_factor must be strictly positive.");
-                tokens = (dims[1] + shrink - 1) / shrink;
-            }
-        }
-        return tokens;
-    }
-
-    private static int CalculateStreamingAudioTokens(int inputSequenceLength, AudioExecutorProperties props, bool isFlush)
-    {
-        int window = props.StreamingChunkSize, overlap = props.StreamingChunkOverlapSize, stride = window - overlap, shrink = props.AudioShrinkFactor;
-        if (stride <= 0 || window <= overlap) throw LiteRtLmException.InvalidArgument("Invalid audio streaming chunk/overlap size.");
-        int chunkOutputTokens = stride / shrink;
-        if (!isFlush) return inputSequenceLength >= window ? (inputSequenceLength - overlap) / stride * chunkOutputTokens : 0;
-        if (inputSequenceLength <= overlap) return 0;
-        int numChunks = (inputSequenceLength - overlap + stride - 1) / stride;
-        int lastChunkLength = Math.Min(window, inputSequenceLength - (numChunks - 1) * stride);
-        int lastChunkTokens = Math.Min(chunkOutputTokens, (lastChunkLength + shrink - 1) / shrink);
-        return (numChunks - 1) * chunkOutputTokens + lastChunkTokens;
-    }
-
-    private static int CalculateAudioTokens(InputAudio audio, AudioExecutorProperties props, bool isFlush)
-    {
-        var dims = audio.GetPreprocessedAudioTensor().TensorType.Layout.Dimensions;
-        int inputSequenceLength = dims.Length >= 2 ? dims[^2] : 0;
-        if (inputSequenceLength <= 0) throw LiteRtLmException.InvalidArgument("Invalid or empty audio sequence length in TensorBuffer.");
-        int shrink = props.AudioShrinkFactor;
-        if (shrink <= 0) throw LiteRtLmException.InvalidArgument("audio_properties.audio_shrink_factor must be strictly positive.");
-        if (props.IsStreamingModel) return CalculateStreamingAudioTokens(inputSequenceLength, props, isFlush);
-        return (inputSequenceLength + shrink - 1) / shrink;
     }
 }

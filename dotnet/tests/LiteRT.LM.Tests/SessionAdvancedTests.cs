@@ -47,7 +47,7 @@ public class SessionAdvancedTests
     ];
 
     /// <summary>Port of the test's <c>ExtendedTokenizer</c>: a SentencePiece tokenizer with extra tokens.</summary>
-    private sealed class ExtendedTokenizer(SentencePieceTokenizer tokenizer) : Tokenizer.Tokenizer
+    internal sealed class ExtendedTokenizer(SentencePieceTokenizer tokenizer) : Tokenizer.Tokenizer
     {
         private readonly Dictionary<int, string> _idToExtendedTokens = [];
         private readonly Dictionary<string, int> _extendedTokensToId = [];
