@@ -1,0 +1,11 @@
+[package]
+name = "derivre_golden"
+version = "0.1.0"
+edition = "2021"
+
+# derivre and regex-syntax at the versions upstream LiteRT-LM's Cargo.lock pins.
+[dependencies]
+derivre = { version = "=0.3.13", default-features = false, features = ["compress"] }
+regex-syntax = "=0.8.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

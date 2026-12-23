@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Generates the Unicode tables of the C# regex-syntax port (src/LiteRT.LM.LLGuidance/RegexSyntax).
+
+derivre parses regexes with the Rust regex-syntax crate; the C# port reproduces its Unicode semantics exactly by
+using the same tables (regex-syntax 0.8.9 as pinned by upstream's Cargo.lock, Unicode 16.0.0, generated upstream by ucd-generate). This script reads
+regex-syntax's src/unicode_tables/*.rs and writes
+
+  RegexSyntax/UnicodeTables.bin   deflate-compressed varint range data (embedded resource)
+  RegexSyntax/UnicodeTables.g.cs  property name/value aliases and the table directory
+
+Usage:
+  python3 dotnet/tools/gen_llg_unicode_tables.py /path/to/regex-syntax-0.8.9 \
+      dotnet/src/LiteRT.LM.LLGuidance/RegexSyntax
+(the crate source: https://static.crates.io/crates/regex-syntax/regex-syntax-0.8.9.crate)
+"""
+
+import os
+import re
+import sys
+import zlib
+
+CHAR = r"'(\\u\{[0-9a-fA-F]+\}|\\.|[^'\\])'"
+RANGE_RE = re.compile(r"\(\s*" + CHAR + r"\s*,\s*" + CHAR + r"\s*\)")
+CONST_RE = re.compile(r"pub const ([A-Z0-9_]+): &'static \[\(char, char\)\]\s*=\s*&\[(.*?)\];", re.S)
+BYNAME_RE = re.compile(r"pub const BY_NAME: [^=]*= &\[(.*?)\];", re.S)
+PAIR_RE = re.compile(r'\(\s*"([^"]*)"\s*,\s*([A-Z0-9_]+)\s*\)')
+STR_PAIR_RE = re.compile(r'\(\s*"([^"]*)"\s*,\s*"([^"]*)"\s*\)')
+
+ESC = {"n": "\n", "r": "\r", "t": "\t", "0": "\0", "\\": "\\", "'": "'", '"': '"'}
+
+
+def char_value(lit):
+    if lit.startswith("\\u{"):
+        return int(lit[3:-1], 16)
+    if lit.startswith("\\"):
+        return ord(ESC[lit[1]])
+    assert len(lit) == 1, lit
+    return ord(lit)
+
+
+def parse_ranges(body):
+    out = []
+    for m in RANGE_RE.finditer(body):
+        out.append((char_value(m.group(1)), char_value(m.group(2))))
+    return out
+
+
+def parse_module(path):
+    src = open(path, encoding="utf-8").read()
+    consts = {m.group(1): parse_ranges(m.group(2)) for m in CONST_RE.finditer(src)}
+    bn = BYNAME_RE.search(src)
+    by_name = [(n, c) for n, c in PAIR_RE.findall(bn.group(1))] if bn else []
+    return consts, by_name
+
+
+def varint(n, out):
+    assert n >= 0
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        if n:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            return
+
+
+def zigzag(n):
+    return (n << 1) if n >= 0 else ((-n << 1) - 1)
+
+
+def main():
+    crate, outdir = sys.argv[1], sys.argv[2]
+    tdir = os.path.join(crate, "src", "unicode_tables")
+    blob = bytearray()
+    directory = []  # (module, name, offset, count)
+
+    def add_table(module, name, ranges):
+        off = len(blob)
+        prev = 0
+        for (s, e) in ranges:
+            assert s >= prev and e >= s, (module, name)
+            varint(s - prev, blob)
+            varint(e - s, blob)
+            prev = e
+        directory.append((module, name, off, len(ranges)))
+
+    modules = [
+        ("GeneralCategory", "general_category.rs"),
+        ("Script", "script.rs"),
+        ("ScriptExtension", "script_extension.rs"),
+        ("PropertyBool", "property_bool.rs"),
+        ("Age", "age.rs"),
+        ("GraphemeClusterBreak", "grapheme_cluster_break.rs"),
+        ("SentenceBreak", "sentence_break.rs"),
+        ("WordBreak", "word_break.rs"),
+    ]
+    for module, fname in modules:
+        consts, by_name = parse_module(os.path.join(tdir, fname))
+        for name, cname in by_name:
+            add_table(module, name, consts[cname])
+    for module, fname, cname in [("Perl", "perl_word.rs", "PERL_WORD"), ("Perl", "perl_space.rs", "WHITE_SPACE"),
+                                 ("Perl", "perl_decimal.rs", "DECIMAL_NUMBER")]:
+        consts, _ = parse_module(os.path.join(tdir, fname))
+        add_table(module, cname, consts[cname])
+
+    # case_folding_simple: key -> [values]
+    src = open(os.path.join(tdir, "case_folding_simple.rs"), encoding="utf-8").read()
+    entries = re.findall(r"\(\s*" + CHAR + r"\s*,\s*&\[([^\]]*)\]\s*\)", src)
+    cf_off = len(blob)
+    prev = 0
+    for k, vals in entries:
+        key = char_value(k)
+        vs = [char_value(m) for m in re.findall(CHAR, vals)]
+        varint(key - prev, blob)
+        varint(len(vs), blob)
+        for v in vs:
+            varint(zigzag(v - key), blob)
+        prev = key
+    cf_count = len(entries)
+
+    names_src = open(os.path.join(tdir, "property_names.rs"), encoding="utf-8").read()
+    prop_names = STR_PAIR_RE.findall(names_src)
+    vals_src = open(os.path.join(tdir, "property_values.rs"), encoding="utf-8").read()
+    prop_values = []
+    for m in re.finditer(r'\(\s*"([A-Za-z_]+)",\s*&\[(.*?)\],\s*\)', vals_src, re.S):
+        prop_values.append((m.group(1), STR_PAIR_RE.findall(m.group(2))))
+
+    compressed = zlib.compress(bytes(blob), 9)[2:-4]  # raw deflate (DeflateStream)
+    with open(os.path.join(outdir, "UnicodeTables.bin"), "wb") as f:
+        f.write(compressed)
+
+    def q(s):
+        return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    lines = []
+    lines.append("// GENERATED by dotnet/tools/gen_llg_unicode_tables.py from regex-syntax 0.8.9 src/unicode_tables")
+    lines.append("// (ucd-generate 0.3.1, Unicode 16.0.0). DO NOT EDIT.")
+    lines.append("")
+    lines.append("namespace LiteRT.LM.LLGuidance.RegexSyntax;")
+    lines.append("")
+    lines.append("internal static partial class UnicodeTables")
+    lines.append("{")
+    lines.append(f"    internal const int DecompressedSize = {len(blob)};")
+    lines.append(f"    internal const int CaseFoldingOffset = {cf_off};")
+    lines.append(f"    internal const int CaseFoldingCount = {cf_count};")
+    lines.append("")
+    lines.append("    /// <summary>(module, canonical name, byte offset, range count), BY_NAME order of each module.</summary>")
+    lines.append("    internal static readonly (string Module, string Name, int Offset, int Count)[] Directory =")
+    lines.append("    [")
+    for (module, name, off, cnt) in directory:
+        lines.append(f"        ({q(module)}, {q(name)}, {off}, {cnt}),")
+    lines.append("    ];")
+    lines.append("")
+    lines.append("    /// <summary>property_names::PROPERTY_NAMES (normalized alias, canonical name), sorted by alias.</summary>")
+    lines.append("    internal static readonly (string Alias, string Name)[] PropertyNames =")
+    lines.append("    [")
+    for a, b in prop_names:
+        lines.append(f"        ({q(a)}, {q(b)}),")
+    lines.append("    ];")
+    lines.append("")
+    lines.append("    /// <summary>property_values::PROPERTY_VALUES: canonical property -> (normalized alias, canonical value).</summary>")
+    lines.append("    internal static readonly (string Property, (string Alias, string Value)[] Values)[] PropertyValues =")
+    lines.append("    [")
+    for prop, vals in prop_values:
+        lines.append(f"        ({q(prop)}, [")
+        for a, b in vals:
+            lines.append(f"            ({q(a)}, {q(b)}),")
+        lines.append("        ]),")
+    lines.append("    ];")
+    lines.append("}")
+    with open(os.path.join(outdir, "UnicodeTables.g.cs"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    print(f"tables: {len(directory)}, raw {len(blob)} bytes, compressed {len(compressed)} bytes, casefold {cf_count}")
+
+
+if __name__ == "__main__":
+    main()

@@ -344,3 +344,37 @@ add discovered work. See `CLAUDE.md` for conventions.
             `tests/golden/multimodal_gemma4_merged` (merged 3x3 patch rows, 640-sample PCM audio frames; variant
             `gemma4_merged` of the generators), 26 cases match bit for bit (executor runs included)
 - [ ] Embedding engine
+
+## LLGuidance (pure C#)
+
+Port of the Rust constrained-decoding library upstream links (llguidance 1.9.1; versions from upstream's
+`Cargo.lock`) to `src/LiteRT.LM.LLGuidance` (namespace `LiteRT.LM.LLGuidance`), no native library.
+
+Stage 1 — foundation crates (done):
+- [x] toktrie 1.9.1 (`TokTrie/`): `SimpleVob`, `bytes` helpers, `TokTrie` (compact trie, `AddBias` /
+      `HasValidExtensions` walks with cancellation, greedy tokenization, `Filter`, EOS sets, debug printing),
+      `IRecognizer` / `StackRecognizer` / `IFunctionalRecognizer`, `ITokenizerEnv` / `TokEnvWithTrie` /
+      `ApproximateTokEnv`, `InferenceCapabilities` / `StepArg` / `Splice` / `Branch` (all of toktrie's API)
+- [x] derivre 0.3.13 (`Derivre/`): hash-consed `ExprSet`, simplifier, derivatives, `NextByte`, relevance
+      (emptiness / containment with fuel), byte compression, lazy-DFA `Regex`, `RegexBuilder` / `RegexAst`,
+      `JsonQuote`, `MultipleOf` (`RemainderIs`), lookahead, search regexes, prefix trees, pretty printer
+- [x] regex-syntax 0.8.9 replacement (`RegexSyntax/`): AST parser, HIR translator with smart constructors,
+      interval sets, case folding, Unicode classes / properties / scripts from regex-syntax's own Unicode 16.0 tables
+      (`tools/gen_llg_unicode_tables.py`, embedded compressed), UTF-8 sequences, errors with upstream's messages
+- [x] Tests (`tests/LLGuidance/`): Rust unit tests of toktrie (svob, toktrie, recognizer, toktree, bytes) and derivre
+      (basic, emptiness, fowler), goldens vs. the llguidance 1.9.1 wheel (`tools/golden/make_llguidance_golden.py`,
+      `tests/golden/llguidance`: regex matches / errors / byte walks, token masks over a 557-token vocabulary,
+      Unicode classes) and vs. derivre 0.3.13 itself (`tools/golden/derivre_golden`: identical `ExprSet` ids, sizes,
+      printed forms, JSON quoting, search regexes, `next_byte`, DFA stats); randomized trie-walk / SimpleVob /
+      .NET-regex / intersection tests
+
+Stage 2 — llguidance 1.9.1 itself (todo):
+- [ ] `api` (TopLevelGrammar, GrammarWithLexer, ...), `lark` (lexer, parser, compiler), `json` schema compiler,
+      `regex_rewrite`, `substring`, `earley` (grammar, lexer, lexerspec, parser, slicer, regexvec), `tokenparser`,
+      `matcher` (`LLMatcher`), `ffi`-equivalent API; token masks must match `LLMatcher.compute_bitmask` (the
+      `token_masks.json` goldens record where llguidance's forced-byte handling restricts the plain trie walk)
+- [ ] Perf: mask over 128k tokens is ~1.3 ms with the test `RegexRecognizer`; upstream's lexer is a tighter loop
+
+Stage 3 — integration (todo):
+- [ ] `LlGuidanceConstraint` / `LlGuidanceConstraintProvider` (runtime/components/constrained_decoding), tool-call
+      constraints in the conversation layer, `CreateConstraint` per model data processor
