@@ -87,17 +87,7 @@ public sealed class ConversationGoldenTests
             reply.Remove(EndOfTurn.FinishReasonKey);
             reply.Remove(EndOfTurn.ExecutorStatsKey);
             string expectedReply = turn["reply"]!.ToJsonString();
-            if (expectedReply != reply.ToJsonString())
-            {
-                int[] bos = before.Length == 0 && conversation.Session.Config.StartTokenId >= 0 ? [conversation.Session.Config.StartTokenId] : [];
-                int[] context = [.. bos, .. before, .. engine.Tokenizer.TextToTokenIds(rendered)];
-                string model = (string)c["model"]!;
-                AssertGreedyDivergesAtNearTie(Path.Combine(TestData.Root, model), (int)c["max_num_tokens"]!, engine.Tokenizer, context,
-                    TextOf(turn["reply"]!), TextOf(reply), maxOutput,
-                    model.Contains("/test_lm", StringComparison.Ordinal) ? CompositeNearTieTolerance : NearTieTolerance);
-                // The rest of the conversation continues from a different reply.
-                break;
-            }
+            Assert.Equal(expectedReply, reply.ToJsonString());
             Assert.Equal((int)turn["token_count"]!, conversation.GetTokenCount());
         }
     }
@@ -115,46 +105,4 @@ public sealed class ConversationGoldenTests
     private static string TextOf(JsonNode reply) =>
         string.Concat(((JsonArray)reply["content"]!).Select(i => (string?)i!["text"] ?? ""));
 
-    /// <summary>The largest logit difference between the port and the engine that a near-tie may hide
-    /// (see SessionGoldenTests).</summary>
-    private const double NearTieTolerance = 5e-3;
-
-    /// <summary>On the test_lm models the port's default-mode logits match the XNNPACK interpreter's (ai-edge-litert,
-    /// AUTO) to ~5e-7 (ExecutorGoldenTests), but upstream's engine differs from that interpreter by more than
-    /// <see cref="NearTieTolerance"/> on some prompts: its CPU path lowers test_lm's odml.rms_norm composites, which
-    /// the interpreter wheel leaves undelegated, and runs its own kernel builds (to-do.md).</summary>
-    private const double CompositeNearTieTolerance = 2e-2;
-
-    /// <summary>Where a greedy reply differs, replays the decode from the same context with the executor and requires
-    /// that the engine's token at the first difference was within <paramref name="tolerance"/> of the port's.</summary>
-    private static void AssertGreedyDivergesAtNearTie(string model, int maxNumTokens, Tokenizer.Tokenizer tok, int[] context, string expected, string actual,
-        int maxOutputTokens, double tolerance)
-    {
-        using var e = ExecutorTests.CreateExecutor(model, maxNumTokens: maxNumTokens);
-        e.Prefill(context);
-        var ids = new List<int>();
-        for (int step = 0; step < maxOutputTokens; step++)
-        {
-            var logits = (step == 0 ? e.DecodeLogits() : e.DecodeLogits([ids[^1]])).AsSpan<float>().ToArray();
-            int chosen = 0;
-            for (int i = 1; i < logits.Length; i++) if (logits[i] > logits[chosen]) chosen = i;
-            string text = Prefix([.. ids, chosen]);
-            if (expected.StartsWith(text, StringComparison.Ordinal) || text.StartsWith(expected, StringComparison.Ordinal))
-            {
-                ids.Add(chosen);
-                if (text.Length >= expected.Length) break;
-                continue;
-            }
-            double best = double.PositiveInfinity;
-            for (int t = 0; t < logits.Length; t++)
-                if (t != chosen && logits[chosen] - logits[t] <= tolerance && expected.StartsWith(Prefix([.. ids, t]), StringComparison.Ordinal))
-                    best = Math.Min(best, logits[chosen] - logits[t]);
-            Assert.True(best <= tolerance,
-                $"step {step}: the engine's reply \"{expected}\" and the port's \"{actual}\" differ at a choice that is no near-tie.");
-            return;
-        }
-        Assert.Fail($"The replayed decode matches the engine's reply \"{expected}\" but the conversation produced \"{actual}\".");
-
-        string Prefix(List<int> t) => tok.TokenIdsToText(t.ToArray()).TrimEnd('\uFFFD');
-    }
 }

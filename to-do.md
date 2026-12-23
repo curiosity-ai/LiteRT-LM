@@ -359,8 +359,10 @@ add discovered work. See `CLAUDE.md` for conventions.
       goldens `tests/golden/real_models`, `tools/golden/make_real_model_golden.py`). Before, they diverged after 10-60
       tokens: the LiteRT port lacked XNNPACK's reduce_mean(sqr(x)) -> reduce_mean_squared rewrite (rsum2) used by
       the odml.rms_norm composites (LiteRT to-do.md, "Real LLM check").
-- [ ] Re-check the decoding goldens that pass through near-tie replays (fake_gemma4 seeded decodes): they may now
-      match exactly.
+- [x] Re-checked the goldens that allowed near-tie divergences (session decodes, conversations, constrained decoding,
+      multimodal, thinking): with the LiteRT port's XNNPACK reduction rewrites every case now matches upstream exactly,
+      so the near-tie replays are gone and those tests require identical replies. (Older notes above that mention
+      near-ties describe the state before 2026-12-23.)
 - [ ] `litert_lm_main` prints decode tokens / speed from the conversation's token count, which leaves out tokens
       the history drops (Qwen3's thinking): report the session's benchmark info like upstream instead.
 - [ ] Not tried yet: a Gemma 3 / Gemma 3n model (gated on HuggingFace), multimodal models, models with

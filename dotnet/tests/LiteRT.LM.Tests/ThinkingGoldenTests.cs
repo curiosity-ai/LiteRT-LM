@@ -56,20 +56,6 @@ public sealed class ThinkingGoldenTests
         var reply = conversation.SendMessage(message, args);
         reply.Remove(EndOfTurn.FinishReasonKey);
         reply.Remove(EndOfTurn.ExecutorStatsKey);
-        if (c["reply"]!.ToJsonString() != reply.ToJsonString() && (int)sampler["top_k"]! > 1)
-        {
-            // A sampled reply can differ at a near-tie. The session goldens hold this prompt and sampler and bound
-            // that (SessionGoldenTests.AssertDivergesAtNearTie): the engine's reply must be its session decode, and the
-            // port's the port's.
-            var session = SessionGolden.Single(s => (string?)s["prompt"] == rendered && s["sampler"] is JsonObject so
-                && (int)so["top_k"]! == (int)sampler["top_k"]! && (float?)so["top_p"] == (float?)sampler["top_p"] && (int?)so["seed"] == (int?)sampler["seed"]);
-            string upstreamSession = (string)session["texts"]![0]!;
-            Assert.StartsWith(TextOf(c["reply"]!), upstreamSession, StringComparison.Ordinal);
-            var portSession = engine.CreateSession(conversation.Session.Config);
-            portSession.RunPrefill(rendered);
-            Assert.StartsWith(TextOf(reply), portSession.RunDecode().Texts[0], StringComparison.Ordinal);
-            return;
-        }
         Assert.Equal(c["reply"]!.ToJsonString(), reply.ToJsonString());
         Assert.Equal((int)c["token_count"]!, conversation.GetTokenCount());
     }

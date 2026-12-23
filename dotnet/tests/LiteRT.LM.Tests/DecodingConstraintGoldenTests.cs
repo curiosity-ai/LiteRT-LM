@@ -54,55 +54,7 @@ public sealed class DecodingConstraintGoldenTests
         var reply = conversation.SendMessage(message, args);
         string text = string.Concat(((JsonArray)reply["content"]!).Select(i => (string?)i!["text"] ?? ""));
         string expected = (string)c["reply"]!;
-        if (text == expected) return;
-        // Only the test_lm models (whose logits differ from the engine's by up to ~1.4e-2, see to-do.md) may diverge,
-        // and only at a near-tie of the constrained logits.
-        string model = Path.Combine(TestData.Root, (string)c["model"]!);
-        Assert.True(model.Contains("test_lm", StringComparison.Ordinal), $"\"{expected}\" vs \"{text}\"");
-        int[] context = [conversation.Session.Config.StartTokenId, .. engine.Tokenizer.TextToTokenIds(rendered)];
-        AssertDivergesAtNearTie(model, engine.Tokenizer, context, args, expected, text, (int)c["max_output_tokens"]!);
+        Assert.Equal(expected, text);
     }
 
-    private const double Tolerance = 2e-2;
-
-    /// <summary>Replays the constrained greedy decode with the executor; at the first token where the engine's reply
-    /// leaves the replay, the engine's token must be within <see cref="Tolerance"/> of the replay's.</summary>
-    private static void AssertDivergesAtNearTie(string model, Tokenizer.Tokenizer tok, int[] context, OptionalArgs args, string expected,
-        string actual, int maxOutputTokens)
-    {
-        using var e = ExecutorTests.CreateExecutor(model, maxNumTokens: 256);
-        var composite = new CompositeConstraint();
-        if (args.RepetitionPenaltyConfig is { Enabled: true } rp) composite.AddConstraint(new RepetitionPenaltyConstraint(tok.VocabSize, rp));
-        if (args.NoRepeatNgramConfig is { Enabled: true } nr) composite.AddConstraint(new NoRepeatNgramConstraint(tok.VocabSize, nr));
-        if (args.SuppressTokensConfig is { Enabled: true } st) composite.AddConstraint(new SuppressTokensConstraint(tok.VocabSize, st));
-        var decoder = new ConstrainedDecoder(composite, 1);
-        e.Prefill(context);
-        var ids = new List<int>();
-        for (int step = 0; step < maxOutputTokens; step++)
-        {
-            var buffer = step == 0 ? e.DecodeLogits() : e.DecodeLogits([ids[^1]]);
-            if (step > 0) decoder.UpdateState([ids[^1]]);
-            var logits = buffer.AsSpan<float>().ToArray();
-            decoder.ProcessLogits(logits, 1, logits.Length);
-            int chosen = 0;
-            for (int i = 1; i < logits.Length; i++) if (logits[i] > logits[chosen]) chosen = i;
-            string prefix = Prefix([.. ids, chosen]);
-            if (expected.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                ids.Add(chosen);
-                if (prefix.Length >= expected.Length) break;
-                continue;
-            }
-            double best = double.PositiveInfinity;
-            for (int t = 0; t < logits.Length; t++)
-                if (t != chosen && !float.IsNegativeInfinity(logits[t]) && logits[chosen] - logits[t] <= Tolerance &&
-                    expected.StartsWith(Prefix([.. ids, t]), StringComparison.Ordinal))
-                    best = Math.Min(best, logits[chosen] - logits[t]);
-            Assert.True(best <= Tolerance, $"step {step}: the engine's \"{expected}\" and the port's \"{actual}\" differ at a choice that is no near-tie.");
-            return;
-        }
-        Assert.Fail($"The replayed decode matches the engine's reply \"{expected}\" but the conversation produced \"{actual}\".");
-
-        string Prefix(List<int> t) => tok.TokenIdsToText(t.ToArray()).TrimEnd('\uFFFD');
-    }
 }

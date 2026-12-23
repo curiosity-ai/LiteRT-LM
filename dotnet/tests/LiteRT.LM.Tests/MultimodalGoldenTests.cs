@@ -37,9 +37,6 @@ public sealed class MultimodalGoldenTests
     /// </summary>
     private const double LogitTolerance = 1e-5;
 
-    /// <summary>The largest logit gap between the engine's top choice and the port's that a near-tie may hide.</summary>
-    private const double NearTieTolerance = 5e-3;
-
     /// <summary>
     /// How far the port's image / audio embedding rows may be from the engine's, relative to max(1, |value|): zero, they
     /// are bit-exact like every other row. They used to differ by up to 1.5e-5 because the engine runs the vision /
@@ -157,14 +154,7 @@ public sealed class MultimodalGoldenTests
             reply.Remove(EndOfTurn.ExecutorStatsKey);
             if (withEngineEmbeddings && expectedRuns is not null) AssertRunsMatch(expectedRuns, runs, $"{name} turn {turnIndex}");
             string expectedReply = turn["reply"]!.ToJsonString();
-            if (expectedReply != reply.ToJsonString())
-            {
-                // A greedy reply may differ only where the engine's own logits nearly tie (the logits are XNNPACK's).
-                Assert.True(greedy && expectedRuns is not null, $"{name} turn {turnIndex}: reply {reply.ToJsonString()} != {expectedReply}");
-                AssertDivergesAtNearTie(expectedRuns!, runs, $"{name} turn {turnIndex}");
-                // The rest of the conversation continues from a different reply.
-                return;
-            }
+            Assert.Equal(expectedReply, reply.ToJsonString());
             Assert.Equal((int)turn["token_count"]!, conversation.GetTokenCount());
             turnIndex++;
         }
@@ -299,29 +289,6 @@ public sealed class MultimodalGoldenTests
 
     private static void AssertLogit(float expected, float actual, double scale, string what) =>
         Assert.True(Math.Abs(actual - expected) <= LogitTolerance * scale, $"{what}: {actual:R} != {expected:R}");
-
-    /// <summary>Where a greedy reply differs, requires that at the first decode step whose choice differs the engine's
-    /// own logits put the port's token within <see cref="NearTieTolerance"/> of the engine's.</summary>
-    internal static void AssertDivergesAtNearTie(JsonArray expected, List<Run> actual, string where)
-    {
-        var decodes = expected.Where(r => (string)r!["signature"]! == "decode").Select(r => (JsonObject)r!).ToList();
-        var portDecodes = actual.Where(r => r.Signature == "decode").ToList();
-        for (int i = 0; i < Math.Min(decodes.Count, portDecodes.Count); i++)
-        {
-            var top = (JsonObject)decodes[i]["top_logits"]!;
-            var ids = Ints(top["ids"]!);
-            var values = Floats(top["values"]!);
-            var logits = portDecodes[i].Logits!;
-            int chosen = 0;
-            for (int k = 1; k < logits.Length; k++) if (logits[k] > logits[chosen]) chosen = k;
-            if (chosen == ids[0]) continue;
-            int j = Array.IndexOf(ids, chosen);
-            Assert.True(j >= 0 && values[0] - values[j] < NearTieTolerance,
-                $"{where} decode {i}: the port chose {chosen}, the engine {ids[0]}, which is no near-tie in the engine's logits.");
-            return;
-        }
-        Assert.Fail($"{where}: the replies differ but every decode step chose the engine's token.");
-    }
 
     /// <summary>Checks a port exception against the engine's error ("... failed with status NAME (n): NAME: message").
     /// The machine-specific parts of the engine's message are normalized: the repository root of media paths, the
