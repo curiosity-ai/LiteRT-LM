@@ -140,6 +140,11 @@ public abstract class LlmExecutor : IDisposable
     /// <summary>Port of <c>ResetExecutorStats</c>.</summary>
     public virtual void ResetExecutorStats() { }
 
+    /// <summary>Port of <c>GetCumulativeExecutorStats</c>: the statistics accumulated since the executor was created
+    /// (<see cref="ResetExecutorStats"/> doesn't clear them), so the difference of two snapshots is the work done between
+    /// them; null when the executor reports none.</summary>
+    public virtual ExecutorStats? GetCumulativeExecutorStats() => null;
+
     public virtual void Dispose() => GC.SuppressFinalize(this);
 
     /// <summary>Port of <c>CheckSupportsDraftVerification</c>.</summary>

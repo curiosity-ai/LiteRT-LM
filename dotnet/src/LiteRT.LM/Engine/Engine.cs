@@ -4,9 +4,10 @@
 // SerialExecutionManager::ProcessAndCombineContents / EncodeAudio / ResetAudio / FlushAudio, and the audio contexts of
 // ResourceManager::CreateContextHandler / CloneContextHandler / AcquireExecutorWithContextHandler (each session with the
 // audio modality on a streaming encoder has its own streaming state, switched with the LLM context), and the LLM context
-// handling of those (ContextHandler.cs: a clone shares its source's processed context). Port note: upstream
-// schedules prefill / decode tasks on an execution manager and switches executor contexts between sessions; this port
-// runs the tasks synchronously and switches contexts when a session runs.
+// handling of those (ContextHandler.cs: a clone shares its source's processed context). The sessions' prefill, decode,
+// scoring and clone tasks run on the engine's ExecutionManager (ExecutionManager.cs, ThreadedExecutionManager), which
+// switches the executor's context to the task's session (EnsureActive); the synchronous session API queues a task and
+// waits for the session, like upstream.
 // With EngineSettings.BenchmarkParams set, the engine times its init phases and each session records into its own
 // BenchmarkInfo (the execution manager's SessionInfo::benchmark_info). Port note: without session ids,
 // GetMutableBenchmarkInfo fails with "Session does not have benchmark info." (upstream names the session id).
@@ -93,7 +94,23 @@ public sealed class Engine : IDisposable
         _visionExecutor = visionExecutor;
         _audioExecutor = audioExecutor;
         _getModel = getModel;
+        ExecutionManager = new ExecutionManager(this);
     }
+
+    /// <summary>Port of <c>Engine::kDefaultTimeout</c>: how long a wait for a session's tasks may see no progress.</summary>
+    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(10);
+
+    /// <summary>The engine's execution manager (ThreadedExecutionManager): the task graph of its sessions.</summary>
+    internal ExecutionManager ExecutionManager { get; }
+
+    /// <summary>The resource manager's executor mutex: held while a task or a session operation uses the executor.</summary>
+    internal object ExecutorLock { get; } = new();
+
+    private int _nextSessionId;
+
+    /// <summary>Port of <c>EngineT::WaitUntilDone</c> (WaitUntilAllDone): waits until the engine is done with all the
+    /// tasks; DeadlineExceeded when <paramref name="timeout"/> is reached first.</summary>
+    public void WaitUntilDone(TimeSpan timeout) => ExecutionManager.WaitUntilAllDone(timeout);
 
     /// <summary>Test seam, like upstream's resource manager tests (ResourceManager::Create without model resources): an
     /// engine over <paramref name="executor"/> without tokenizer or metadata, whose sessions are driven through
@@ -363,19 +380,26 @@ public sealed class Engine : IDisposable
             // false."
             config.ApplyPromptTemplateInSession = false;
         }
+        Session session = config.EnableAudioSessionAdvanced ? new AudioSessionAdvanced(this, config) : new Session(this, config);
+        return RegisterNewSession(session, config, sessionBenchmarkInfo);
+    }
+
+    /// <summary>Port of <c>RegisterNewSession</c> (with ResourceManager::CreateContextHandler): gives
+    /// <paramref name="session"/> a context handler with a fresh context and registers it.</summary>
+    internal Session RegisterNewSession(Session session, SessionConfig config, BenchmarkInfo? benchmarkInfo)
+    {
         // The session's context handler starts with a fresh context; it is restored when the session first runs. The
         // audio context needs no executor state (CreateNewContext builds a fresh one).
         // CreateContextHandler loads the audio executor first; RegisterNewSession then checks both modalities.
         if (config.AudioModalityEnabled) TryLoadingAudioExecutor();
         var audioContext = CreateAudioContext(config);
         if (config.VisionModalityEnabled) TryLoadingVisionExecutor();
-        Session session = config.EnableAudioSessionAdvanced ? new AudioSessionAdvanced(this, config) : new Session(this, config);
         // ContextHandler::Create(CreateNewContext(...)): a fresh processed context of its own, the session's runtime config
         // and a new runtime state.
         session.InitializeContextHandler(new SharedProcessedContext(_executor.CreateNewProcessedContext()),
             new RuntimeConfig { SamplerParams = config.SamplerParams, OutputHeads = config.NumOutputCandidates }, new RuntimeState());
         session.AudioContext = audioContext;
-        session.BenchmarkInfo = sessionBenchmarkInfo;
+        session.BenchmarkInfo = benchmarkInfo;
         Register(session);
         return session;
     }
@@ -492,6 +516,12 @@ public sealed class Engine : IDisposable
     /// when the source is loaded).</summary>
     internal void CloneContextHandler(Session source, Session clone)
     {
+        // The clone's own (fresh) context is replaced: the engine no longer holds it.
+        if (ReferenceEquals(_activeSession, clone))
+        {
+            clone.Shared.RemoveHandler(clone);
+            _activeSession = null;
+        }
         RuntimeConfig runtimeConfig;
         RuntimeState runtimeState;
         if (source.SavedConfig is not null && source.SavedState is not null)
@@ -521,9 +551,10 @@ public sealed class Engine : IDisposable
         return ReferenceEquals(_activeSession, s) ? AcquireAudioExecutor().CloneContext() : s.AudioContext.Clone();
     }
 
-    /// <summary>Registers a cloned session (RegisterNewSession).</summary>
-    internal void Register(Session s)
+    /// <summary>Registers a session (RegisterNewSession): it gets a session id.</summary>
+    private void Register(Session s)
     {
+        s.SessionId = Interlocked.Increment(ref _nextSessionId) - 1;
         lock (_livingSessions) _livingSessions.Add(s);
     }
 
@@ -553,27 +584,100 @@ public sealed class Engine : IDisposable
 
     public void Dispose()
     {
+        // ~ThreadedExecutionManager: waits until all the tasks are done.
+        try
+        {
+            ExecutionManager.WaitUntilAllDone(DefaultTimeout);
+        }
+        catch (Exception e)
+        {
+            System.Diagnostics.Trace.TraceError($"Waiting for the engine's tasks failed: {e.Message}");
+        }
         _executor.Dispose();
         _visionExecutor?.Dispose();
         _audioExecutor?.Dispose();
     }
 }
 
+/// <summary>Port of <c>SessionInterface::TaskController</c>: controls an asynchronous task.</summary>
+public class TaskController
+{
+    /// <summary>Waits until the task is done (and its callback returned); DeadlineExceeded when
+    /// <paramref name="timeout"/> is reached first.</summary>
+    public virtual void WaitUntilDone(TimeSpan timeout) => throw LiteRtLmException.Unimplemented("Not implemented.");
+
+    /// <summary>Cancels the task (a no-op once it is done).</summary>
+    public virtual void Cancel() => throw LiteRtLmException.Unimplemented("Not implemented.");
+}
+
 /// <summary>Port of <c>SessionAdvanced</c>.</summary>
+/// <remarks>Port note: upstream's asynchronous API takes <c>absl::AnyInvocable&lt;void(absl::StatusOr&lt;Responses&gt;)&gt;</c>
+/// callbacks that see every state of a task (Created, Queued, Processing, the streamed responses, the end state or the
+/// error); the port keeps that callback API (<see cref="StatusOr{T}"/>) rather than Tasks, whose single completion
+/// cannot carry those calls. The synchronous methods are the asynchronous ones followed by <see cref="WaitUntilDone()"/>,
+/// like upstream.</remarks>
 public class Session
 {
+    /// <summary>Port of <c>SessionAdvanced::SessionState</c>.</summary>
     private enum SessionState { Fresh, Prefilled, Decoded }
 
-    private readonly Engine _engine;
-    private readonly StopTokenDetector _stopTokenDetector;
-    private RandomState _randomState;
-    private SessionState _state = SessionState.Fresh;
-    private int _lastPrefillTokenId = -1;
+    /// <summary>Port of <c>AdvancedTaskController</c>.</summary>
+    private sealed class AdvancedTaskController(int taskId, CancellationTokenSource cancelled, ExecutionManager executionManager, Session session)
+        : TaskController
+    {
+        public override void WaitUntilDone(TimeSpan timeout)
+        {
+            try
+            {
+                executionManager.WaitUntilDone(taskId, timeout);
+            }
+            catch (LiteRtLmException e) when (e.Code == StatusCode.DeadlineExceeded && timeout >= Engine.DefaultTimeout)
+            {
+                session._waitTimedOut = true;
+                throw;
+            }
+        }
 
-    /// <summary>Whether the session's last task ended with TaskState kMaxNumTokensReached: the execution manager then
-    /// gives the tasks that follow it that state without running them (a full context stays full until the session
-    /// rewinds).</summary>
-    internal bool MaxNumTokensReached { get; private set; }
+        public override void Cancel() => ExecutionManager.Cancel(cancelled);
+    }
+
+    private readonly Engine _engine;
+    // mutex_: protects the session state and the last task ids.
+    private readonly object _mutex = new();
+    private SessionState _state = SessionState.Fresh;
+    /// <summary>last_task_ids_: the last tasks that might be executing in the session.</summary>
+    private HashSet<int> _lastTaskIds = [];
+    /// <summary>Set when WaitUntilDone times out, so that Close cancels and releases at once.</summary>
+    private volatile bool _waitTimedOut;
+
+    // ---- SessionInfo (the execution manager's state of the session) ----
+
+    /// <summary>The session id (RegisterNewSession).</summary>
+    internal int SessionId { get; set; }
+
+    /// <summary>The session's active tasks (SessionInfo::active_tasks, under the execution manager's lock).</summary>
+    internal HashSet<int> ActiveTasks { get; } = [];
+
+    /// <summary>Set by ReleaseSession (SessionInfo::is_released).</summary>
+    internal volatile bool IsReleased;
+
+    internal RandomState RandomState { get; set; }
+
+    internal int LastPrefillTokenId { get; set; } = -1;
+
+    internal StopTokenDetector StopTokenDetector { get; }
+
+    /// <summary>Whether the session's last tasks ended with TaskState kMaxNumTokensReached: the tasks that follow them
+    /// then get that state without running (a full context stays full until the session rewinds).</summary>
+    internal bool MaxNumTokensReached
+    {
+        get
+        {
+            HashSet<int> lastTaskIds;
+            lock (_mutex) lastTaskIds = [.. _lastTaskIds];
+            return _engine.ExecutionManager.AnyTaskInState(lastTaskIds, TaskState.MaxNumTokensReached);
+        }
+    }
 
     public SessionConfig Config { get; }
 
@@ -584,8 +688,10 @@ public class Session
     internal RuntimeConfig? SavedConfig { get; set; }
     internal RuntimeState? SavedState { get; set; }
 
+    /// <summary>Gives the session a context handler over <paramref name="shared"/> (leaving the one it had).</summary>
     internal void InitializeContextHandler(SharedProcessedContext shared, RuntimeConfig runtimeConfig, RuntimeState runtimeState)
     {
+        Shared?.RemoveHandler(this);
         Shared = shared;
         shared.AddHandler(this);
         SavedConfig = runtimeConfig;
@@ -632,44 +738,22 @@ public class Session
 
     public bool IsClosed { get; private set; }
 
-    /// <summary>Port of <c>SessionAdvanced::Clone</c> (AddCloneSessionTask): a new session on the same engine that shares
-    /// this session's processed context (CloneContextHandler) and has copies of its runtime config and state, config,
-    /// session state, random state and last prefill token; checkpoints are not copied.</summary>
-    public Session Clone() => _engine.RunSerialized(() =>
-    {
-        if (IsClosed) throw LiteRtLmException.FailedPrecondition("The session is closed.");
-        var clone = CreateClone();
-        _engine.CloneContextHandler(this, clone);
-        clone.AudioContext = _engine.CloneAudioContextOf(this);
-        clone._state = _state;
-        clone._lastPrefillTokenId = _lastPrefillTokenId;
-        clone._randomState = _randomState.Clone();
-        // The clone task copies the session's benchmark info.
-        clone.BenchmarkInfo = BenchmarkInfo?.Clone();
-        // Port note: upstream's clone task follows the session's last task, so it inherits its end state.
-        clone.MaxNumTokensReached = MaxNumTokensReached;
-        _engine.Register(clone);
-        return clone;
-    });
-
-    /// <summary>A new session of this session's kind (CloneAsyncLocked).</summary>
-    private protected virtual Session CreateClone() => new(_engine, Config);
-
-    /// <summary>Closes the session; its context is dropped.</summary>
-    public void Close()
-    {
-        if (IsClosed) return;
-        _engine.Release(this);
-        IsClosed = true;
-    }
-
     internal Session(Engine engine, SessionConfig config)
     {
         _engine = engine;
         Config = config;
-        _stopTokenDetector = new StopTokenDetector(config.NumOutputCandidates);
-        foreach (var s in config.StopTokenIds) _stopTokenDetector.AddStopTokenSequence(s);
-        _randomState = RandomState.FromSeed(config.SamplerParams.Seed);
+        // RegisterNewSession: the stop token detector of the session's stop token sequences.
+        StopTokenDetector = new StopTokenDetector(config.NumOutputCandidates);
+        foreach (var s in config.StopTokenIds) StopTokenDetector.AddStopTokenSequence(s);
+        RandomState = RandomState.FromSeed(config.SamplerParams.Seed);
+    }
+
+    private ExecutionManager ExecutionManager => _engine.ExecutionManager;
+
+    private ExecutionManager CheckedExecutionManager()
+    {
+        if (IsClosed) throw LiteRtLmException.FailedPrecondition("The session is closed.");
+        return _engine.ExecutionManager;
     }
 
     private enum ContentType { NA, First, Middle, Last }
@@ -783,49 +867,42 @@ public class Session
         return preprocessed;
     }
 
-    /// <summary>Port of <c>RunPrefill</c>.</summary>
+    /// <summary>Port of <c>ForgetPrefillIfInputDoesNotFit</c>: the callback of prefill task <paramref name="taskId"/>,
+    /// which calls <paramref name="callback"/>. A prefill whose input does not fit in the context window fails with
+    /// ResourceExhausted before it changes the context; if no task follows it yet, the session goes back to the state and
+    /// the task dependencies it had before the prefill, so that the next task does not depend on the failed one.</summary>
+    private Action<StatusOr<Responses>> ForgetPrefillIfInputDoesNotFit(int taskId, Action<StatusOr<Responses>>? callback)
+    {
+        var stateBeforePrefill = _state;
+        var taskIdsBeforePrefill = _lastTaskIds;
+        return responses =>
+        {
+            if (responses.Code == StatusCode.ResourceExhausted)
+            {
+                lock (_mutex)
+                {
+                    if (_lastTaskIds.Count == 1 && _lastTaskIds.Contains(taskId))
+                    {
+                        _state = stateBeforePrefill;
+                        _lastTaskIds = taskIdsBeforePrefill;
+                    }
+                }
+            }
+            callback?.Invoke(responses);
+        };
+    }
+
+    /// <summary>Port of <c>RunPrefill</c>: prefills <paramref name="contents"/> (BOS and prompt templates applied) and
+    /// waits until the session is done. An input that doesn't fit in the space left in the context window fails with
+    /// ResourceExhausted and leaves the context unchanged; the session can still be used.</summary>
     public void RunPrefill(IReadOnlyList<InputData> contents)
     {
-        if (contents.Count == 0) throw LiteRtLmException.InvalidArgument("Input is empty.");
-        _engine.EnsureActive(this);
-        bool isFirstTurn = _state == SessionState.Fresh;
-        List<InputData> preprocessed;
-        // A benchmark with num_prefill_tokens > 0 prefills the contents without prompt templates (and BOS).
-        if (BenchmarkInfo is not null && BenchmarkInfo.GetBenchmarkParams().NumPrefillTokens > 0) preprocessed = PreprocessContents(contents);
-        else
-        {
-            var type = Config.ApplyPromptTemplateInSession ? (isFirstTurn || _state == SessionState.Decoded ? ContentType.First : ContentType.Middle) : ContentType.NA;
-            preprocessed = PreprocessContents(ApplyPromptTemplates(contents, type, isFirstTurn));
-        }
-        // SessionAdvanced marks the session prefilled when it queues the task; the execution manager
-        // (ProcessAndCombineContents) then encodes the media and fails a prefill without any token.
-        var stateBeforePrefill = _state;
-        _state = SessionState.Prefilled;
-        // A task that follows one that filled the context is not run (TaskState kMaxNumTokensReached).
-        if (MaxNumTokensReached) return;
-        ExecutorInputs inputs;
-        try
-        {
-            inputs = _engine.ProcessAndCombineContents(preprocessed, BenchmarkInfo);
-        }
-        catch (LiteRtLmException e) when (e.Message == "No token IDs found in preprocessed_contents." && Config.AudioModalityEnabled &&
-                                          _engine.AcquireAudioExecutor().GetAudioExecutorProperties().IsStreamingModel)
-        {
-            // ThreadedExecutionManager: an audio chunk smaller than the streaming encoder's input is buffered for the next
-            // chunk; the empty prefill is skipped.
-            return;
-        }
-        try
-        {
-            Tasks.Prefill(_engine.Locked(this), inputs, BenchmarkInfo, waitForCompletion: true, _randomState);
-        }
-        catch (LiteRtLmException e) when (e.Code == StatusCode.ResourceExhausted)
-        {
-            // ForgetPrefillIfInputDoesNotFit: an input that doesn't fit in the context leaves the session as before it.
-            _state = stateBeforePrefill;
-            throw;
-        }
-        _lastPrefillTokenId = inputs.TokenIds[^1];
+        StatusOr<Responses> status = new Responses(TaskState.Unknown);
+        RunPrefillAsync(contents, r => status = r);
+        // Waits on the session, whose timeout restarts on progress, rather than on the task, whose timeout is a total
+        // deadline.
+        WaitOrCancel();
+        _ = status.Value;
     }
 
     /// <summary>RunPrefill of raw texts.</summary>
@@ -833,67 +910,424 @@ public class Session
 
     public void RunPrefill(string text) => RunPrefill([new InputText(text)]);
 
+    /// <summary>Waits until the session is done; if that fails, cancels its tasks and rethrows.</summary>
+    private void WaitOrCancel()
+    {
+        try
+        {
+            WaitUntilDone();
+        }
+        catch (LiteRtLmException e) when (e.Code == StatusCode.DeadlineExceeded)
+        {
+            CancelProcess();
+            throw;
+        }
+    }
+
+    /// <summary>Port of <c>RunPrefillAsync</c>: queues the prefill of <paramref name="contents"/> and returns at once;
+    /// <paramref name="callback"/> receives the task's states and finally its end state or error.</summary>
+    public TaskController RunPrefillAsync(IReadOnlyList<InputData> contents, Action<StatusOr<Responses>>? callback)
+    {
+        if (contents.Count == 0) throw LiteRtLmException.InvalidArgument("Input is empty.");
+        lock (_mutex)
+        {
+            var cancelled = new CancellationTokenSource();
+            var executionManager = CheckedExecutionManager();
+            List<InputData> preprocessedContents;
+            // A benchmark with num_prefill_tokens > 0 prefills the contents without prompt templates (and BOS).
+            if (BenchmarkInfo is not null && BenchmarkInfo.GetBenchmarkParams().NumPrefillTokens > 0)
+                preprocessedContents = PreprocessContents(contents);
+            else
+            {
+                bool isFirstTurn = _state == SessionState.Fresh;
+                var contentType = Config.ApplyPromptTemplateInSession
+                    ? isFirstTurn || _state == SessionState.Decoded ? ContentType.First : ContentType.Middle
+                    : ContentType.NA;
+                preprocessedContents = PreprocessContents(ApplyPromptTemplates(contents, contentType, isFirstTurn));
+            }
+            int taskId = executionManager.GetNewTaskId();
+            executionManager.AddPrefillTask(this, taskId, preprocessedContents, _lastTaskIds, cancelled,
+                ForgetPrefillIfInputDoesNotFit(taskId, callback));
+            _state = SessionState.Prefilled;
+            _lastTaskIds = [taskId];
+            return new AdvancedTaskController(taskId, cancelled, executionManager, this);
+        }
+    }
+
+    /// <summary>Port of <c>PrefillPreprocessedContents</c>: like <see cref="RunPrefillAsync"/>, for contents that are
+    /// already preprocessed (token ids, image / audio tensors): no BOS or prompt templates are added.</summary>
+    public TaskController PrefillPreprocessedContents(IReadOnlyList<InputData> preprocessedContents, Action<StatusOr<Responses>>? callback)
+    {
+        lock (_mutex)
+        {
+            var cancelled = new CancellationTokenSource();
+            var executionManager = CheckedExecutionManager();
+            int taskId = executionManager.GetNewTaskId();
+            executionManager.AddPrefillTask(this, taskId, [.. preprocessedContents], _lastTaskIds, cancelled,
+                ForgetPrefillIfInputDoesNotFit(taskId, callback));
+            _state = SessionState.Prefilled;
+            _lastTaskIds = [taskId];
+            return new AdvancedTaskController(taskId, cancelled, executionManager, this);
+        }
+    }
+
     /// <summary>Port of <c>RunDecode</c>: decodes until a stop token, the output budget or the context limit.</summary>
     public Responses RunDecode(int? maxOutputTokens = null, Action<Responses>? onStep = null, CancellationToken cancellation = default) =>
         RunDecode(new DecodeConfig { MaxOutputTokens = maxOutputTokens }, onStep, cancellation);
 
-    /// <summary>Port of <c>RunDecode(decode_config)</c>: decodes with the config's output limit and decoding constraints.</summary>
+    /// <summary>Port of <c>RunDecode(decode_config)</c>: decodes with the config's output limit and decoding constraints
+    /// and waits until the session is done; the streamed responses are collected into one.</summary>
+    /// <remarks>Port note: <paramref name="onStep"/> (each streamed response) and <paramref name="cancellation"/> are the
+    /// port's. A decode that <paramref name="cancellation"/> cancels fails with Cancelled ("Process cancelled."), and one
+    /// whose <paramref name="onStep"/> throws ends before its next step with that exception; either is then, like a
+    /// prefill that doesn't fit, dropped from the session's task dependencies, so that the session's next tasks run (a
+    /// decode cancelled by <see cref="CancelProcess"/> returns its Cancelled state like upstream).</remarks>
     public Responses RunDecode(DecodeConfig decodeConfig, Action<Responses>? onStep = null, CancellationToken cancellation = default)
     {
-        int? maxOutputTokens = decodeConfig.MaxOutputTokens;
-        _engine.EnsureActive(this);
-        if (_state != SessionState.Prefilled) throw LiteRtLmException.Internal("Session is not prefilled yet.");
-        if (MaxNumTokensReached)
+        int numCandidates = Config.NumOutputCandidates;
+        var collected = new Responses(TaskState.Created)
         {
-            _state = SessionState.Decoded;
-            return new Responses(TaskState.MaxNumTokensReached) { Texts = [.. Enumerable.Repeat("", Config.NumOutputCandidates)] };
+            Texts = [.. Enumerable.Repeat("", numCandidates)],
+            Scores = [.. new float[numCandidates]],
+            TokenIds = [.. Enumerable.Range(0, numCandidates).Select(_ => Array.Empty<int>())],
+        };
+        Exception? error = null;
+        Exception? onStepError = null;
+        using var onStepFailed = new CancellationTokenSource();
+        using var decodeCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellation, onStepFailed.Token);
+        int numDecodeTokens = 0;
+        var tokenIds = Enumerable.Range(0, numCandidates).Select(_ => new List<int>()).ToArray();
+        void DecodeSyncCallback(StatusOr<Responses> result)
+        {
+            if (error is not null || onStepError is not null) return;
+            if (!result.Ok)
+            {
+                error = result.Error;
+                return;
+            }
+            var responses = result.Value;
+            collected.TaskState = responses.TaskState;
+            bool isEnd = TaskStates.IsTaskEndState(responses.TaskState);
+            // A response of a task that is not completed and has no text or score adds nothing.
+            if (!isEnd && responses.Texts.Count == 0 && responses.Scores.Count == 0) return;
+            if (!isEnd && responses.Texts.Count > 0 && onStep is not null)
+            {
+                try
+                {
+                    onStep(responses);
+                }
+                catch (Exception e)
+                {
+                    // The step callback's failure ends the decode like a cancellation (before its next step) and is
+                    // rethrown.
+                    onStepError = e;
+                    onStepFailed.Cancel();
+                    return;
+                }
+            }
+            // Accumulates the scores, the texts and the token ids.
+            if (collected.Scores.Count == responses.Scores.Count)
+                for (int i = 0; i < responses.Scores.Count; i++) collected.Scores[i] += responses.Scores[i];
+            if (collected.Texts.Count == responses.Texts.Count)
+            {
+                numDecodeTokens++;
+                for (int i = 0; i < responses.Texts.Count; i++) collected.Texts[i] += responses.Texts[i];
+            }
+            else if (responses.Texts.Count > 0)
+            {
+                error = LiteRtLmException.Internal($"Decode responses size mismatch: {collected.Texts.Count} vs {responses.Texts.Count}");
+                return;
+            }
+            if (tokenIds.Length == responses.TokenIds.Count)
+                for (int i = 0; i < responses.TokenIds.Count; i++) tokenIds[i].AddRange(responses.TokenIds[i]);
+            // Normalizes the scores by the number of decode tokens once the task is completed.
+            if (isEnd)
+            {
+                collected.ExecutorStats = responses.ExecutorStats;
+                for (int i = 0; i < responses.Scores.Count; i++) collected.Scores[i] /= Math.Max(1, numDecodeTokens);
+            }
         }
+        HashSet<int> taskIdsBeforeDecode;
+        int decodeTaskId;
+        lock (_mutex)
+        {
+            taskIdsBeforeDecode = _lastTaskIds;
+            RunDecodeAsyncLocked(DecodeSyncCallback, decodeConfig, decodeCancellation.Token);
+            decodeTaskId = _lastTaskIds.Single();
+        }
+        WaitOrCancel();
+        void ForgetDecode()
+        {
+            lock (_mutex)
+            {
+                if (_lastTaskIds.Count == 1 && _lastTaskIds.Contains(decodeTaskId)) _lastTaskIds = taskIdsBeforeDecode;
+            }
+        }
+        if (onStepError is not null)
+        {
+            ForgetDecode();
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(onStepError);
+        }
+        if (error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+        if (collected.TaskState == TaskState.Cancelled && cancellation.IsCancellationRequested)
+        {
+            ForgetDecode();
+            throw new LiteRtLmException(StatusCode.Cancelled, "Process cancelled.");
+        }
+        for (int i = 0; i < numCandidates; i++) collected.TokenIds[i] = [.. tokenIds[i]];
+        return collected;
+    }
+
+    /// <summary>Port of <c>RunDecodeAsync</c>: queues the decode (after the prompt template's model prefix) and returns
+    /// at once; <paramref name="callback"/> receives the task's states, each streamed response and finally the end state
+    /// (with the turn's executor stats) or the error.</summary>
+    public TaskController RunDecodeAsync(Action<StatusOr<Responses>>? callback, DecodeConfig? decodeConfig = null)
+    {
+        lock (_mutex) return RunDecodeAsyncLocked(callback, decodeConfig ?? new DecodeConfig(), default);
+    }
+
+    private TaskController RunDecodeAsyncLocked(Action<StatusOr<Responses>>? callback, DecodeConfig decodeConfig, CancellationToken extraCancellation)
+    {
+        if (_state != SessionState.Prefilled) throw LiteRtLmException.Internal("Session is not prefilled yet.");
+        var cancelled = new CancellationTokenSource();
+        var executionManager = CheckedExecutionManager();
+        // A last prefill before the decode sets the prompt up for it (the model turn prefix).
         if (Config.ApplyPromptTemplateInSession)
         {
-            var suffix = PreprocessContents(ApplyPromptTemplates([new InputText("")], ContentType.Last, isFirstTurn: false));
-            if (suffix.Count > 0)
-                Tasks.Prefill(_engine.Locked(this), _engine.ProcessAndCombineContents(suffix, BenchmarkInfo), BenchmarkInfo, waitForCompletion: true,
-                    _randomState);
+            var templatedContents = ApplyPromptTemplates([new InputText("")], ContentType.Last, isFirstTurn: false);
+            if (templatedContents.Count > 0)
+            {
+                var preprocessedContents = PreprocessContents(templatedContents);
+                int prefillTaskId = executionManager.GetNewTaskId();
+                executionManager.AddPrefillTask(this, prefillTaskId, preprocessedContents, _lastTaskIds, cancelled, _ => { });
+                _lastTaskIds = [prefillTaskId];
+            }
         }
         _state = SessionState.Decoded;
+        int taskId = executionManager.GetNewTaskId();
         // AddDecodeTask: the decode config's suppress tokens, or else the session config's.
         if (decodeConfig.SuppressTokensConfig is null && Config.SuppressTokens.Count > 0)
         {
             decodeConfig = decodeConfig.Clone();
             decodeConfig.SuppressTokensConfig = new SuppressTokensConfig(Config.SuppressTokens);
         }
-        _stopTokenDetector.ResetBatch();
-        var r = Tasks.Decode(_engine.Locked(this), _engine.Tokenizer, _stopTokenDetector, Config.NumOutputCandidates, _randomState,
-            maxOutputTokens ?? Config.MaxOutputTokens, onStep, cancellation, decodeConfig, Config.SpeculativeDecodingConfig, BenchmarkInfo);
-        MaxNumTokensReached = r.TaskState == TaskState.MaxNumTokensReached;
-        return r;
+        executionManager.AddDecodeTask(this, taskId, _lastTaskIds, decodeConfig, decodeConfig.MaxOutputTokens ?? Config.MaxOutputTokens, cancelled,
+            callback, extraCancellation);
+        _lastTaskIds = [taskId];
+        return new AdvancedTaskController(taskId, cancelled, executionManager, this);
+    }
+
+    /// <summary>Port of <c>ValidateScoringTargets</c>: one target text, or several that are each a single token (with
+    /// one output candidate).</summary>
+    private void ValidateScoringTargets(IReadOnlyList<string> targetText)
+    {
+        if (targetText.Count == 0) throw LiteRtLmException.InvalidArgument("Target text must not be empty.");
+        if (targetText.Count == 1) return;
+        if (Config.NumOutputCandidates != 1)
+            throw LiteRtLmException.InvalidArgument("Scoring several target texts requires num_output_candidates == 1.");
+        bool allSingleToken = targetText.All(text =>
+        {
+            try
+            {
+                return _engine.Tokenizer.TextToTokenIds(text).Length == 1;
+            }
+            catch (LiteRtLmException)
+            {
+                return false;
+            }
+        });
+        if (!allSingleToken) throw LiteRtLmException.InvalidArgument("Target text size should be 1 unless every target text is a single token.");
     }
 
     /// <summary>Port of <c>RunTextScoring</c>: log-likelihoods of the target texts after the prefilled context.</summary>
     public Responses RunTextScoring(IReadOnlyList<string> targetTexts, bool storeTokenLengths = false)
     {
-        _engine.EnsureActive(this);
-        if (targetTexts.Count == 0) throw LiteRtLmException.InvalidArgument("Target text must not be empty.");
-        if (targetTexts.Count > 1)
+        StatusOr<Responses>? collected = null;
+        RunTextScoringAsync(targetTexts, r => collected = r, storeTokenLengths);
+        WaitOrCancel();
+        return collected?.Value ?? throw LiteRtLmException.Internal("The scoring task gave no responses.");
+    }
+
+    /// <summary>Port of <c>RunTextScoringAsync</c>: queues the scoring of <paramref name="targetText"/> (rejected before
+    /// any work is queued if the targets are invalid) and returns at once.</summary>
+    public TaskController RunTextScoringAsync(IReadOnlyList<string> targetText, Action<StatusOr<Responses>>? callback, bool storeTokenLengths = false)
+    {
+        lock (_mutex)
         {
-            if (Config.NumOutputCandidates != 1)
-                throw LiteRtLmException.InvalidArgument("Scoring several target texts requires num_output_candidates == 1.");
-            if (!targetTexts.All(t => _engine.Tokenizer.TextToTokenIds(t).Length == 1))
-                throw LiteRtLmException.InvalidArgument("Target text size should be 1 unless every target text is a single token.");
+            ValidateScoringTargets(targetText);
+            var executionManager = CheckedExecutionManager();
+            var cancelled = new CancellationTokenSource();
+            int taskId = executionManager.GetNewTaskId();
+            executionManager.AddTextScoringTask(this, taskId, _lastTaskIds, [.. targetText], storeTokenLengths, cancelled, callback);
+            return new AdvancedTaskController(taskId, cancelled, executionManager, this);
         }
-        // Upstream hardcodes the scoring temperature to 1 (TODO b/435040163).
-        // The execution manager feeds the last prefill token to each output candidate.
-        int[] decodedIds = [.. Enumerable.Repeat(_lastPrefillTokenId, Config.NumOutputCandidates)];
-        var r = Tasks.Score(_engine.Locked(this), _engine.Tokenizer, targetTexts, 1.0f, decodedIds, storeTokenLengths);
-        r.Texts.AddRange(targetTexts);
-        return r;
+    }
+
+    /// <summary>Port of <c>GenerateContent</c> (deprecated upstream in favour of Conversation or RunPrefill /
+    /// RunDecode): prefill then decode.</summary>
+    public Responses GenerateContent(IReadOnlyList<InputData> contents)
+    {
+        RunPrefill(contents);
+        return RunDecode(new DecodeConfig());
+    }
+
+    /// <summary>Port of <c>GenerateContentStream</c> (deprecated upstream): queues the prefill and, once it is done, the
+    /// decode, whose responses stream to <paramref name="callback"/>; returns at once. A prefill that fails passes its
+    /// error to the callback; one that ends otherwise than done, Cancelled ("Prefill task finished in cancelled state.").</summary>
+    public void GenerateContentStream(IReadOnlyList<InputData> contents, Action<StatusOr<Responses>> callback, DecodeConfig? decodeConfig = null)
+    {
+        decodeConfig ??= new DecodeConfig();
+        void PrefillCallback(StatusOr<Responses> prefillResponses)
+        {
+            if (!prefillResponses.Ok)
+            {
+                callback(prefillResponses);
+                return;
+            }
+            var state = prefillResponses.Value.TaskState;
+            if (state == TaskState.Done)
+            {
+                try
+                {
+                    RunDecodeAsync(callback, decodeConfig);
+                }
+                catch (LiteRtLmException e)
+                {
+                    System.Diagnostics.Trace.TraceError($"Failed to start decode task: {e.Message}");
+                }
+            }
+            else if (TaskStates.IsTaskEndState(state))
+            {
+                callback(new LiteRtLmException(StatusCode.Cancelled, "Prefill task finished in cancelled state."));
+            }
+        }
+        RunPrefillAsync(contents, PrefillCallback);
+    }
+
+    /// <summary>Port of <c>CancelProcess</c>: cancels the session's ongoing and queued tasks (they end with
+    /// Cancelled; the tasks that depend on them with DependentTaskCancelled). Reusing the session afterwards is not
+    /// supported upstream (its next tasks depend on the cancelled ones).</summary>
+    public void CancelProcess()
+    {
+        if (IsClosed) return;
+        try
+        {
+            ExecutionManager.CancelAllTasksInSession(this);
+        }
+        catch (LiteRtLmException e)
+        {
+            System.Diagnostics.Trace.TraceError($"Failed to cancel all tasks in session: {e.Message}");
+        }
+    }
+
+    /// <summary>Port of <c>WaitUntilDone</c>: waits until all tasks of the session are done; DeadlineExceeded only if no
+    /// task made progress for <see cref="Engine.DefaultTimeout"/>.</summary>
+    public void WaitUntilDone()
+    {
+        var executionManager = CheckedExecutionManager();
+        try
+        {
+            executionManager.WaitUntilSessionDone(this, Engine.DefaultTimeout);
+            _waitTimedOut = false;
+        }
+        catch (LiteRtLmException e) when (e.Code == StatusCode.DeadlineExceeded)
+        {
+            _waitTimedOut = true;
+            throw;
+        }
+    }
+
+    /// <summary>Port of <c>SessionAdvanced::Clone</c>: <see cref="CloneAsync"/>, then waits until the clone is done.</summary>
+    /// <remarks>Port note: the clone is serialized with the engine's other work (like a conversation turn), so that it
+    /// doesn't fall between the prefill and decode of a turn running on another thread.</remarks>
+    public Session Clone() => _engine.RunSerialized(() =>
+    {
+        Exception? error = null;
+        Session clone;
+        lock (_mutex) clone = CloneAsyncLocked(r => error = r.Error);
+        try
+        {
+            clone.WaitUntilDone();
+        }
+        catch (LiteRtLmException e) when (e.Code == StatusCode.DeadlineExceeded)
+        {
+            clone.CancelProcess();
+            throw;
+        }
+        if (error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+        return clone;
+    });
+
+    /// <summary>Port of <c>CloneAsync</c>: a new session on the same engine that gets, once this session's queued tasks
+    /// are done (AddCloneSessionTask), this session's processed context (shared, CloneContextHandler), copies of its
+    /// runtime config and state, random state, last prefill token and benchmark info; it has this session's config and
+    /// state now. Checkpoints are not copied. Returns at once; <paramref name="callback"/> receives the clone task's
+    /// states.</summary>
+    public Session CloneAsync(Action<StatusOr<Responses>>? callback)
+    {
+        lock (_mutex) return CloneAsyncLocked(callback);
+    }
+
+    /// <summary>A new session of this session's kind (CloneAsyncLocked).</summary>
+    private protected virtual Session CreateClone() => new(_engine, Config);
+
+    private Session CloneAsyncLocked(Action<StatusOr<Responses>>? callback)
+    {
+        var executionManager = CheckedExecutionManager();
+        int taskId = executionManager.GetNewTaskId();
+        // RegisterNewSession: the clone starts with a context of its own, which the clone task replaces.
+        var clone = _engine.RegisterNewSession(CreateClone(), Config, BenchmarkInfo?.Clone());
+        executionManager.AddCloneSessionTask(this, taskId, _lastTaskIds, clone, new CancellationTokenSource(), callback);
+        _lastTaskIds = [taskId];
+        clone._state = _state;
+        clone._lastTaskIds = [taskId];
+        return clone;
+    }
+
+    /// <summary>Closes the session (~SessionAdvanced): waits for its tasks (cancels them if that times out, or if a wait
+    /// timed out before), then releases it; its context is dropped.</summary>
+    public void Close()
+    {
+        if (IsClosed) return;
+        var executionManager = ExecutionManager;
+        if (_waitTimedOut) executionManager.CancelAllTasksInSession(this);
+        else
+        {
+            try
+            {
+                executionManager.WaitUntilSessionDone(this, Engine.DefaultTimeout);
+            }
+            catch (LiteRtLmException e)
+            {
+                System.Diagnostics.Trace.TraceWarning($"Waiting for in-flight tasks while closing the session failed: {e.Message}");
+                executionManager.CancelAllTasksInSession(this);
+            }
+            catch (Exception e)
+            {
+                // A callback's exception is the caller's to observe, not the release's.
+                System.Diagnostics.Trace.TraceWarning($"A callback of the session failed: {e.Message}");
+            }
+        }
+        executionManager.ReleaseSession(this);
+        lock (_engine.ExecutorLock) _engine.Release(this);
+        IsClosed = true;
     }
 
     /// <summary>Port of <c>GetCurrentStep</c>.</summary>
-    public int CurrentStep => _engine.LlmExecutor.CurrentStep;
+    public int CurrentStep
+    {
+        get
+        {
+            lock (_engine.ExecutorLock)
+            {
+                _engine.EnsureActive(this);
+                return _engine.LlmExecutor.CurrentStep;
+            }
+        }
+    }
 
-    private sealed record Checkpoint(int Step, SessionState State, int LastPrefillTokenId, ExecutorProcessedContext? Context,
-        bool MaxNumTokensReached);
+    /// <summary>Port of <c>CheckpointInfo</c>.</summary>
+    private sealed record Checkpoint(int Step, SessionState State, HashSet<int> LastTaskIds, int LastPrefillTokenId, ExecutorProcessedContext? Context);
 
     private readonly Dictionary<string, Checkpoint> _checkpoints = new(StringComparer.Ordinal);
 
@@ -905,55 +1339,86 @@ public class Session
     /// <summary>Port of <c>SaveCheckpoint</c>: remembers the current step under <paramref name="label"/>.</summary>
     public void SaveCheckpoint(string label)
     {
-        _engine.EnsureActive(this);
-        _checkpoints[label] = new Checkpoint(CurrentStep, _state, _lastPrefillTokenId, null, MaxNumTokensReached);
+        lock (_mutex)
+        lock (_engine.ExecutorLock)
+        {
+            _engine.EnsureActive(this);
+            _checkpoints[label] = new Checkpoint(_engine.LlmExecutor.CurrentStep, _state, _lastTaskIds, LastPrefillTokenId, null);
+        }
     }
 
-    /// <summary>Port of <c>RewindToCheckpoint</c>.</summary>
+    /// <summary>Port of <c>RewindToCheckpoint</c>: also restores the task dependencies of the checkpoint, so that a task
+    /// that failed after it doesn't fail the tasks that follow the rewind.</summary>
     public void RewindToCheckpoint(string label)
     {
-        _engine.EnsureActive(this);
-        if (!_checkpoints.TryGetValue(label, out var cp)) throw LiteRtLmException.NotFound($"Checkpoint not found: {label}");
-        _state = cp.State;
-        _lastPrefillTokenId = cp.LastPrefillTokenId;
-        MaxNumTokensReached = cp.MaxNumTokensReached;
-        DropCheckpointsAfter(cp.Step);
-        _engine.Locked(this).SetCurrentStep(cp.Step);
+        lock (_mutex)
+        {
+            if (!_checkpoints.TryGetValue(label, out var cp)) throw LiteRtLmException.NotFound($"Checkpoint not found: {label}");
+            _state = cp.State;
+            _lastTaskIds = cp.LastTaskIds;
+            DropCheckpointsAfter(cp.Step);
+            lock (_engine.ExecutorLock)
+            {
+                _engine.EnsureActive(this);
+                LastPrefillTokenId = cp.LastPrefillTokenId;
+                _engine.Locked(this).SetCurrentStep(cp.Step);
+            }
+        }
     }
 
     /// <summary>Port of <c>RewindToStep</c>: moves the session to <paramref name="step"/> (prefilled past step 0, fresh
-    /// at it) and drops the checkpoints after it. Like the dependency chain that upstream breaks, the end state of the
-    /// earlier tasks no longer carries over.</summary>
+    /// at it) and drops the checkpoints after it. It breaks the dependency chain: the end states of the earlier tasks
+    /// no longer carry over.</summary>
     public void RewindToStep(int step)
     {
-        _engine.EnsureActive(this);
-        _state = step > 0 ? SessionState.Prefilled : SessionState.Fresh;
-        MaxNumTokensReached = false;
-        DropCheckpointsAfter(step);
-        _engine.Locked(this).SetCurrentStep(step);
+        lock (_mutex)
+        {
+            CheckedExecutionManager();
+            _state = step > 0 ? SessionState.Prefilled : SessionState.Fresh;
+            _lastTaskIds = [];
+            DropCheckpointsAfter(step);
+            lock (_engine.ExecutorLock)
+            {
+                _engine.EnsureActive(this);
+                _engine.Locked(this).SetCurrentStep(step);
+            }
+        }
     }
 
     /// <summary>Port of <c>SaveContext</c>: saves the executor context under <paramref name="label"/>.</summary>
     public void SaveContext(string label)
     {
-        _engine.EnsureActive(this);
-        _checkpoints[label] = new Checkpoint(CurrentStep, _state, _lastPrefillTokenId, _engine.Locked(this).SaveContext(), MaxNumTokensReached);
+        lock (_mutex)
+        lock (_engine.ExecutorLock)
+        {
+            _engine.EnsureActive(this);
+            int currentStep = _engine.LlmExecutor.CurrentStep;
+            // The context saved with the same label is released first, so that both are not alive at once.
+            _checkpoints.Remove(label);
+            _checkpoints[label] = new Checkpoint(currentStep, _state, _lastTaskIds, LastPrefillTokenId, _engine.Locked(this).SaveContext());
+        }
     }
 
-    /// <summary>Port of <c>RestoreContext</c>.</summary>
+    /// <summary>Port of <c>RestoreContext</c>: restores and consumes the context saved under <paramref name="label"/>.</summary>
     public void RestoreContext(string label)
     {
-        _engine.EnsureActive(this);
-        if (!_checkpoints.TryGetValue(label, out var cp)) throw LiteRtLmException.NotFound($"Checkpoint not found: {label}");
-        if (cp.Context is null) throw LiteRtLmException.FailedPrecondition($"Checkpoint does not contain context: {label}");
-        _state = cp.State;
-        _lastPrefillTokenId = cp.LastPrefillTokenId;
-        MaxNumTokensReached = cp.MaxNumTokensReached;
-        _checkpoints.Remove(label);
-        DropCheckpointsAfter(cp.Step);
-        var executor = _engine.Locked(this);
-        executor.SetCurrentStep(cp.Step);
-        executor.RestoreContext(cp.Context);
+        lock (_mutex)
+        {
+            if (!_checkpoints.TryGetValue(label, out var cp)) throw LiteRtLmException.NotFound($"Checkpoint not found: {label}");
+            if (cp.Context is null) throw LiteRtLmException.FailedPrecondition($"Checkpoint does not contain context: {label}");
+            _state = cp.State;
+            _lastTaskIds = cp.LastTaskIds;
+            _checkpoints.Remove(label);
+            DropCheckpointsAfter(cp.Step);
+            lock (_engine.ExecutorLock)
+            {
+                _engine.EnsureActive(this);
+                LastPrefillTokenId = cp.LastPrefillTokenId;
+                var executor = _engine.Locked(this);
+                executor.SetCurrentStep(cp.Step);
+                executor.RestoreContext(cp.Context);
+            }
+        }
     }
 }
 

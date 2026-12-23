@@ -91,6 +91,7 @@ internal sealed class LockedLlmExecutor(LlmExecutor executor, Session currentHan
     public override void UpdateRuntimeState(RuntimeState runtimeState) => executor.UpdateRuntimeState(runtimeState);
     public override ExecutorStats? GetExecutorStats() => executor.GetExecutorStats();
     public override void ResetExecutorStats() => executor.ResetExecutorStats();
+    public override ExecutorStats? GetCumulativeExecutorStats() => executor.GetCumulativeExecutorStats();
 
     // Port note: the locked executor doesn't own the executor (upstream holds a shared_ptr): disposing it does nothing.
     public override void Dispose() { }

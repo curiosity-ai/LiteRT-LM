@@ -2,14 +2,16 @@
 // executor, Engine.CreateForTesting, stands for the ThreadedExecutionManager without model resources; its
 // CreateSessionAdvanced is SessionAdvanced::Create).
 //
+// The asynchronous cases wait for the engine's tasks with Engine.WaitUntilDone (ExecutionManager::WaitUntilAllDone).
+// Upstream's cancellation cases sleep so that the cancellation lands during the first decode step (the executor's decode
+// delay); here a gated fake executor holds that step until the test has cancelled, so the cases don't depend on timing.
+// Upstream has no CloneAsync cases (TODO b/409401231); the port's are here and in SessionCloneAsyncTests (on a model: the
+// fake executor has no runtime config / state to switch between a session and its clone).
+//
 // Not ported:
-// - The asynchronous API of SessionAdvanced, which the port's Session doesn't have (RunPrefillAsync, RunDecodeAsync,
-//   PrefillPreprocessedContents, GenerateContentStream, RunTextScoringAsync, CancelProcess, TaskController::Cancel,
-//   CloneAsync): RunPrefillAsync*, PrefillPreprocessedContents*, RunDecodeAsync*, RunPrefillAndDecodeAsync*,
-//   GenerateContentStream, RunPrefillAsyncOnCancelledSession, RunTextScoringAsync*, SessionAdvancedCancellationTest,
-//   RunDecodeReportsTheExecutorStatsOfEachTurn (its second turn is asynchronous, and the port's Responses carry no
-//   executor stats).
-// - The cases with an external sampler (RunDecodeWith*ExternalSampler, SetUseExternalSampler): the port's tasks have none.
+// - The cases with an external sampler (*WithExternalSampler, SetUseExternalSampler): the port's tasks have none.
+// - PrefillPreprocessedContentsExecutionManagerUnavailable: the port's sessions hold their engine, so its execution
+//   manager can't expire (a weak_ptr in upstream).
 // - The cases that need a fake ExecutionManager or Engine (the *TimeoutCancelsAndAvoidsStackUseAfterFree cases, the
 //   destructor waits, GetEnvironment*, ClonedSessionPreservesEngine).
 // - The benchmark cases, which BenchmarkInfoTests ports.
@@ -696,5 +698,609 @@ public class SessionAdvancedTests
         // Expect a single output candidate with score 0.0f and token length 7.
         Assert.Equal(0.0f, Assert.Single(responses.Scores));
         Assert.Equal(7, Assert.Single(responses.TokenLengths));
+    }
+
+    // ---- The asynchronous API ----
+
+    /// <summary>ThreadedExecutionManager::Create over <paramref name="executor"/>, then SessionAdvanced::Create; the engine
+    /// stands for the execution manager.</summary>
+    private (Engine.Engine Engine, Session Session) CreateEngineAndSession(LlmExecutor executor, SessionConfig sessionConfig,
+        BenchmarkInfo? benchmarkInfo = null)
+    {
+        var engine = Engine.Engine.CreateForTesting(_tokenizer, executor);
+        return (engine, engine.CreateSessionAdvanced(sessionConfig, benchmarkInfo));
+    }
+
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(100);
+
+    /// <summary>The test's <c>CreateTestCallback(done)</c> (its definition is not in upstream's sources): marks the task
+    /// done when the callback receives its last call (an end state or an error).</summary>
+    private sealed class DoneCallback
+    {
+        private volatile bool _done;
+        public bool Done => _done;
+        public Action<StatusOr<Responses>> Callback => responses =>
+        {
+            if (!responses.Ok || TaskStates.IsTaskEndState(responses.Value.TaskState)) _done = true;
+        };
+    }
+
+    /// <summary>Port of <c>CreateStreamingTestCallback</c>: keeps the error, the last task state and the streamed texts
+    /// (one candidate).</summary>
+    private sealed class StreamingCallback
+    {
+        public Exception? Status;
+        public TaskState TaskState = TaskState.Unknown;
+        public readonly List<string> Texts = [];
+        public bool DelayOnNext;
+
+        public Action<StatusOr<Responses>> Callback => responses =>
+        {
+            if (!responses.Ok)
+            {
+                Status = responses.Error;
+                return;
+            }
+            TaskState = responses.Value.TaskState;
+            if (TaskStates.IsTaskEndState(TaskState)) return;
+            if (DelayOnNext) Thread.Sleep(50);
+            if (responses.Value.Texts.Count > 0) Texts.Add(Assert.Single(responses.Value.Texts));
+        };
+    }
+
+    /// <summary>A fake executor whose first decode step signals <see cref="Started"/> and then waits for
+    /// <see cref="Release"/>: the test cancels while the step runs (upstream's decode delay and sleep).</summary>
+    private sealed class GatedDecodeFakeLlmExecutor(int vocabSize, int[][] prefillTokens, int[][] decodeTokens) : FakeLlmExecutor(vocabSize, prefillTokens, decodeTokens)
+    {
+        private int _decodeCalls;
+        public readonly ManualResetEventSlim Started = new();
+        public readonly ManualResetEventSlim Release = new();
+
+        public override int[][] Decode(ExecutorDecodeParams decodeParams)
+        {
+            if (Interlocked.Increment(ref _decodeCalls) == 1)
+            {
+                Started.Set();
+                Assert.True(Release.Wait(Timeout));
+            }
+            return base.Decode(decodeParams);
+        }
+    }
+
+    private static void AssertStatus(Exception? status, StatusCode code, string message)
+    {
+        var e = Assert.IsAssignableFrom<LiteRtLmException>(status);
+        Assert.Equal(code, e.Code);
+        Assert.Equal(message, e.Message);
+    }
+
+    [Fact]
+    public void RunPrefillAsync()
+    {
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (engine, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        var done = new DoneCallback();
+        session.RunPrefillAsync(Inputs("Hello World!"), done.Callback);
+        // Wait for the async call to finish.
+        engine.WaitUntilDone(Timeout);
+        Assert.True(done.Done);
+    }
+
+    [Fact]
+    public void PrefillPreprocessedContentsSuccess()
+    {
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var sessionConfig = CreateSessionConfig();
+        var (engine, session) = CreateEngineAndSession(executor, sessionConfig);
+        // PreprocessContents(inputs, session_config, tokenizer, benchmark_info): the text's token ids.
+        List<InputData> preprocessedContents = [new InputText(_tokenizer.TextToTokenIds("Hello World!"))];
+        var done = new DoneCallback();
+        session.PrefillPreprocessedContents(preprocessedContents, done.Callback);
+        // Wait for the async call to finish.
+        engine.WaitUntilDone(Timeout);
+        Assert.True(done.Done);
+    }
+
+    [Fact]
+    public void PrefillPreprocessedContentsPrefillsTheTokensAsIs()
+    {
+        // Port addition: no BOS or prompt template is added to preprocessed contents.
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (engine, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        var callback = new StreamingCallback();
+        session.PrefillPreprocessedContents([new InputText(HelloWorldTokenIds)], callback.Callback);
+        engine.WaitUntilDone(Timeout);
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.Done, callback.TaskState);
+        Assert.Equal(8, session.CurrentStep);
+        Assert.Equal("How's it going?", Assert.Single(session.RunDecode().Texts));
+    }
+
+    [Fact]
+    public void RunDecodeAsyncWithInternalSampler()
+    {
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (engine, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        var donePrefill = new DoneCallback();
+        session.RunPrefillAsync(Inputs("Hello World!"), donePrefill.Callback);
+        var doneDecode = new DoneCallback();
+        session.RunDecodeAsync(doneDecode.Callback);
+        engine.WaitUntilDone(Timeout);
+        Assert.True(donePrefill.Done);
+        Assert.True(doneDecode.Done);
+    }
+
+    [Fact]
+    public void RunDecodeAsyncWithConstrainedDecodingWithInternalSampler()
+    {
+        // Fake constraint that expects "'s it".
+        var constraint = new FakeConstraint([24, 8, 66, 0], _tokenizer.VocabSize);
+        var executor = CreateFakeLlmExecutor([[2, 224], [0]], [[24], [8], [66], [246], [18], [2295], [2294]]);
+        var (engine, session) = CreateEngineAndSession(executor, ConstrainedDecodingSessionConfig());
+        var donePrefill = new DoneCallback();
+        session.RunPrefillAsync(Inputs("How"), donePrefill.Callback);
+        var callback = new StreamingCallback();
+        var taskController = session.RunDecodeAsync(callback.Callback, new DecodeConfig { Constraint = constraint });
+        taskController.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.Done, callback.TaskState);
+        Assert.Equal(["'", "s", " it"], callback.Texts);
+        engine.WaitUntilDone(Timeout);
+        Assert.True(donePrefill.Done);
+    }
+
+    [Fact]
+    public void RunPrefillAndDecodeAsyncWithInternalSampler()
+    {
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (_, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        session.RunPrefill(Inputs("Hello World!"));
+        var callback = new StreamingCallback();
+        var taskController = session.RunDecodeAsync(callback.Callback);
+        taskController.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.Done, callback.TaskState);
+        Assert.Equal(["How", "'", "s", " it", " go", "ing", "?"], callback.Texts);
+    }
+
+    [Fact]
+    public void GenerateContentStream()
+    {
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (_, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        var callback = new StreamingCallback();
+        session.GenerateContentStream(Inputs("Hello World!"), callback.Callback);
+        session.WaitUntilDone();
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.Done, callback.TaskState);
+        Assert.Equal(["How", "'", "s", " it", " go", "ing", "?"], callback.Texts);
+    }
+
+    [Fact]
+    public void GenerateContentStreamPassesThePrefillErrorToTheCallback()
+    {
+        // Port addition: a prefill that fails ends the stream with its error, and no decode runs.
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        executor.SetPrefillStatus(LiteRtLmException.Internal("Prefill failed"));
+        var (_, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        var callback = new StreamingCallback();
+        session.GenerateContentStream(Inputs("Hello World!"), callback.Callback);
+        session.WaitUntilDone();
+        AssertStatus(callback.Status, StatusCode.Internal, "Prefill failed");
+        Assert.Empty(callback.Texts);
+    }
+
+    [Fact]
+    public void GenerateContent()
+    {
+        // Port addition: GenerateContent is RunPrefill then RunDecode.
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (_, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        var responses = session.GenerateContent(Inputs("Hello World!"));
+        Assert.Equal(TaskState.Done, responses.TaskState);
+        Assert.Equal("How's it going?", Assert.Single(responses.Texts));
+    }
+
+    [Fact]
+    public void RunPrefillAsyncFailed()
+    {
+        // Configure the executor to fail at prefill.
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        executor.SetPrefillStatus(LiteRtLmException.Internal("Prefill failed"));
+        var (engine, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        var callback = new StreamingCallback();
+        session.RunPrefillAsync(Inputs("Hello World!"), callback.Callback);
+        engine.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.NotNull(callback.Status);
+        Assert.Equal(TaskState.Processing, callback.TaskState);
+        AssertStatus(callback.Status, StatusCode.Internal, "Prefill failed");
+    }
+
+    [Fact]
+    public void RunDecodeAsyncFailed()
+    {
+        // Configure the executor to fail at decode.
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        executor.SetDecodeStatus(LiteRtLmException.Internal("Decode failed"));
+        var (_, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        session.RunPrefill(Inputs("Hello World!"));
+        var callback = new StreamingCallback();
+        var taskController = session.RunDecodeAsync(callback.Callback);
+        taskController.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.NotNull(callback.Status);
+        Assert.Equal(TaskState.Processing, callback.TaskState);
+        AssertStatus(callback.Status, StatusCode.Internal, "Decode failed");
+    }
+
+    [Fact]
+    public void AsyncCallbacksSeeEveryStateOnce()
+    {
+        // Port addition: the order and count of the callback calls of a prefill and a decode queued behind it.
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (engine, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        var prefillStates = new List<TaskState>();
+        var decodeStates = new List<TaskState>();
+        var decodeTexts = new List<string>();
+        session.RunPrefillAsync(Inputs("Hello World!"), r => prefillStates.Add(r.Value.TaskState));
+        session.RunDecodeAsync(r =>
+        {
+            decodeStates.Add(r.Value.TaskState);
+            if (r.Value.Texts.Count > 0) decodeTexts.Add(r.Value.Texts[0]);
+        });
+        engine.WaitUntilDone(Timeout);
+        Assert.Equal([TaskState.Created, TaskState.Queued, TaskState.Processing, TaskState.Done], prefillStates);
+        // The decode is created behind the prefill, queued when the prefill is done, then streams 7 texts.
+        Assert.Equal([TaskState.Created, TaskState.Queued, TaskState.Processing, .. Enumerable.Repeat(TaskState.Processing, 7), TaskState.Done],
+            decodeStates);
+        Assert.Equal("How's it going?", string.Concat(decodeTexts));
+    }
+
+    [Fact]
+    public void RunDecodeAsyncWithCancellationWithInternalSampler()
+    {
+        // The executor holds the first decode step until the test has cancelled the process.
+        var executor = new GatedDecodeFakeLlmExecutor(_tokenizer.VocabSize, [HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (_, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        session.RunPrefill(Inputs("Hello World!"));
+        var callback = new StreamingCallback { DelayOnNext = true };
+        var taskController = session.RunDecodeAsync(callback.Callback);
+        // Wait until the decoding has started.
+        Assert.True(executor.Started.Wait(Timeout));
+        // Cancel the process.
+        session.CancelProcess();
+        executor.Release.Set();
+        // Wait for the callback to be done.
+        taskController.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.Cancelled, callback.TaskState);
+    }
+
+    [Fact]
+    public void RunDecodeAsyncWithTaskCancellationWithInternalSampler()
+    {
+        var executor = new GatedDecodeFakeLlmExecutor(_tokenizer.VocabSize, [HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (_, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        session.RunPrefill(Inputs("Hello World!"));
+        var callback = new StreamingCallback { DelayOnNext = true };
+        var taskController = session.RunDecodeAsync(callback.Callback);
+        // Wait until the decoding has started.
+        Assert.True(executor.Started.Wait(Timeout));
+        // Cancel the task.
+        taskController.Cancel();
+        executor.Release.Set();
+        // Wait for the callback to be done.
+        taskController.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.Cancelled, callback.TaskState);
+    }
+
+    /// <summary>Port of <c>SessionAdvancedCancellationTest.RunDecodeAsyncCancelThenGenerateWithBenchmarkWithInternalSamplerFailed</c>
+    /// (parameterized on the benchmark info).</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RunDecodeAsyncCancelThenGenerateWithBenchmarkWithInternalSamplerFailed(bool useBenchmarkInfo)
+    {
+        var executor = new GatedDecodeFakeLlmExecutor(_tokenizer.VocabSize,
+            // The second prefill doesn't have the bos token.
+            [HelloWorldTokenIds, [90, 547, 58, 735, 210, 466, 2294]], HowsItGoingDecodeTokens());
+        var (_, session) = CreateEngineAndSession(executor, CreateSessionConfig(), useBenchmarkInfo ? new BenchmarkInfo(new BenchmarkParams()) : null);
+        session.RunPrefill(Inputs("Hello World!"));
+        var callback = new StreamingCallback { DelayOnNext = true };
+        var taskController = session.RunDecodeAsync(callback.Callback);
+        // Cancel the process (before or during the first decode step, which the executor holds until then).
+        session.CancelProcess();
+        executor.Release.Set();
+        // Wait for the callback to be done.
+        taskController.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.Cancelled, callback.TaskState);
+
+        // Generate again after the cancellation: the new tasks depend on the cancelled one.
+        callback = new StreamingCallback { DelayOnNext = true };
+        session.RunPrefill(Inputs("Hello World!"));
+        taskController = session.RunDecodeAsync(callback.Callback);
+        taskController.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.DependentTaskCancelled, callback.TaskState);
+    }
+
+    [Fact]
+    public void RunPrefillAsyncOnCancelledSession()
+    {
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (engine, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        session.CancelProcess();
+        var callback = new StreamingCallback();
+        // The session has no task to cancel, so the prefill runs.
+        session.RunPrefillAsync(Inputs("Hello World!"), callback.Callback);
+        // Wait for the callback to be done.
+        engine.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.Done, callback.TaskState);
+    }
+
+    [Fact]
+    public void CancelProcessCancelsTheQueuedTasks()
+    {
+        // Port addition: a cancelled task that has not started ends as Cancelled, and the task waiting for it as
+        // DependentTaskCancelled, without running.
+        var executor = new GatedDecodeFakeLlmExecutor(_tokenizer.VocabSize, [HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (engine, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        session.RunPrefill(Inputs("Hello World!"));
+        var first = new StreamingCallback();
+        session.RunDecodeAsync(first.Callback, new DecodeConfig { MaxOutputTokens = 1 });
+        Assert.True(executor.Started.Wait(Timeout));
+        // A scoring and a prefill wait for the running decode.
+        var states = new List<TaskState>();
+        session.RunTextScoringAsync(["How"], r => states.Add(r.Value.TaskState));
+        var prefill = new StreamingCallback();
+        session.RunPrefillAsync(Inputs("Hello"), prefill.Callback);
+        session.CancelProcess();
+        executor.Release.Set();
+        engine.WaitUntilDone(Timeout);
+        Assert.Equal(TaskState.Cancelled, first.TaskState);
+        // The waiting tasks end with the decode, without running.
+        Assert.Equal([TaskState.Created, TaskState.DependentTaskCancelled], states);
+        Assert.Equal(TaskState.DependentTaskCancelled, prefill.TaskState);
+        Assert.Null(prefill.Status);
+    }
+
+    [Fact]
+    public void RunTextScoringAsyncEmptyTargetTextFailure()
+    {
+        var session = CreateTestSession();
+        ThrowsStatus(StatusCode.InvalidArgument, () => session.RunTextScoringAsync([], _ => { }, storeTokenLengths: false),
+            "Target text must not be empty.");
+    }
+
+    [Fact]
+    public void RunTextScoringAsyncMultipleTargetTextFailure()
+    {
+        var session = CreateTestSession();
+        ThrowsStatus(StatusCode.InvalidArgument, () => session.RunTextScoringAsync(["How's it going?", "How are you?"], _ => { }, storeTokenLengths: false),
+            "Target text size should be 1 unless every target text is a single token.");
+    }
+
+    /// <summary>The scoring callback of the RunTextScoringAsync cases: keeps the error and the end-state responses.</summary>
+    private sealed class ScoringCallback
+    {
+        public Exception? Status;
+        public Responses? Responses;
+
+        public Action<StatusOr<Responses>> Callback => r =>
+        {
+            if (!r.Ok)
+            {
+                Status = r.Error;
+                return;
+            }
+            if (TaskStates.IsTaskEndState(r.Value.TaskState)) Responses = r.Value;
+        };
+    }
+
+    [Fact]
+    public void RunTextScoringAsyncWithoutTokenLengthsSuccess()
+    {
+        var session = CreateTestSession();
+        session.RunPrefill(Inputs("Hello World!"));
+        var callback = new ScoringCallback();
+        var controller = session.RunTextScoringAsync(["How's it going?"], callback.Callback, storeTokenLengths: false);
+        controller.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.NotNull(callback.Responses);
+        // Expect a single output candidate with score 0.0f.
+        Assert.Equal(0.0f, Assert.Single(callback.Responses.Scores));
+        Assert.Empty(callback.Responses.TokenLengths);
+    }
+
+    [Fact]
+    public void RunTextScoringAsyncWithTokenLengthsSuccess()
+    {
+        var session = CreateTestSession();
+        session.RunPrefill(Inputs("Hello World!"));
+        var callback = new ScoringCallback();
+        var controller = session.RunTextScoringAsync(["How's it going?"], callback.Callback, storeTokenLengths: true);
+        controller.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.NotNull(callback.Responses);
+        // Expect a single output candidate with score 0.0f and token length 7.
+        Assert.Equal(0.0f, Assert.Single(callback.Responses.Scores));
+        Assert.Equal(7, Assert.Single(callback.Responses.TokenLengths));
+    }
+
+    [Fact]
+    public void RunTextScoringAsyncSingleTokenTargetsSuccess()
+    {
+        var session = CreateTestSession();
+        session.RunPrefill(Inputs("Hello World!"));
+        // The first decode step puts all of the probability on "How", and the fake executor checks that the targets don't
+        // take more decode steps.
+        var callback = new ScoringCallback();
+        var controller = session.RunTextScoringAsync(["How", "it"], callback.Callback, storeTokenLengths: true);
+        controller.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.NotNull(callback.Responses);
+        Assert.Equal([0.0f, float.NegativeInfinity], callback.Responses.Scores);
+        Assert.Equal([1, 1], callback.Responses.TokenLengths);
+    }
+
+    [Fact]
+    public void PrefillAndDecodeWithConstrainedDecodingWithInternalSampler()
+    {
+        // Fake constraint that expects "'s it".
+        var constraint = new FakeConstraint([24, 8, 66, 0], _tokenizer.VocabSize);
+        var executor = CreateFakeLlmExecutor([[2, 224], [0]], [[24], [8], [66], [246], [18], [2295], [2294]]);
+        var (_, session) = CreateEngineAndSession(executor, ConstrainedDecodingSessionConfig());
+        session.RunPrefill(Inputs("How"));
+        var callback = new StreamingCallback();
+        var taskController = session.RunDecodeAsync(callback.Callback, new DecodeConfig { Constraint = constraint });
+        taskController.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.Done, callback.TaskState);
+        Assert.Equal(["'", "s", " it"], callback.Texts);
+    }
+
+    /// <summary>Port of the test's <c>StatsFakeLlmExecutor</c>: each decode step adds a 4 ms plain step to the cumulative
+    /// executor stats.</summary>
+    private sealed class StatsFakeLlmExecutor(int vocabSize, int[][] prefillTokensSet, int[][] decodeTokensSet)
+        : FakeLlmExecutor(vocabSize, prefillTokensSet, decodeTokensSet)
+    {
+        private readonly ExecutorStats _cumulativeStats = new() { ModuleName = "LLM" };
+
+        public override int[][] Decode(ExecutorDecodeParams decodeParams)
+        {
+            var tokens = base.Decode(decodeParams);
+            _cumulativeStats.AccumulatePlainStep(TimeSpan.FromMilliseconds(4));
+            return tokens;
+        }
+
+        public override ExecutorStats? GetCumulativeExecutorStats() => _cumulativeStats.Snapshot();
+    }
+
+    [Fact]
+    public void RunDecodeReportsTheExecutorStatsOfEachTurn()
+    {
+        int[] turn2ExpectedTokens = _tokenizer.TextToTokenIds("Hello");
+        var executor = new StatsFakeLlmExecutor(_tokenizer.VocabSize, [HelloWorldTokenIds, turn2ExpectedTokens], [[224], [24], [2294], [66], [2294]]);
+        var (_, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+
+        // Turn 1: RunDecode collects the streamed responses.
+        session.RunPrefill(Inputs("Hello World!"));
+        var syncResponses = session.RunDecode();
+        Assert.NotNull(syncResponses.ExecutorStats);
+        Assert.Equal(3, syncResponses.ExecutorStats.PlainSteps);
+        Assert.Equal(TimeSpan.FromMilliseconds(12), syncResponses.ExecutorStats.PlainStepTime);
+
+        // Turn 2: only the terminal response of RunDecodeAsync has stats.
+        session.RunPrefill(Inputs("Hello"));
+        ExecutorStats? asyncTerminalStats = null;
+        var errors = new List<Exception>();
+        bool nonTerminalStats = false;
+        var controller = session.RunDecodeAsync(responses =>
+        {
+            if (!responses.Ok)
+            {
+                errors.Add(responses.Error!);
+                return;
+            }
+            if (TaskStates.IsTaskEndState(responses.Value.TaskState)) asyncTerminalStats = responses.Value.ExecutorStats;
+            else nonTerminalStats |= responses.Value.ExecutorStats is not null;
+        });
+        controller.WaitUntilDone(TimeSpan.FromSeconds(5));
+        Assert.Empty(errors);
+        Assert.False(nonTerminalStats);
+        Assert.NotNull(asyncTerminalStats);
+        Assert.Equal(2, asyncTerminalStats.PlainSteps);
+        Assert.Equal(TimeSpan.FromMilliseconds(8), asyncTerminalStats.PlainStepTime);
+    }
+
+    // ---- CloneAsync (port additions: upstream has no CloneAsync cases; SessionCloneAsyncTests runs it on a model) ----
+
+    [Fact]
+    public void CloneAsyncOfAFailedSessionFailsTheClonesTasks()
+    {
+        // The clone task depends on the session's failed prefill: it ends as DependentTaskFailed, and so do the clone's
+        // tasks.
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        executor.SetPrefillStatus(LiteRtLmException.Internal("Prefill failed"));
+        var (engine, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        var prefill = new StreamingCallback();
+        session.RunPrefillAsync(Inputs("Hello World!"), prefill.Callback);
+        var cloneTask = new StreamingCallback();
+        var clone = session.CloneAsync(cloneTask.Callback);
+        var decode = new StreamingCallback();
+        clone.RunDecodeAsync(decode.Callback);
+        engine.WaitUntilDone(Timeout);
+        AssertStatus(prefill.Status, StatusCode.Internal, "Prefill failed");
+        Assert.Null(cloneTask.Status);
+        Assert.Equal(TaskState.DependentTaskFailed, cloneTask.TaskState);
+        Assert.Equal(TaskState.DependentTaskFailed, decode.TaskState);
+    }
+
+    [Fact]
+    public void WaitUntilDoneInAFinalCallbackRunsTheQueuedTasks()
+    {
+        // Port addition: a final callback that waits for a later task (upstream's callback thread yields to the execution
+        // thread).
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (engine, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        string? decoded = null;
+        session.RunPrefillAsync(Inputs("Hello World!"), r =>
+        {
+            if (r.Ok && r.Value.TaskState == TaskState.Done) decoded = session.RunDecode().Texts[0];
+        });
+        engine.WaitUntilDone(Timeout);
+        Assert.Equal("How's it going?", decoded);
+    }
+
+    [Fact]
+    public void ACallbackExceptionIsRethrownByTheWait()
+    {
+        // Port addition: an exception thrown by a callback is not lost.
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (_, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        var controller = session.RunPrefillAsync(Inputs("Hello World!"), r =>
+        {
+            if (r.Ok && r.Value.TaskState == TaskState.Done) throw new InvalidOperationException("callback failed");
+        });
+        var e = Assert.Throws<InvalidOperationException>(() => controller.WaitUntilDone(Timeout));
+        Assert.Equal("callback failed", e.Message);
+        // The prefill itself is done.
+        Assert.Equal(8, session.CurrentStep);
+    }
+
+    [Fact]
+    public void AStreamingCallbackExceptionDoesNotFailTheDecode()
+    {
+        // Port addition: the decode goes on (upstream's callbacks cannot fail a task); the wait rethrows the exception.
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (_, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        session.RunPrefill(Inputs("Hello World!"));
+        var states = new List<TaskState>();
+        var controller = session.RunDecodeAsync(r =>
+        {
+            states.Add(r.Value.TaskState);
+            if (r.Value.Texts.Count > 0) throw new InvalidOperationException("callback failed");
+        });
+        Assert.Equal("callback failed", Assert.Throws<InvalidOperationException>(() => controller.WaitUntilDone(Timeout)).Message);
+        Assert.Equal(TaskState.Done, states[^1]);
+        // The whole reply (and the stop token) was decoded.
+        Assert.Equal(16, session.CurrentStep);
+    }
+
+    [Fact]
+    public void AStepCallbackExceptionEndsTheSynchronousDecodeAndKeepsTheSessionUsable()
+    {
+        // Port addition: RunDecode's step callback fails the call with its exception, and the session's next tasks run.
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds, [90, 547, 58, 735, 210, 466, 2294]], HowsItGoingDecodeTokens());
+        var (_, session) = CreateEngineAndSession(executor, CreateSessionConfig());
+        session.RunPrefill(Inputs("Hello World!"));
+        var e = Assert.Throws<InvalidOperationException>(() => session.RunDecode(new DecodeConfig(), _ => throw new InvalidOperationException("step failed")));
+        Assert.Equal("step failed", e.Message);
+        // The decode stopped after the step that streamed "How" (the second: the detokenizer releases "How" with "'").
+        Assert.Equal(10, session.CurrentStep);
+        session.RunPrefill(Inputs("Hello World!"));
+        Assert.Equal("s it going?", Assert.Single(session.RunDecode().Texts));
     }
 }

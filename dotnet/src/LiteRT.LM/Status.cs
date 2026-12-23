@@ -35,3 +35,55 @@ public class LiteRtLmException(StatusCode code, string message, Exception? inner
     public static LiteRtLmException Unimplemented(string message) => new(StatusCode.Unimplemented, message);
     public static LiteRtLmException OutOfRange(string message) => new(StatusCode.OutOfRange, message);
 }
+
+/// <summary>Port of <c>absl::StatusOr&lt;T&gt;</c> for callbacks, where an error cannot be thrown to the caller: either a
+/// value or the exception that stands for the failed status (usually a <see cref="LiteRtLmException"/>).</summary>
+public readonly struct StatusOr<T>
+{
+    private readonly T? _value;
+
+    public StatusOr(T value)
+    {
+        _value = value;
+        Error = null;
+    }
+
+    public StatusOr(Exception error)
+    {
+        _value = default;
+        Error = error ?? throw new ArgumentNullException(nameof(error));
+    }
+
+    /// <summary><c>ok()</c>.</summary>
+    public bool Ok => Error is null;
+
+    /// <summary>The failed status (null when <see cref="Ok"/>).</summary>
+    public Exception? Error { get; }
+
+    /// <summary><c>status().code()</c>: Ok, the code of a <see cref="LiteRtLmException"/>, or Unknown.</summary>
+    public StatusCode Code => Error switch
+    {
+        null => StatusCode.Ok,
+        LiteRtLmException e => e.Code,
+        _ => StatusCode.Unknown,
+    };
+
+    /// <summary><c>status().message()</c> ("" when <see cref="Ok"/>).</summary>
+    public string Message => Error?.Message ?? "";
+
+    /// <summary><c>value()</c>: the value, or the error rethrown.</summary>
+    public T Value
+    {
+        get
+        {
+            if (Error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(Error);
+            return _value!;
+        }
+    }
+
+    public static implicit operator StatusOr<T>(T value) => new(value);
+
+    public static implicit operator StatusOr<T>(Exception error) => new(error);
+
+    public override string ToString() => Ok ? $"OK: {_value}" : $"{Code}: {Message}";
+}

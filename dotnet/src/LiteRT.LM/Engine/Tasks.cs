@@ -111,7 +111,8 @@ internal static class Tasks
 
     /// <summary>Port of <c>Tasks::Decode</c> with the executor's internal sampler.</summary>
     /// <remarks>Like upstream's DecodeOneStep, the decode works on its own copy of <paramref name="stopTokenDetector"/>.
-    /// A cancellation during a step discards the step's output.</remarks>
+    /// A cancellation during a step discards the step's output. With a <paramref name="callback"/> (streaming), the texts go to
+    /// the callback and the result holds the end state only.</remarks>
     public static Responses Decode(LlmExecutor executor, Tokenizer.Tokenizer tokenizer, StopTokenDetector stopTokenDetector,
         int numOutputCandidates, RandomState randomState, int maxOutputTokens, Action<Responses>? callback = null, CancellationToken cancellation = default,
         DecodeConfig? decodeConfig = null, SpeculativeDecodingConfig? speculativeDecodingConfig = null, BenchmarkInfo? benchmarkInfo = null)
@@ -249,7 +250,11 @@ internal static class Tasks
                 finalTokenIds[j].AddRange(stepIds[j]);
             }
             if (callback != null && any)
-                callback(new Responses(TaskState.Processing) { Texts = [.. stepTexts.Select(t => t ?? "")], TokenIds = [.. stepIds.Select(t => t ?? [])] });
+                callback(new Responses(TaskState.Processing)
+                {
+                    // Each streamed step has a score per candidate (zero with the internal sampler).
+                    Texts = [.. stepTexts.Select(t => t ?? "")], Scores = [.. new float[numOutputCandidates]], TokenIds = [.. stepIds.Select(t => t ?? [])],
+                });
             int current = executor.CurrentStep;
             if (ShouldStop(allDone, benchmarkDecodeTokenCount, current - stepBefore, current, maxNumTokens, maxOutputTokens)) break;
         }
@@ -277,6 +282,8 @@ internal static class Tasks
             RecordExecutorBenchmarkInfo();
         }
         var state = executor.CurrentStep >= maxNumTokens ? TaskState.MaxNumTokensReached : TaskState.Done;
+        // A streaming decode has sent its texts to the callback: the result is the end state only.
+        if (callback != null) return new Responses(state);
         // With the internal sampler the scores are zero (upstream only scores external sampling).
         return new Responses(state)
         {

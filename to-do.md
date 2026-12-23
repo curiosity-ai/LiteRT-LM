@@ -227,9 +227,24 @@ add discovered work. See `CLAUDE.md` for conventions.
       candidate 0); Tasks::Score scores several multi-token targets as output candidates (was Unimplemented);
       SessionAdvanced applies the session config's suppress tokens when the decode config sets none, keeps its state
       after a prefill that doesn't fit (ForgetPrefillIfInputDoesNotFit), lends its random state to prefills, and has
-      `RewindToStep`. Not ported: the async session API cases (RunPrefillAsync / RunDecodeAsync / GenerateContentStream
-      / RunTextScoringAsync / CancelProcess / CloneAsync), the external sampler cases, the fake execution manager /
-      engine cases (timeouts, GetEnvironment)
+      `RewindToStep`. Not ported: the external sampler cases, the fake execution manager / engine cases (timeouts,
+      GetEnvironment), PrefillPreprocessedContentsExecutionManagerUnavailable (the port's sessions hold their engine)
+- [x] Async session API (`Engine/ExecutionManager.cs`, port of ThreadedExecutionManager's task graph: task states,
+      dependencies, following tasks, cancellation flags, Created / Queued / Processing / streamed / end-state callbacks,
+      DependentTaskFailed / DependentTaskCancelled / MaxNumTokensReached propagation, WaitUntilDone / WaitUntilSessionDone
+      (stall timeout) / WaitUntilAllDone, ReleaseSession): `Session.RunPrefillAsync`, `PrefillPreprocessedContents`,
+      `RunDecodeAsync`, `RunTextScoringAsync`, `GenerateContentStream` / `GenerateContent`, `CancelProcess`,
+      `WaitUntilDone`, `CloneAsync`, `TaskController` (`WaitUntilDone` / `Cancel`), `Engine.WaitUntilDone`,
+      `StatusOr<T>` callbacks, `TaskState.DependentTaskCancelled`, `Responses.ExecutorStats` (the turn's executor stats
+      from `GetCumulativeExecutorStats`). The synchronous API is the asynchronous one plus a wait, like upstream (tasks
+      run on one serial pump: a thread-pool item, or the waiting thread when the pump is idle); checkpoints keep their
+      task dependencies. Fixed on the way: Tasks::Decode returns only the end state when it streams (it returned the
+      texts too) and streams a score per candidate. Ported: the async cases of session_advanced_test.cc
+      (`SessionAdvancedTests`, cancellation without sleeps through a gated fake executor), CloneAsync cases on test_lm
+      (`SessionCloneAsyncTests`; upstream has none)
+- [ ] Conversation on the async session API (upstream's conversation.cc is callback based; the port's runs turns
+      synchronously and doesn't map DependentTaskFailed / Cancelled prefills to errors yet); executor stats in the
+      end-of-turn message
 - [ ] Ported `session_utils_test.cc` (ApplyPromptTemplates / PreprocessContents are private to `Session`;
       CalculateInputDataTokens is `SessionUtils`)
 - [x] `Conversation` core (`Conversation/`): `ConversationConfig` (prompt template, channels and data processor

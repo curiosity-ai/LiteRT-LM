@@ -28,31 +28,35 @@ public sealed class AudioSessionAdvanced : Session
         return audioSession;
     }
 
-    /// <summary>EncodeAudio: encodes a spectrogram into audio soft tokens within this session's streaming context.</summary>
-    public ExecutorAudioData EncodeAudio(TensorBuffer spectrogramTensor) => Engine.RunSerialized(() =>
+    /// <summary>Runs <paramref name="work"/> on the executor with this session loaded (serialized with the engine's
+    /// other work and holding the executor lock).</summary>
+    private T WithAudioExecutor<T>(Func<AudioLiteRtCompiledModelExecutor, T> work) => Engine.RunSerialized(() =>
     {
-        Engine.EnsureActive(this);
-        // The audio context is not cloned back here: the audio executor keeps the live state of the loaded session.
-        return Engine.AcquireAudioExecutor().Encode(spectrogramTensor);
+        lock (Engine.ExecutorLock)
+        {
+            Engine.EnsureActive(this);
+            return work(Engine.AcquireAudioExecutor());
+        }
     });
 
+    /// <summary>EncodeAudio: encodes a spectrogram into audio soft tokens within this session's streaming context.</summary>
+    // The audio context is not cloned back here: the audio executor keeps the live state of the loaded session.
+    public ExecutorAudioData EncodeAudio(TensorBuffer spectrogramTensor) => WithAudioExecutor(audio => audio.Encode(spectrogramTensor));
+
     /// <summary>EncodeAudio of a sequence of spectrograms, in order.</summary>
-    public List<ExecutorAudioData> EncodeAudio(IReadOnlyList<TensorBuffer> spectrogramTensors) => Engine.RunSerialized(() =>
+    public List<ExecutorAudioData> EncodeAudio(IReadOnlyList<TensorBuffer> spectrogramTensors) => WithAudioExecutor(audio =>
     {
-        Engine.EnsureActive(this);
         var results = new List<ExecutorAudioData>(spectrogramTensors.Count);
-        var audio = Engine.AcquireAudioExecutor();
         foreach (var tensor in spectrogramTensors) results.Add(audio.Encode(tensor));
         return results;
     });
 
     /// <summary>ResetAudio: resets the streaming audio encoder state of this session.</summary>
-    public void ResetAudio() => Engine.RunSerialized(() =>
+    public void ResetAudio() => WithAudioExecutor(audio =>
     {
-        Engine.EnsureActive(this);
         try
         {
-            Engine.AcquireAudioExecutor().Reset();
+            audio.Reset();
         }
         catch (LiteRtLmException e) when (e.Code == StatusCode.Unimplemented)
         {
@@ -62,12 +66,11 @@ public sealed class AudioSessionAdvanced : Session
 
     /// <summary>FlushAudio: encodes the audio frames the streaming encoder buffered for this session (none: 0 valid
     /// tokens).</summary>
-    public ExecutorAudioData FlushAudio() => Engine.RunSerialized(() =>
+    public ExecutorAudioData FlushAudio() => WithAudioExecutor(audio =>
     {
-        Engine.EnsureActive(this);
         try
         {
-            return Engine.AcquireAudioExecutor().Flush();
+            return audio.Flush();
         }
         catch (LiteRtLmException e) when (e.Code == StatusCode.Unimplemented)
         {

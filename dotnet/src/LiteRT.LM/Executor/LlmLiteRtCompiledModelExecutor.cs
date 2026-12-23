@@ -82,6 +82,9 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     /// cumulative <see cref="Stats"/> are kept).</summary>
     public override void ResetExecutorStats() => _statsAtReset = Stats.Snapshot();
 
+    /// <summary>Port of <c>GetCumulativeExecutorStats</c>: a copy of the statistics accumulated since creation.</summary>
+    public override ExecutorStats? GetCumulativeExecutorStats() => Stats.Snapshot();
+
     /// <summary>Called before / after each graph run with (signature, current step, buffers): upstream's
     /// pre_graph_run_callback_ / post_graph_run_callback_.</summary>
     public Action<string, int, IReadOnlyDictionary<string, TensorBuffer>>? PreGraphRunCallback { get; set; }
