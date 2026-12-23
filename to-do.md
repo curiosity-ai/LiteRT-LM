@@ -224,6 +224,8 @@ add discovered work. See `CLAUDE.md` for conventions.
       preprocessor): all upstream tests ported and passing, and 42 goldens bit-exact against a harness that compiles
       upstream's sources with kissfft 131.1.0, pffft and miniaudio 0.11.22 (`tools/golden/audio_preprocessor`).
       MP3 / Wave64 / AIFF / ADPCM decoding are not ported (no upstream test uses them)
-- [ ] Image / audio inputs in the engine (embedding the encoder outputs in
-      the prefill; no test LLM in the repository takes embeddings)
+- [ ] Image / audio inputs in the engine (embedding the encoder outputs in the prefill). Test model and engine
+      goldens: `tests/golden/multimodal` (a tiny Gemma 3n-style model with embedder, per-layer embedder, vision
+      encoder / adapter, static audio encoder / adapter and end-of-modality sections; `tools/golden/
+      make_multimodal_test_model.py`, `make_multimodal_golden.py`, layout in the README there)
 - [ ] Embedding engine
