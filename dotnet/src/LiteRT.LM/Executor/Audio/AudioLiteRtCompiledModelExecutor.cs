@@ -12,12 +12,19 @@ using LiteRT.LM.Schema;
 namespace LiteRT.LM.Executor.Audio;
 
 /// <summary>AudioExecutorSettings (CPU).</summary>
-public sealed class AudioExecutorSettings
+public sealed class AudioExecutorSettings : IExecutorSettingsBase
 {
     public Backend Backend { get; set; } = Backend.Cpu;
     public Backend AdapterBackend { get; set; } = Backend.Cpu;
     public int NumThreads { get; set; } = 4;
     public bool AudioBufferingEnabled { get; set; }
+    public ActivationDataType? ActivationDataType { get; set; }
+    public bool EnableMixedPrecision { get; set; }
+    public bool Fp16Fp32Accum { get; set; }
+    public string CacheDir { get; set; } = "";
+
+    /// <summary>A copy (upstream copies the settings by value).</summary>
+    public AudioExecutorSettings Clone() => (AudioExecutorSettings)MemberwiseClone();
 }
 
 /// <summary>AudioExecutorProperties.</summary>
@@ -47,7 +54,7 @@ public sealed class AudioStreamingContext(Dictionary<string, byte[]> stateBuffer
     };
 }
 
-public sealed class AudioLiteRtCompiledModelExecutor : IDisposable
+public sealed class AudioLiteRtCompiledModelExecutor : AudioExecutorBase
 {
     private static readonly string[] AudioInputNames = ["audio", "src_inputs", "segment_values"];
     private const string FeaturesName = "features";
@@ -414,7 +421,7 @@ public sealed class AudioLiteRtCompiledModelExecutor : IDisposable
         }
     }
 
-    public void Reset() => _encoder.Reset();
+    public override void Reset() => _encoder.Reset();
 
     // Test accessors (upstream's test fixture is a friend of the executor and reads these members).
     internal Dictionary<string, TensorBuffer> EncoderInputBuffersMap => _encoder.Inputs;
@@ -431,7 +438,7 @@ public sealed class AudioLiteRtCompiledModelExecutor : IDisposable
         set => _adapter!.Inputs[_adapter.FeaturesIndex] = value;
     }
 
-    public void Dispose()
+    public override void Dispose()
     {
         _encoder.Dispose();
         _adapter?.Dispose();
@@ -568,7 +575,7 @@ public sealed class AudioLiteRtCompiledModelExecutor : IDisposable
     }
 
     /// <summary>Encode(spectrogram, mask).</summary>
-    public ExecutorAudioData Encode(TensorBuffer spectrogram, TensorBuffer mask)
+    public override ExecutorAudioData Encode(TensorBuffer spectrogram, TensorBuffer mask)
     {
         var specDims = spectrogram.TensorType.Layout.Dimensions;
         var maskDims = mask.TensorType.Layout.Dimensions;
@@ -587,7 +594,7 @@ public sealed class AudioLiteRtCompiledModelExecutor : IDisposable
     }
 
     /// <summary>Encode(spectrogram).</summary>
-    public ExecutorAudioData Encode(TensorBuffer spectrogram)
+    public override ExecutorAudioData Encode(TensorBuffer spectrogram)
     {
         var dims = spectrogram.TensorType.Layout.Dimensions;
         if (dims.Length < 2) throw LiteRtLmException.InvalidArgument($"Spectrogram tensor must have at least 2 dimensions, but got {dims.Length}");
@@ -615,7 +622,7 @@ public sealed class AudioLiteRtCompiledModelExecutor : IDisposable
     }
 
     /// <summary>Flush: encodes the frames a streaming encoder buffered.</summary>
-    public ExecutorAudioData Flush()
+    public override ExecutorAudioData Flush()
     {
         if (_encoder.BufferedSpectrogram.Count == 0 || !_settings.AudioBufferingEnabled || !_encoder.IsStreaming) return new ExecutorAudioData();
         float[] buffered = [.. _encoder.BufferedSpectrogram];

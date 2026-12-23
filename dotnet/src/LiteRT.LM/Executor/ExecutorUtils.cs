@@ -1,8 +1,12 @@
 // Ports from runtime/executor/litert_compiled_model_executor_utils.{h,cc} and
-// llm_litert_compiled_model_cache_utils.cc: signature detection, prefill work groups, attention masks and the
-// embedding lookups of a model's resources (InitializeEmbeddingLookups).
+// llm_litert_compiled_model_cache_utils.cc: signature detection, prefill work groups, attention masks, the model
+// resources of a model file (BuildLiteRtCompiledModelResources) and the embedding lookups of a model's resources
+// (InitializeEmbeddingLookups).
 using LiteRT;
+using LiteRT.LM.Components;
 using LiteRT.LM.Components.EmbeddingLookup;
+using LiteRT.LM.Schema;
+using LiteRT.LM.Util;
 
 namespace LiteRT.LM.Executor;
 
@@ -28,6 +32,71 @@ public enum AttentionMaskType { Unspecified = 0, Causal = 1, Bidirectional = 2, 
 
 public static class ExecutorUtils
 {
+    /// <summary>Port of <c>kPrefilDecodeModelNameInTaskBundle</c>.</summary>
+    public const string PrefilDecodeModelNameInTaskBundle = "TF_LITE_PREFILL_DECODE";
+
+    /// <summary>Port of <c>BuildModelResourcesFromTaskFormat</c>.</summary>
+    private static ModelResources BuildModelResourcesFromTaskFormat(ModelAssets modelAssets)
+    {
+        // Port note: a memory-mapped asset is mapped again from its path (the assets do not own their mapping).
+        ScopedFile file = modelAssets.HasMemoryMappedFile
+            ? ScopedFile.Open(modelAssets.GetMemoryMappedFile().Path ?? throw LiteRtLmException.InvalidArgument("Cannot load a memory-mapped model without a path."))
+            : modelAssets.GetOrCreateScopedFile();
+        var resources = ModelAssetBundleResources.Create("", file);
+        if (!resources.ListFiles().Contains(PrefilDecodeModelNameInTaskBundle))
+        {
+            resources.Dispose();
+            throw LiteRtLmException.Internal($"{PrefilDecodeModelNameInTaskBundle} model file not found in task bundle.");
+        }
+        return ModelResourcesTask.Create(resources);
+    }
+
+    /// <summary>Port of <c>BuildModelResourcesFromLitertLmFormat</c>.</summary>
+    private static ModelResources BuildModelResourcesFromLitertLmFormat(ModelAssets modelAssets, bool enableFileBackedModelLoading,
+        bool enableFileBackedForAotNpu)
+    {
+        LitertLmLoader loader;
+        if (modelAssets.HasMemoryMappedFile)
+        {
+            // Sections are served from the mapping; a descriptor for the same file is attached when there is one.
+            var mapped = modelAssets.GetMemoryMappedFile();
+            string path = mapped.Path ?? throw LiteRtLmException.InvalidArgument("Cannot load a memory-mapped model without a path.");
+            ScopedFile? scopedFile = null;
+            try { scopedFile = modelAssets.GetOrCreateScopedFile(); } catch (LiteRtLmException) { }
+            loader = LitertLmLoader.Create(MemoryMappedFile.Create(path), scopedFile);
+        }
+        else
+        {
+            loader = LitertLmLoader.Create(modelAssets.GetOrCreateScopedFile());
+        }
+        // AOT NPU models carry a non-empty TF_LITE_AUX and keep the file-backed model source.
+        if (!enableFileBackedModelLoading && enableFileBackedForAotNpu)
+        {
+            try
+            {
+                var aux = loader.GetSectionLocation(new BufferKey(AnySectionDataType.TFLiteModel,
+                    Litert.Lm.Proto.LlmMetadata.Types.TfLiteModelType.TfLiteAux));
+                enableFileBackedModelLoading = aux.End > aux.Begin;
+            }
+            catch (LiteRtLmException) { }
+        }
+        return ModelResourcesLitertLm.Create(loader, enableFileBackedModelLoading);
+    }
+
+    /// <summary>Port of <c>BuildLiteRtCompiledModelResources</c>: the model resources of a .task or .litertlm file.</summary>
+    public static ModelResources BuildLiteRtCompiledModelResources(ModelAssets modelAssets, bool enableFileBackedModelLoading = false,
+        bool enableFileBackedForAotNpu = false) => FileFormatUtil.GetFileFormat(modelAssets) switch
+    {
+        FileFormat.Task => BuildModelResourcesFromTaskFormat(modelAssets),
+        FileFormat.LitertLm => BuildModelResourcesFromLitertLmFormat(modelAssets, enableFileBackedModelLoading, enableFileBackedForAotNpu),
+        _ => throw LiteRtLmException.InvalidArgument("Unsupported file format."),
+    };
+
+    /// <summary><see cref="InitializeEmbeddingLookups(LiteRT.Environment, Func{string, Model?})"/> over the models of
+    /// <paramref name="resources"/>.</summary>
+    public static (EmbeddingLookupManager? EmbeddingLookup, EmbeddingLookupManager? PerLayerEmbeddingLookup) InitializeEmbeddingLookups(
+        LiteRT.Environment env, ModelResources resources) => InitializeEmbeddingLookups(env, resources.TryGetTFLiteModel);
+
     public const string DecodeSignatureRunner = "decode";
     public const string PrefillSignatureRunner = "prefill";
 

@@ -100,3 +100,49 @@ public readonly struct StatusOr<T>
 
     public override string ToString() => Ok ? $"OK: {_value}" : $"{Code}: {Message}";
 }
+
+/// <summary>Port of the absl::Status conversions of LiteRT's <c>LITERT_ASSIGN_OR_RETURN</c> /
+/// <c>LITERT_RETURN_IF_ERROR</c> (litert/cc/litert_macros.h): an absl::Status returned through them goes to a
+/// LiteRtStatus (<c>ToLiteRtStatus</c>) and back (<c>ErrorStatusBuilder::ToAbslStatus</c>), which changes some codes
+/// (FAILED_PRECONDITION becomes INTERNAL, INTERNAL becomes UNKNOWN, CANCELLED becomes DEADLINE_EXCEEDED, ...). Callers
+/// see the converted codes, so the port converts them where upstream uses the macros.</summary>
+public static class LiteRtStatusMacros
+{
+    /// <summary>The code an absl::Status of <paramref name="code"/> has after the round trip.</summary>
+    public static StatusCode RoundTrip(StatusCode code) => code switch
+    {
+        StatusCode.Ok => StatusCode.Ok,
+        // kCancelled and kDeadlineExceeded -> kLiteRtStatusErrorTimeoutExpired -> DeadlineExceeded.
+        StatusCode.Cancelled or StatusCode.DeadlineExceeded => StatusCode.DeadlineExceeded,
+        StatusCode.InvalidArgument => StatusCode.InvalidArgument,
+        // kNotFound and kUnavailable -> kLiteRtStatusErrorNotFound.
+        StatusCode.NotFound or StatusCode.Unavailable => StatusCode.NotFound,
+        // -> kLiteRtStatusErrorRuntimeFailure -> Internal.
+        StatusCode.AlreadyExists or StatusCode.PermissionDenied or StatusCode.ResourceExhausted or StatusCode.FailedPrecondition
+            or StatusCode.Aborted or StatusCode.DataLoss or StatusCode.Unauthenticated => StatusCode.Internal,
+        StatusCode.OutOfRange => StatusCode.OutOfRange,
+        StatusCode.Unimplemented => StatusCode.Unimplemented,
+        // kInternal, kUnknown -> kLiteRtStatusErrorUnknown -> Unknown.
+        _ => StatusCode.Unknown,
+    };
+
+    /// <summary><c>LITERT_ASSIGN_OR_RETURN(auto value, f())</c>: the value, or the error with its converted code.</summary>
+    public static T Propagate<T>(Func<T> f)
+    {
+        try
+        {
+            return f();
+        }
+        catch (LiteRtLmException e) when (RoundTrip(e.Code) != e.Code)
+        {
+            throw new LiteRtLmException(RoundTrip(e.Code), e.Message, e);
+        }
+    }
+
+    /// <summary><c>LITERT_RETURN_IF_ERROR(f())</c>.</summary>
+    public static void Propagate(Action f) => Propagate<bool>(() =>
+    {
+        f();
+        return true;
+    });
+}

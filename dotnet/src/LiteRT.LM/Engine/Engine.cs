@@ -21,6 +21,7 @@ using LiteRT.LM.Executor.Audio;
 using LiteRT.LM.Executor.Vision;
 using LiteRT.LM.Schema;
 using LiteRT.LM.Tokenizer;
+using LiteRT.LM.Util;
 
 namespace LiteRT.LM.Engine;
 
@@ -71,6 +72,8 @@ public sealed class Engine : IDisposable
     private readonly VisionLiteRtCompiledModelExecutor? _visionExecutor;
     private readonly AudioLiteRtCompiledModelExecutor? _audioExecutor;
     private readonly Func<string, Model?> _getModel;
+    /// <summary>The model resources the engine was created from (owned by the engine; null for the test seams).</summary>
+    private ModelResources? _modelResources;
     /// <summary>The engine's benchmark info (init phases); each session starts with a copy. Null when benchmarking is
     /// disabled.</summary>
     private readonly BenchmarkInfo? _benchmarkInfo;
@@ -134,44 +137,55 @@ public sealed class Engine : IDisposable
         BenchmarkInfo? benchmarkInfo = settings.BenchmarkParams is { } benchmarkParams ? new BenchmarkInfo(benchmarkParams) : null;
         benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Total);
         benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.ModelAssets);
-        string path = settings.ModelPath;
-        using var header = LitertlmHeader.Read(path, new ReadHeaderOptions { Verify = true });
+        // The model resources: a format registered with ModelResourcesRegistry (e.g. Hugging Face checkpoint
+        // directories), else a .litertlm or .task file. Port note: the TFLite models of a .litertlm file are always
+        // file-backed (memory-mapped by file range), because the LiteRT port's buffer-backed models copy the buffer;
+        // upstream's buffer-backed models point into the mapped section, so both share the file's pages.
+        var modelAssets = ModelAssets.Create(settings.ModelPath);
+        ModelResources resources = ModelResourcesRegistry.Instance.CanLoad(modelAssets)
+            ? ModelResourcesRegistry.Instance.Create(modelAssets)
+            : ExecutorUtils.BuildLiteRtCompiledModelResources(modelAssets, enableFileBackedModelLoading: true);
+        try
+        {
+            return Create(settings, resources, benchmarkInfo);
+        }
+        catch
+        {
+            resources.Dispose();
+            throw;
+        }
+    }
+
+    private static Engine Create(EngineSettings settings, ModelResources resources, BenchmarkInfo? benchmarkInfo)
+    {
         benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.ModelAssets);
         benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.LlmMetadata);
-        LlmMetadata? metadata = null;
-        var mdSection = header.Sections.FirstOrDefault(s => s.DataType == AnySectionDataType.LlmMetadataProto);
-        if (mdSection != null) metadata = LlmMetadata.Parser.ParseFrom(LitertlmReader.ReadSectionBytes(path, mdSection));
+        // The engine updates its own copy of the metadata (MaybeUpdateAndValidate). Port note: a file without
+        // LlmMetadata runs with the defaults (upstream fails with NotFound).
+        LlmMetadata? metadata;
+        try
+        {
+            metadata = resources.GetLlmMetadata().Clone();
+        }
+        catch (LiteRtLmException e) when (e.Code == StatusCode.NotFound)
+        {
+            metadata = null;
+        }
         benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.LlmMetadata);
         // Port note: upstream loads the tokenizer in parallel with the executor and records its duration
         // (InitPhaseRecord); the port loads it first, on the calling thread.
         benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Tokenizer);
-        Tokenizer.Tokenizer tokenizer;
-        var sp = header.Sections.FirstOrDefault(s => s.DataType == AnySectionDataType.SpTokenizer);
-        if (sp != null) tokenizer = SentencePieceTokenizer.CreateFromBuffer(LitertlmReader.ReadSectionBytes(path, sp));
-        else if (header.Sections.FirstOrDefault(s => s.DataType == AnySectionDataType.HfTokenizerZlib) is { } hf)
-            tokenizer = HuggingFaceTokenizer.CreateFromJson(LitertlmReader.ReadHfTokenizerJson(path, hf));
-        else throw LiteRtLmException.NotFound("The model has no tokenizer.");
+        Tokenizer.Tokenizer tokenizer = resources.GetTokenizer();
         benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Tokenizer);
         if (metadata != null)
         {
             ResolveTokenStrings(metadata, tokenizer);
             Conversation.ModelTypeUtils.FillMetadataDefaults(metadata, tokenizer);
         }
-        // The prefill / decode model: the TFLite section of model type tf_lite_prefill_decode (or the only one).
-        var models = header.Sections.Where(s => s.DataType == AnySectionDataType.TFLiteModel).ToList();
-        var main = models.FirstOrDefault(s => s.Items.TryGetValue("model_type", out var t) &&
-                       string.Equals(t as string, "tf_lite_prefill_decode", StringComparison.OrdinalIgnoreCase))
-                   ?? (models.Count == 1 ? models[0] : throw LiteRtLmException.NotFound("No prefill / decode model in the file."));
-        var model = LiteRT.Model.CreateFromFile(path, (long)main.BeginOffset, (long)main.Size);
+        // The prefill / decode model (a TFLite section without model type is the prefill / decode model).
+        var model = resources.GetTFLiteModel(LlmMetadata.Types.TfLiteModelType.TfLitePrefillDecode);
         // ModelResources::GetTFLiteModel: the models of the other TFLite sections, by model type (loaded once).
-        var loaded = new Dictionary<string, Model?>(StringComparer.OrdinalIgnoreCase);
-        Model? GetModel(string modelType)
-        {
-            if (loaded.TryGetValue(modelType, out var m)) return m;
-            var section = models.FirstOrDefault(s => s.Items.TryGetValue("model_type", out var t) &&
-                string.Equals(t as string, modelType, StringComparison.OrdinalIgnoreCase));
-            return loaded[modelType] = section is null ? null : LiteRT.Model.CreateFromFile(path, (long)section.BeginOffset, (long)section.Size);
-        }
+        Func<string, Model?> GetModel = resources.TryGetTFLiteModel;
         benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Executor);
         int maxNumTokens = settings.MaxNumTokens;
         if (maxNumTokens == 0 && metadata is { MaxNumTokens: > 0 }) maxNumTokens = metadata.MaxNumTokens;
@@ -221,7 +235,7 @@ public sealed class Engine : IDisposable
         }
         benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Executor);
         benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Total);
-        return new Engine(settings, tokenizer, metadata, executor, vision, audio, GetModel, benchmarkInfo);
+        return new Engine(settings, tokenizer, metadata, executor, vision, audio, GetModel, benchmarkInfo) { _modelResources = resources };
     }
 
     /// <summary>Port of <c>ResourceManager::AcquireVisionExecutor</c>.</summary>
@@ -596,6 +610,7 @@ public sealed class Engine : IDisposable
         _executor.Dispose();
         _visionExecutor?.Dispose();
         _audioExecutor?.Dispose();
+        _modelResources?.Dispose();
     }
 }
 

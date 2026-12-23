@@ -2,7 +2,7 @@
 // EXIF orientation, resize with stb_image_resize2, rescale / normalize, and optionally patchify).
 namespace LiteRT.LM.Components.Preprocessor;
 
-public sealed class StbImagePreprocessor
+public sealed class StbImagePreprocessor : ImagePreprocessor
 {
     /// <summary>kDesiredChannels: images for patchifying encoders are decoded to RGB.</summary>
     private const int DesiredChannels = 3;
@@ -64,7 +64,7 @@ public sealed class StbImagePreprocessor
     }
 
     /// <summary>Preprocess(input_image, parameter).</summary>
-    public InputImage Preprocess(InputImage input, ImagePreprocessParameter parameter)
+    public override InputImage Preprocess(InputImage input, ImagePreprocessParameter parameter)
     {
         if (input.IsTensorBuffer) return new InputImage(input.Tensor!);
         if (parameter.DryRun) return ImagePreprocessorUtils.CreateDryRunImage(input, GetResizedImageSize(input, parameter), parameter);
