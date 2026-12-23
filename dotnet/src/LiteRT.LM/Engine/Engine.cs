@@ -625,6 +625,8 @@ public class Session
     private sealed class AdvancedTaskController(int taskId, CancellationTokenSource cancelled, ExecutionManager executionManager, Session session)
         : TaskController
     {
+        public int TaskId => taskId;
+
         public override void WaitUntilDone(TimeSpan timeout)
         {
             try
@@ -799,14 +801,50 @@ public class Session
     /// kDone, such as kDependentTaskFailed when an earlier task of the session failed.</summary>
     /// <remarks>Port note: upstream's Conversation reads that state from RunPrefillAsync's callback; the port's
     /// synchronous Conversation reads it from here.</remarks>
-    internal Responses RunPrefillAndGetFinalResponses(IReadOnlyList<InputData> contents)
+    internal Responses RunPrefillAndGetFinalResponses(IReadOnlyList<InputData> contents) =>
+        RunPrefillAndGetFinalStatus(contents, CancellationToken.None).Value;
+
+    /// <summary>RunPrefillAsync, then waits until the session is done: the prefill's last response or its error (an
+    /// error of RunPrefillAsync itself, such as an empty input, is thrown). <paramref name="cancellation"/> cancels the
+    /// prefill task (TaskState kCancelled).</summary>
+    /// <remarks>Port note: upstream's Conversation reads the prefill's end state in RunPrefillAsync's callback; the
+    /// port's synchronous Conversation reads it from here. Like a decode cancelled through RunDecode's token, a prefill
+    /// cancelled through <paramref name="cancellation"/> is then dropped from the session's task dependencies, so that
+    /// the session's next tasks run (upstream's CancelProcess leaves a session that is not meant to be reused).</remarks>
+    internal StatusOr<Responses> RunPrefillAndGetFinalStatus(IReadOnlyList<InputData> contents, CancellationToken cancellation)
     {
         StatusOr<Responses> status = new Responses(TaskState.Unknown);
-        RunPrefillAsync(contents, r => status = r);
-        // Waits on the session, whose timeout restarts on progress, rather than on the task, whose timeout is a total
-        // deadline.
-        WaitOrCancel();
-        return status.Value;
+        HashSet<int> taskIdsBeforePrefill;
+        SessionState stateBeforePrefill;
+        TaskController controller;
+        lock (_mutex)
+        {
+            taskIdsBeforePrefill = _lastTaskIds;
+            stateBeforePrefill = _state;
+            controller = RunPrefillAsync(contents, r =>
+            {
+                if (!r.Ok || TaskStates.IsTaskEndState(r.Value.TaskState)) status = r;
+            });
+        }
+        int prefillTaskId = ((AdvancedTaskController)controller).TaskId;
+        using (cancellation.Register(controller.Cancel))
+        {
+            // Waits on the session, whose timeout restarts on progress, rather than on the task, whose timeout is a total
+            // deadline.
+            WaitOrCancel();
+        }
+        if (cancellation.IsCancellationRequested && status.Ok && status.Value.TaskState == TaskState.Cancelled)
+        {
+            lock (_mutex)
+            {
+                if (_lastTaskIds.Count == 1 && _lastTaskIds.Contains(prefillTaskId))
+                {
+                    _lastTaskIds = taskIdsBeforePrefill;
+                    _state = stateBeforePrefill;
+                }
+            }
+        }
+        return status;
     }
 
     /// <summary>RunPrefill of raw texts.</summary>

@@ -3,7 +3,8 @@
 // message.
 //
 // Port note: upstream reports failures through StatusOr callbacks and stops delivering after the first error; the port
-// throws LiteRtLmException out of OnResponses, which stops the turn the same way.
+// throws LiteRtLmException out of OnResponses, which stops the turn the same way, and ignores the responses that come
+// after it (upstream's `failed` flag).
 using System.Text.Json.Nodes;
 using LiteRT.LM.Engine;
 
@@ -37,6 +38,8 @@ internal sealed class InternalCallback
     private int _activeStartSize;
     private string _activeName = "";
     private int _toolCallStreamCursor;
+    /// <summary>Set once an error ended the turn for the user: nothing is sent after it.</summary>
+    private bool _failed;
 
     public InternalCallback(ModelDataProcessor processor, DataProcessorArguments args, IReadOnlyList<Channel> customChannels,
         Action<JsonObject> userCallback, Action? cancelCallback, Action<JsonObject>? completeMessageCallback, string? openChannelName,
@@ -176,6 +179,22 @@ internal sealed class InternalCallback
     /// <summary>Handles one decode response (the callback CreateInternalCallback returns).</summary>
     public void OnResponses(Responses responses)
     {
+        // An error ends the stream for the user. Decoding goes on after a tool call fails to parse, and parsing the
+        // complete text at the end fails again, so nothing is sent after the first error.
+        if (_failed) return;
+        try
+        {
+            HandleResponses(responses);
+        }
+        catch (LiteRtLmException)
+        {
+            _failed = true;
+            throw;
+        }
+    }
+
+    private void HandleResponses(Responses responses)
+    {
         switch (responses.TaskState)
         {
             case TaskState.Cancelled:
@@ -188,7 +207,7 @@ internal sealed class InternalCallback
                 throw LiteRtLmException.Internal($"Task failed with state: {(int)responses.TaskState}");
             case TaskState.MaxNumTokensReached when _returnErrorOnMaxTokensReached:
                 _cancelCallback?.Invoke();
-                throw new LiteRtLmException(StatusCode.ResourceExhausted, "Max number of tokens reached, context window out of bounds");
+                throw LiteRT.LM.Executor.ExecutorUtils.ContextLimitReachedError("Max number of tokens reached, context window out of bounds");
         }
         if (responses.TaskState is TaskState.Done or TaskState.MaxNumTokensReached)
         {

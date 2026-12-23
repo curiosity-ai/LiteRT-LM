@@ -119,6 +119,10 @@ public static class ExecutorUtils
     /// <summary>Port of <c>ContextLimitReachedError</c> (a RESOURCE_EXHAUSTED status tagged as a context-limit error).</summary>
     public static LiteRtLmException ContextLimitReachedError(string message) => new ContextLimitReachedException(message);
 
+    /// <summary>Port of <c>IsContextLimitReachedError</c>: whether <paramref name="error"/> is a
+    /// <see cref="ContextLimitReachedError"/>.</summary>
+    public static bool IsContextLimitReachedError(Exception? error) => error is ContextLimitReachedException;
+
     /// <summary>Port of <c>GetOptimizedPrefillWorkGroups</c>: how to split a prefill over the available signatures.</summary>
     public static List<(string Signature, int Length)> GetOptimizedPrefillWorkGroups(SortedDictionary<int, string> prefillRunnerSet,
         int inputLength, int? maxPrefillSequenceLength, bool useGreedyChunking)

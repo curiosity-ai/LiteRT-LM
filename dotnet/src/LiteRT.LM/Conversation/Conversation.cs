@@ -1,6 +1,7 @@
 // Port of runtime/conversation/conversation.{h,cc}: ConversationConfig (CreateInternal), OptionalArgs and Conversation
 // (Create, SendMessage / SendMessageAsync, the single-turn and full-history prompt rendering, channel-content
-// filtering from the KV cache, RenderMessageIntoString, RenderPrefaceIntoString, CountTokens).
+// filtering from the KV cache, RenderMessageIntoString, RenderPrefaceIntoString, CountTokens, RunTextScoring,
+// WaitUntilDone, AccessHistory).
 //
 // Port notes:
 // - The engine runs one session at a time on the calling thread, so SendMessageAsync's prefill / decode tasks run
@@ -59,6 +60,12 @@ public sealed class ConversationConfig
     public bool StreamToolCalls { get; set; }
     public string StreamToolCallsChannelName { get; set; } = "tool_call";
     public bool? EnableRewinding { get; set; }
+    /// <summary>Whether a failed refill of the KV cache after channel content filtering fails the turn (its error
+    /// replaces the end-of-turn message). By default the refill's failure is only logged, like upstream's detached
+    /// refill.</summary>
+    /// <remarks>Port note: the port's turns run synchronously, so the end-of-turn message always follows the refill;
+    /// this only decides whether the refill's error reaches the caller.</remarks>
+    public bool WaitForChannelContentRefill { get; set; }
     /// <summary>Whether to enable constrained decoding: the model data processor's tool call constraints (LLGuidance)
     /// for the tools in the preface.</summary>
     public bool EnableConstrainedDecoding { get; set; }
@@ -188,6 +195,61 @@ public sealed class Conversation
 
     /// <summary>The session the conversation runs on.</summary>
     public Session Session => _session;
+
+    /// <summary>Port of <c>AccessHistory</c>: runs <paramref name="visitor"/> on the history without copying it.</summary>
+    public void AccessHistory(Action<IReadOnlyList<JsonObject>> visitor) => visitor(_history);
+
+    /// <summary>Port of <c>WaitUntilDone</c>: waits for the session's pending tasks.</summary>
+    public void WaitUntilDone() => _session.WaitUntilDone();
+
+    /// <summary>Port of <c>RunTextScoring</c>: scores <paramref name="targetText"/> after the conversation so far, on a
+    /// clone of the session (the history and the context stay as they are). The texts are scored raw, without prompt
+    /// templates.</summary>
+    public Responses RunTextScoring(IReadOnlyList<string> targetText, OptionalArgs? args = null)
+    {
+        var clonedSession = _session.Clone();
+        try
+        {
+            return clonedSession.RunTextScoring(targetText, storeTokenLengths: true);
+        }
+        finally
+        {
+            clonedSession.Close();
+        }
+    }
+
+    /// <summary>Port of <c>RunTextScoringAsync</c>: <see cref="RunTextScoring"/> on a clone of the session, queued
+    /// after the session's tasks; <paramref name="callback"/> receives the scoring task's states and result. The task is
+    /// cancelled by <see cref="CancelGroup"/> with the task group id of <paramref name="args"/>.</summary>
+    /// <remarks>Port note: like upstream, whose cloned session is destroyed when the call returns (~SessionAdvanced
+    /// waits for its tasks), the clone is closed before returning, so the call returns once the scoring is done.</remarks>
+    public void RunTextScoringAsync(IReadOnlyList<string> targetText, Action<StatusOr<Responses>> callback, OptionalArgs? args = null)
+    {
+        var clonedSession = _session.CloneAsync(null);
+        try
+        {
+            var controller = clonedSession.RunTextScoringAsync(targetText, callback, storeTokenLengths: true);
+            using var registration = args?.TaskGroupId is { } group ? GroupToken(group).Register(controller.Cancel) : default;
+            clonedSession.WaitUntilDone();
+        }
+        finally
+        {
+            clonedSession.Close();
+        }
+    }
+
+    private CancellationToken GroupToken(string group)
+    {
+        lock (_groups)
+        {
+            if (!_groups.TryGetValue(group, out var g)) _groups[group] = g = new CancellationTokenSource();
+            return g.Token;
+        }
+    }
+
+    /// <summary>Test seam: sees the decode config of each turn before its decode (upstream's tests check it on their
+    /// MockSession's RunDecodeAsync).</summary>
+    internal Action<DecodeConfig>? OnDecodeConfigForTesting { get; set; }
 
     private IReadOnlyList<Channel> Channels => _config.ResolvedChannels;
 
@@ -442,12 +504,7 @@ public sealed class Conversation
     private CancellationTokenSource Link(CancellationToken cancellation, string? group)
     {
         if (group is null) return CancellationTokenSource.CreateLinkedTokenSource(cancellation, _cancelAll.Token);
-        CancellationTokenSource g;
-        lock (_groups)
-        {
-            if (!_groups.TryGetValue(group, out g!)) _groups[group] = g = new CancellationTokenSource();
-        }
-        return CancellationTokenSource.CreateLinkedTokenSource(cancellation, _cancelAll.Token, g.Token);
+        return CancellationTokenSource.CreateLinkedTokenSource(cancellation, _cancelAll.Token, GroupToken(group));
     }
 
     /// <summary>CancelGroup: cancels the queued and running messages sent with <paramref name="taskGroupId"/>; later
@@ -549,19 +606,7 @@ public sealed class Conversation
 
         if (isAppending)
         {
-            if (sessionInputs.Count > 0)
-            {
-                try
-                {
-                    Prefill(sessionInputs, PrefillKind.AppendedTurn);
-                }
-                catch (LiteRtLmException e) when (e.Code == StatusCode.ResourceExhausted || e.Code == StatusCode.Cancelled ||
-                                                  LiteRtLmException.IsDependentTaskFailedError(e))
-                {
-                    RemoveTurnFromHistory();
-                    throw;
-                }
-            }
+            if (sessionInputs.Count > 0) PrefillAppendedTurn(sessionInputs, cancellation, RemoveTurnFromHistory);
             callback(EndOfTurn.CreateEndOfTurnMessage(FinishReason.Appended, executorStats: null));
             return;
         }
@@ -580,7 +625,7 @@ public sealed class Conversation
                 return;
             }
             var refill = RewindAndGetInputDataVector(args);
-            if (refill.Count > 0) Prefill(refill, PrefillKind.Refill);
+            if (refill.Count > 0) Refill(refill);
         }
 
         var internalCallback = new InternalCallback(_processor, processorArgs, Channels, callback, RemoveTurnFromHistory, CompleteMessage,
@@ -594,19 +639,7 @@ public sealed class Conversation
         }
         if (sessionInputs.Count > 0)
         {
-            try
-            {
-                Prefill(sessionInputs, PrefillKind.Turn);
-            }
-            catch (LiteRtLmException e) when (e is LiteRT.LM.Executor.ContextLimitReachedException || e.Code == StatusCode.Cancelled ||
-                                              LiteRtLmException.IsDependentTaskFailedError(e))
-            {
-                // IsContextWindowFull and kDependentTaskFailed: the input was not prefilled, so it is not part of the
-                // conversation; a cancelled prefill removes it through the internal callback's cancel callback. Other
-                // prefill errors leave the message in the history, like upstream.
-                RemoveTurnFromHistory();
-                throw;
-            }
+            PrefillTurn(sessionInputs, cancellation, RemoveTurnFromHistory, internalCallback);
             if (_config.ResolvedFilterChannelContentFromKvCache && Channels.Count > 0 && openChannelName is null)
             {
                 SaveCheckpoint();
@@ -614,6 +647,7 @@ public sealed class Conversation
                 _checkpointAfterUserPrefill = true;
             }
         }
+        OnDecodeConfigForTesting?.Invoke(decodeConfig);
         Responses final;
         try
         {
@@ -741,40 +775,134 @@ public sealed class Conversation
         return decodeConfig;
     }
 
-    /// <summary>The session's prefill; a prefill that follows a decode that filled the context is not run and reports
-    /// the context window as full (IsContextWindowFull / ContextWindowFullError).</summary>
-    /// <remarks>A prefill that ends in another state than kDone fails like upstream's RunPrefillAsync callbacks in
-    /// SendMessageAsync: a turn (the internal callback) fails with Cancelled for kCancelled / kDependentTaskCancelled
-    /// and with DependentTaskFailedError for kDependentTaskFailed; an appended turn with "Prefill failed with task
-    /// state: …"; a refill of the KV cache as GetRefillTerminalStatus does. The callers remove the turn from the history
-    /// where upstream does.</remarks>
-    private void Prefill(List<InputData> inputs, PrefillKind kind)
+    /// <summary>Port of <c>IsEmptyInputError</c>.</summary>
+    private static bool IsEmptyInputError(Exception? error) =>
+        error is LiteRtLmException { Code: StatusCode.InvalidArgument } e && e.Message.Contains("Input is empty", StringComparison.Ordinal);
+
+    /// <summary>Port of <c>IsContextWindowFull</c>: whether a prefill did not run because its input does not fit in the
+    /// context window, or because the window was already full (the prefill then inherits the kMaxNumTokensReached end
+    /// state of the decode that filled it).</summary>
+    private static bool IsContextWindowFull(StatusOr<Responses> responses) =>
+        responses.Ok ? responses.Value.TaskState == TaskState.MaxNumTokensReached : LiteRT.LM.Executor.ExecutorUtils.IsContextLimitReachedError(responses.Error);
+
+    /// <summary>Port of <c>ContextWindowFullError</c>.</summary>
+    private static Exception ContextWindowFullError(StatusOr<Responses> responses) =>
+        responses.Ok ? LiteRT.LM.Executor.ExecutorUtils.ContextLimitReachedError("Max number of tokens reached, the context window is full.") : responses.Error!;
+
+    private static void Throw(Exception e) => System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e);
+
+    /// <summary>The prefill of a turn, as upstream's RunPrefillAsync callback in SendMessageAsync handles it: a prefill
+    /// whose input does not fit (or that follows a full context) fails with the context-limit error and removes the
+    /// turn; another error fails the turn and leaves the message in the history (a cancellation removes it, through the
+    /// internal callback's cancel callback); an end state other than kDone goes to the internal callback (kDependentTaskFailed
+    /// removes the turn first).</summary>
+    private void PrefillTurn(List<InputData> inputs, CancellationToken cancellation, Action removeTurnFromHistory, InternalCallback internalCallback)
     {
-        var final = _session.RunPrefillAndGetFinalResponses(inputs);
-        if (_session.MaxNumTokensReached)
-            throw LiteRT.LM.Executor.ExecutorUtils.ContextLimitReachedError("Max number of tokens reached, the context window is full.");
-        var state = final.TaskState;
-        if (state == TaskState.Done || !TaskStates.IsTaskEndState(state)) return;
-        bool cancelled = state is TaskState.Cancelled or TaskState.DependentTaskCancelled;
-        switch (kind)
+        StatusOr<Responses> responses;
+        try
         {
-            case PrefillKind.Turn:
-                if (cancelled) throw new LiteRtLmException(StatusCode.Cancelled, "Task cancelled");
-                if (state == TaskState.DependentTaskFailed)
-                    throw LiteRtLmException.DependentTaskFailedError($"Task failed with state: {(int)state}");
-                throw LiteRtLmException.Internal($"Task failed with state: {(int)state}");
-            case PrefillKind.AppendedTurn:
-                if (cancelled) throw new LiteRtLmException(StatusCode.Cancelled, "Task cancelled");
-                if (state == TaskState.DependentTaskFailed)
-                    throw LiteRtLmException.DependentTaskFailedError($"Prefill failed with task state: {state}");
-                throw LiteRtLmException.Internal($"Prefill failed with task state: {state}");
-            default:
-                if (cancelled) throw new LiteRtLmException(StatusCode.Cancelled, "KV-cache refill cancelled");
-                throw LiteRtLmException.Internal($"KV-cache refill failed with task state: {state}");
+            responses = _session.RunPrefillAndGetFinalStatus(inputs, cancellation);
+        }
+        catch (LiteRtLmException e) when (IsEmptyInputError(e))
+        {
+            // Prefill was skipped due to empty input: the decode starts.
+            return;
+        }
+        if (IsContextWindowFull(responses))
+        {
+            // The input was not prefilled, so it is not part of the conversation.
+            removeTurnFromHistory();
+            Throw(ContextWindowFullError(responses));
+        }
+        if (!responses.Ok)
+        {
+            if (IsEmptyInputError(responses.Error)) return;
+            if (responses.Code == StatusCode.Cancelled) removeTurnFromHistory();
+            Throw(responses.Error!);
+        }
+        var state = responses.Value.TaskState;
+        if (TaskStates.IsTaskEndState(state) && state != TaskState.Done)
+        {
+            if (state == TaskState.DependentTaskFailed) removeTurnFromHistory();
+            internalCallback.OnResponses(responses.Value);
         }
     }
 
-    private enum PrefillKind { Turn, AppendedTurn, Refill }
+    /// <summary>The prefill of an appended message, as upstream's RunPrefillAsync callback for appended messages
+    /// handles it.</summary>
+    private void PrefillAppendedTurn(List<InputData> inputs, CancellationToken cancellation, Action removeTurnFromHistory)
+    {
+        StatusOr<Responses> responses;
+        try
+        {
+            responses = _session.RunPrefillAndGetFinalStatus(inputs, cancellation);
+        }
+        catch (LiteRtLmException e) when (IsEmptyInputError(e))
+        {
+            return;
+        }
+        if (IsContextWindowFull(responses))
+        {
+            // The input was not prefilled, so it is not part of the conversation.
+            removeTurnFromHistory();
+            Throw(ContextWindowFullError(responses));
+        }
+        if (!responses.Ok)
+        {
+            if (IsEmptyInputError(responses.Error)) return;
+            if (responses.Code == StatusCode.Cancelled) removeTurnFromHistory();
+            Throw(responses.Error!);
+        }
+        var state = responses.Value.TaskState;
+        switch (state)
+        {
+            case TaskState.Done:
+                return;
+            case TaskState.Cancelled or TaskState.DependentTaskCancelled:
+                removeTurnFromHistory();
+                throw new LiteRtLmException(StatusCode.Cancelled, "Task cancelled");
+            case TaskState.DependentTaskFailed:
+                removeTurnFromHistory();
+                throw LiteRtLmException.DependentTaskFailedError($"Prefill failed with task state: {state}");
+            default:
+                if (TaskStates.IsTaskEndState(state)) throw LiteRtLmException.Internal($"Prefill failed with task state: {state}");
+                return;
+        }
+    }
+
+    /// <summary>Port of <c>GetRefillTerminalStatus</c>: null when the refill is done (or its input was empty), else its
+    /// error or cancellation.</summary>
+    private static Exception? GetRefillTerminalStatus(StatusOr<Responses> responses)
+    {
+        if (IsContextWindowFull(responses)) return ContextWindowFullError(responses);
+        if (!responses.Ok) return IsEmptyInputError(responses.Error) ? null : responses.Error;
+        var state = responses.Value.TaskState;
+        if (!TaskStates.IsTaskEndState(state) || state == TaskState.Done) return null;
+        if (state is TaskState.Cancelled or TaskState.DependentTaskCancelled)
+            return new LiteRtLmException(StatusCode.Cancelled, "KV-cache refill cancelled");
+        return LiteRtLmException.Internal($"KV-cache refill failed with task state: {state}");
+    }
+
+    /// <summary>The refill of the KV cache with the reply without its channel content (the complete message callback's
+    /// RunPrefillAsync). It is not part of the message's task group. An error that prevents it from being queued fails
+    /// the turn (no end-of-turn message); a refill that fails is logged, and fails the turn only with
+    /// <see cref="ConversationConfig.WaitForChannelContentRefill"/>.</summary>
+    private void Refill(List<InputData> inputs)
+    {
+        StatusOr<Responses> responses;
+        try
+        {
+            responses = _session.RunPrefillAndGetFinalStatus(inputs, CancellationToken.None);
+        }
+        catch (LiteRtLmException e) when (IsEmptyInputError(e))
+        {
+            return;
+        }
+        var status = GetRefillTerminalStatus(responses);
+        if (status is null) return;
+        System.Diagnostics.Trace.TraceWarning($"KV-cache refill after channel filtering failed: {status.Message}");
+        if (_config.WaitForChannelContentRefill) Throw(status);
+    }
 
     private void SaveCheckpoint()
     {

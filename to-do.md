@@ -264,7 +264,11 @@ add discovered work. See `CLAUDE.md` for conventions.
       `SpeculativeGoldenTests` now compares the end-of-turn message's stats, like the golden. Not ported: the C API's
       `litert_lm_stream_chunk_get_executor_stats_json` (no C API in the port); vision / audio / embedding executors'
       `latency_stats_` (the port's executors record none yet)
-- [ ] Port the rest of `internal_callback_util_test.cc` (only the end-of-turn cases are in `InternalCallbackTests`)
+- [x] Ported `internal_callback_util_test.cc` (`InternalCallbackTests`, all cases but OnError: the port's sessions throw
+      their errors to the conversation, which removes a cancelled turn itself). Fixed on the way: nothing is sent after
+      the first error (upstream's `failed` flag: later responses were still streamed); a turn cut off with
+      `return_error_on_max_tokens_reached` failed with a plain ResourceExhausted instead of `ContextLimitReachedError`
+      (`ExecutorUtils.IsContextLimitReachedError` added)
 - [x] Ported `session_utils_test.cc` (`SessionUtilsTests`): `MaybeGetBosString`, `StringToProcessedInputText`,
       `ApplyPromptTemplates`, `PreprocessContents` moved from `Session` into `SessionUtils` (`Engine/SessionUtils.cs`,
       like upstream's free functions), `CalculateInputDataTokens` with an overload over the engine's getters for the
@@ -317,7 +321,22 @@ add discovered work. See `CLAUDE.md` for conventions.
   `num_decode_tokens` fixed-length decodes, executor stats and max tokens, vision / audio executor marks,
   `Conversation.GetBenchmarkInfo` with the "Init Conversation" phase and the benchmark special cases (no channel
   filtering, closing prefill of an appended turn as token ids). Not ported: profile summaries (no executor profiler)
-- [ ] Conversation leftovers: `conversation_test.cc` port (its end-of-turn cases are in `SessionAdvancedTests`)
+- [x] Ported `conversation_test.cc` (`ConversationTests`; its end-of-turn and dependent-task cases are in
+      `SessionAdvancedTests`, its benchmark cases in `BenchmarkInfoTests`). Upstream's MockSession cases run on an engine
+      over `ScriptedLlmExecutor` (records the prefilled tokens, decodes scripted replies), its test_lm cases on test_lm
+      (same replies as upstream); decode configs are checked through `Conversation.OnDecodeConfigForTesting`. Added on the
+      way: `Conversation.WaitUntilDone`, `AccessHistory`, `RunTextScoring` / `RunTextScoringAsync` (on a clone of the
+      session), `ConversationConfig.WaitForChannelContentRefill`. Fixed: the prefills of a turn follow upstream's
+      RunPrefillAsync callbacks (`IsContextWindowFull`, `IgnoreEmptyInputError`, end states through the internal
+      callback); `CancelProcess` / `CancelGroup` now cancel a running prefill (an appended message was prefilled and
+      kept), the cancelled prefill is dropped from the session's task dependencies like a token-cancelled decode
+      (`Session.RunPrefillAndGetFinalStatus`); a failed KV-cache refill after channel filtering is only logged unless
+      `WaitForChannelContentRefill` (it failed the turn), like upstream's detached refill. Not ported: array messages
+      (the port's messages are JsonObjects), the image cases (no vision executor on the fake engine), the cases that
+      need a session whose WaitUntilDone fails / times out or `~Conversation`, CancelGroupWithRunTextScoringAsync (the
+      scoring is done when RunTextScoringAsync returns, as upstream's clone destructor waits), refills whose
+      RunPrefillAsync itself fails, the Gemma3Async / Gemma4Async duplicates of the sync append cases, GPU Artisan
+- [ ] Conversation: `~Conversation` / a Close (upstream's destructor waits for, or cancels, the session's tasks)
 - [x] Benchmark (`tools/benchmark/benchmark.cs`, measured like upstream's `litert_lm.Benchmark`): on fake_gemma4
   with 4 threads (upstream's CPU default), runs interleaved with upstream's engine on this shared 4-core machine give
   prefill 14-18k vs 15-19k tok/s (96 tokens) and decode 606-696 vs 616-651 tok/s: on par within the noise. Decode
@@ -545,8 +564,8 @@ Stage 3 — integration (done):
   invalid UTF-8 pieces come through `ITokenBytesVocabulary` (the port's `GetTokens` returns .NET strings); tool
   descriptions are System.Text.Json nodes (nlohmann's `contains` / auto-vivification emulated)
 - [ ] Not ported: litert_logit_mask_runner (accelerator graphs; the host path applies masks like upstream on CPU),
-      constraint_provider_factory_noop_test / llg_constraint_provider_noop (builds without llguidance), the mock-engine
-      cases of conversation_test.cc (SendMessageWithConstraint / ToolChoice: covered by the engine goldens)
+      constraint_provider_factory_noop_test / llg_constraint_provider_noop (builds without llguidance). (The constraint
+      cases of conversation_test.cc are now ported in `ConversationTests`.)
 - [x] Also ported (`DecodingConstraintUnitTests.cs`): suppress_tokens_{config,constraint}_test,
       no_repeat_ngram_{config,constraint}_test (without the hash-collision cases: the port keys prefixes by their
       tokens), repetition_penalty_{config,constraint}_test (float logits; the masks have no tflite::half path); a
