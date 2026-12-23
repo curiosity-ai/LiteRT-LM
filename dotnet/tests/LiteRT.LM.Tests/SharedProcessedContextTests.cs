@@ -116,7 +116,7 @@ public sealed class SharedProcessedContextTests
             var executor = Acquire(session);
             for (int step = 0; step < numSteps; step++)
             {
-                var output = executor.Decode(null, null, null);
+                var output = executor.Decode(new ExecutorDecodeParams());
                 Assert.Equal(NextToken(session.Context), Assert.Single(Assert.Single(output)));
                 session.Context.Add(output[0][0]);
             }
@@ -135,9 +135,9 @@ public sealed class SharedProcessedContextTests
             session.Context.Clear();
         }
 
-        public LlmLiteRtCompiledModelExecutor.SavedContext SaveContext(TestSession session) => Acquire(session).SaveContext();
+        public ExecutorProcessedContext SaveContext(TestSession session) => Acquire(session).SaveContext();
 
-        public void RestoreContext(TestSession session, LlmLiteRtCompiledModelExecutor.SavedContext saved, List<int> savedTokens)
+        public void RestoreContext(TestSession session, ExecutorProcessedContext saved, List<int> savedTokens)
         {
             Acquire(session).RestoreContext(saved);
             session.Context = [.. savedTokens];

@@ -1,0 +1,151 @@
+// Port of runtime/executor/llm_executor_base.h (LlmExecutorBase, CheckSupportsDraftVerification) and of the executor
+// call parameters of runtime/executor/llm_executor_io_types.h (ExecutorPrefillParams, ExecutorDecodeParams,
+// LlmExecutorProperties).
+//
+// Port note: absl::Status results become exceptions; the virtual methods that upstream implements as
+// UnimplementedError("<method> not implemented for backend: <name>") throw that error. The executor's contexts are
+// opaque ExecutorProcessedContext objects (upstream's ProcessedContext): the processed context that SaveContext
+// returns, and the one that context handlers share (CloneContext / RestoreContext(LlmContext), split into a processed
+// context, a runtime config and a runtime state as the port's resource management keeps them). Not ported: LoRA,
+// FillVisionEmbeddings, SetRunOptions, profiling and the cumulative stats (the compiled model executor exposes them
+// itself).
+using LiteRT.LM.Components;
+using LiteRT.LM.Components.ConstrainedDecoding;
+
+namespace LiteRT.LM.Executor;
+
+/// <summary>Port of <c>LlmExecutorProperties</c>.</summary>
+public sealed record LlmExecutorProperties
+{
+    /// <summary>Whether <see cref="LlmExecutor.VerifyDraft"/> can verify a caller's draft.</summary>
+    public bool SupportsDraftVerification { get; init; }
+}
+
+/// <summary>Port of <c>ExecutorPrefillParams</c>.</summary>
+public sealed class ExecutorPrefillParams
+{
+    /// <summary>Whether the prefill must complete before the call returns (GetWaitForCompletion).</summary>
+    public bool WaitForCompletion { get; set; }
+    /// <summary>The session's random state (GetRandomState).</summary>
+    public RandomState? RandomState { get; set; }
+}
+
+/// <summary>Port of <c>ExecutorDecodeParams</c>.</summary>
+public sealed class ExecutorDecodeParams
+{
+    /// <summary>The constrained decoder whose masks the step applies (GetConstrainedDecoder); null for none.</summary>
+    public ConstrainedDecoder? ConstrainedDecoder { get; set; }
+    /// <summary>The session's random state, which sampling draws from (GetRandomState).</summary>
+    public RandomState? RandomState { get; set; }
+    /// <summary>The step's speculative decoding config (GetSpeculativeDecodingConfig).</summary>
+    public SpeculativeDecodingConfig SpeculativeDecodingConfig { get; set; } = new();
+    /// <summary>The cancellation of the decode (GetCancelled; upstream's std::atomic&lt;bool&gt;*).</summary>
+    public CancellationToken Cancelled { get; set; }
+    /// <summary>The most tokens the step may emit (GetMaxNumTokensToEmit); null when unbounded.</summary>
+    public int? MaxNumTokensToEmit { get; set; }
+}
+
+/// <summary>An executor's processed context (upstream's opaque <c>ProcessedContext</c>), owned by the caller between
+/// <see cref="LlmExecutor.SaveContext"/> / <see cref="LlmExecutor.CloneProcessedContext"/> and the restore.</summary>
+public abstract class ExecutorProcessedContext;
+
+/// <summary>Port of <c>LlmExecutorBase</c> (<c>LlmExecutor</c>): the interface of the LLM executors that the tasks,
+/// sessions and resource management drive.</summary>
+public abstract class LlmExecutor : IDisposable
+{
+    /// <summary>Port of <c>ExecutorBackendName</c>.</summary>
+    public abstract string ExecutorBackendName { get; }
+
+    private LiteRtLmException NotImplemented(string method) =>
+        LiteRtLmException.Unimplemented($"{method} not implemented for backend: {ExecutorBackendName}");
+
+    /// <summary>Port of <c>Prefill(inputs)</c>.</summary>
+    public abstract void Prefill(ExecutorInputs inputs);
+
+    /// <summary>Port of <c>Prefill(inputs, prefill_params)</c>.</summary>
+    public virtual void Prefill(ExecutorInputs inputs, ExecutorPrefillParams prefillParams) => Prefill(inputs);
+
+    /// <summary>Port of <c>Decode(decode_params)</c>: decodes one step and samples with the executor's sampler;
+    /// returns the tokens per output candidate (several after a speculative round).</summary>
+    public abstract int[][] Decode(ExecutorDecodeParams decodeParams);
+
+    /// <summary>Port of <c>DecodeLogits(inputs)</c>: decodes the inputs' token ids and returns the logits
+    /// ([batch, 1, vocab]).</summary>
+    public abstract TensorBuffer DecodeLogits(ExecutorInputs inputs);
+
+    /// <summary>Port of <c>GetLlmExecutorProperties</c>.</summary>
+    public virtual LlmExecutorProperties GetLlmExecutorProperties() => new();
+
+    /// <summary>Whether the executor can verify a caller's draft (GetLlmExecutorProperties().supports_draft_verification).</summary>
+    public bool SupportsDraftVerification => GetLlmExecutorProperties().SupportsDraftVerification;
+
+    /// <summary>Port of <c>VerifyDraft</c>: verifies <paramref name="draftTokenIds"/> after the pending token.</summary>
+    public virtual DraftVerificationResult VerifyDraft(ReadOnlySpan<int> draftTokenIds, ExecutorDecodeParams decodeParams) =>
+        throw NotImplemented("VerifyDraft");
+
+    /// <summary>Port of <c>GetVocabSize</c>.</summary>
+    public virtual int VocabSize => throw NotImplemented("GetVocabSize");
+
+    /// <summary>Port of <c>GetCurrentStep</c>.</summary>
+    public virtual int CurrentStep => throw NotImplemented("GetCurrentStep");
+
+    /// <summary>Port of <c>SetCurrentStep</c>.</summary>
+    public virtual void SetCurrentStep(int newStep) => throw NotImplemented("SetCurrentStep");
+
+    /// <summary>Port of <c>GetExecutorSettings</c> / <c>GetMutableExecutorSettings</c>: the executor's settings (the
+    /// instance itself).</summary>
+    public virtual LlmExecutorSettings Settings => throw NotImplemented("GetExecutorSettings");
+
+    /// <summary>Port of <c>UpdateExecutorSettings</c>.</summary>
+    public virtual void UpdateExecutorSettings(LlmExecutorSettings executorSettings) { }
+
+    /// <summary>Port of <c>GetRuntimeConfig</c>: a copy.</summary>
+    public virtual RuntimeConfig GetRuntimeConfig() => throw NotImplemented("GetRuntimeConfig");
+
+    /// <summary>Port of <c>UpdateRuntimeConfig</c>.</summary>
+    public virtual void UpdateRuntimeConfig(RuntimeConfig runtimeConfig) => throw NotImplemented("UpdateRuntimeConfig");
+
+    /// <summary>Port of <c>GetRuntimeState</c>: a copy.</summary>
+    public virtual RuntimeState GetRuntimeState() => throw NotImplemented("GetRuntimeState");
+
+    /// <summary>Port of <c>UpdateRuntimeState</c>.</summary>
+    public virtual void UpdateRuntimeState(RuntimeState runtimeState) => throw NotImplemented("UpdateRuntimeState");
+
+    /// <summary>Port of <c>GetProcessedTokens</c>.</summary>
+    public virtual ProcessedTokens ProcessedTokens => throw NotImplemented("processed_tokens");
+
+    /// <summary>Port of <c>Reset</c>.</summary>
+    public virtual void Reset() => throw NotImplemented("Reset");
+
+    /// <summary>The processed context of <c>CreateNewContext</c>: a fresh one.</summary>
+    public virtual ExecutorProcessedContext CreateNewProcessedContext() => throw NotImplemented("CreateNewContext");
+
+    /// <summary>The processed context of <c>CloneContext</c>: a copy of the executor's.</summary>
+    public virtual ExecutorProcessedContext CloneProcessedContext() => throw NotImplemented("GetContext");
+
+    /// <summary>Port of <c>RestoreContext(LlmContext)</c> for an LlmContext made of a processed context (null: a fresh
+    /// one), a runtime config and a runtime state.</summary>
+    public virtual void RestoreContext(ExecutorProcessedContext? processedContext, RuntimeConfig runtimeConfig, RuntimeState runtimeState) =>
+        throw NotImplemented("RestoreContext");
+
+    /// <summary>Port of <c>SaveContext</c>.</summary>
+    public virtual ExecutorProcessedContext SaveContext() => throw NotImplemented("SaveContext");
+
+    /// <summary>Port of <c>RestoreContext(ProcessedContext)</c>.</summary>
+    public virtual void RestoreContext(ExecutorProcessedContext processedContext) => throw NotImplemented("RestoreContext");
+
+    /// <summary>Port of <c>GetExecutorStats</c>: null when the executor reports none.</summary>
+    public virtual ExecutorStats? GetExecutorStats() => null;
+
+    /// <summary>Port of <c>ResetExecutorStats</c>.</summary>
+    public virtual void ResetExecutorStats() { }
+
+    public virtual void Dispose() => GC.SuppressFinalize(this);
+
+    /// <summary>Port of <c>CheckSupportsDraftVerification</c>.</summary>
+    public static void CheckSupportsDraftVerification(LlmExecutor executor)
+    {
+        if (!executor.GetLlmExecutorProperties().SupportsDraftVerification)
+            throw LiteRtLmException.FailedPrecondition($"Draft verification is not supported by backend: {executor.ExecutorBackendName}");
+    }
+}

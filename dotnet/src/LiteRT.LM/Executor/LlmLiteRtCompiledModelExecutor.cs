@@ -27,7 +27,7 @@ namespace LiteRT.LM.Executor;
 
 /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic</c> and (<see cref="CreateDynamic"/>)
 /// <c>LlmLiteRtCompiledModelExecutorDynamic</c>.</summary>
-public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
+public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
 {
     private readonly LlmExecutorSettings _settings;
     private readonly Model _model;
@@ -72,7 +72,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
 
     /// <summary>Port of <c>GetExecutorStats</c>: the statistics accumulated since creation or the last
     /// <see cref="ResetExecutorStats"/>; null when there are none.</summary>
-    public ExecutorStats? GetExecutorStats()
+    public override ExecutorStats? GetExecutorStats()
     {
         var stats = ExecutorStats.Subtract(Stats, _statsAtReset);
         return stats.IsEmpty ? null : stats;
@@ -80,7 +80,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
 
     /// <summary>Port of <c>ResetExecutorStats</c>: restarts <see cref="GetExecutorStats"/> from empty statistics (the
     /// cumulative <see cref="Stats"/> are kept).</summary>
-    public void ResetExecutorStats() => _statsAtReset = Stats.Snapshot();
+    public override void ResetExecutorStats() => _statsAtReset = Stats.Snapshot();
 
     /// <summary>Called before / after each graph run with (signature, current step, buffers): upstream's
     /// pre_graph_run_callback_ / post_graph_run_callback_.</summary>
@@ -116,8 +116,11 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         _decodeOutputBuffers = decodeOutputs;
     }
 
-    public LlmExecutorSettings Settings => _settings;
-    public ProcessedTokens ProcessedTokens => _processedTokens;
+    public override LlmExecutorSettings Settings => _settings;
+    public override ProcessedTokens ProcessedTokens => _processedTokens;
+
+    /// <summary>Port of <c>ExecutorBackendName</c>.</summary>
+    public override string ExecutorBackendName => "LiteRT Compiled Model";
     public int NumEntries => _state.NumEntries;
 
     /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic::Create</c>. The embedding lookups (from
@@ -335,8 +338,11 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     public SpeculativeDecodingController SpeculativeDecodingController => _speculativeDecodingController;
 
     /// <summary>Port of <c>GetLlmExecutorProperties</c>: whether the executor can verify a caller's draft.</summary>
-    public bool SupportsDraftVerification =>
-        _signatures.InputMropePositions is null && _prefillSignatures.InputMropePositions is null && _draftVerifier!.IsSupported;
+    public override LlmExecutorProperties GetLlmExecutorProperties() => new()
+    {
+        SupportsDraftVerification = _signatures.InputMropePositions is null && _prefillSignatures.InputMropePositions is null &&
+                                    _draftVerifier!.IsSupported,
+    };
 
     /// <summary>Port of <c>ClampMaxNumTokens</c>.</summary>
     private static void ClampMaxNumTokens(LlmExecutorSettings settings, int modelMaxNumTokens)
@@ -348,10 +354,10 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     }
 
     /// <summary>Port of <c>GetVocabSize</c>.</summary>
-    public int VocabSize => _decodeOutputBuffers[_signatures.OutputLogits].TensorType.Layout.Dimensions[2];
+    public override int VocabSize => _decodeOutputBuffers[_signatures.OutputLogits].TensorType.Layout.Dimensions[2];
 
     /// <summary>Port of <c>GetCurrentStep</c>.</summary>
-    public int CurrentStep => RuntimeState.CurrentStep;
+    public override int CurrentStep => RuntimeState.CurrentStep;
 
     // ---- Prefill ------------------------------------------------------------------------------------------
 
@@ -360,7 +366,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
 
     /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic::Prefill</c>: the token ids, whose negative
     /// placeholders take the vision / audio embeddings of <paramref name="inputs"/> in order.</summary>
-    public void Prefill(ExecutorInputs inputs)
+    public override void Prefill(ExecutorInputs inputs)
     {
         PrepareFirstPrefillAfterDecode();
         if (inputs.TokenIds.Length == 0) throw LiteRtLmException.Internal("Prefill token ids must be non-empty.");
@@ -1095,7 +1101,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
 
     /// <summary>Port of <c>DecodeLogits(inputs)</c>: decodes the inputs' token id, or the vision / audio embeddings they
     /// carry, or the pending token.</summary>
-    public TensorBuffer DecodeLogits(ExecutorInputs inputs)
+    public override TensorBuffer DecodeLogits(ExecutorInputs inputs)
     {
         long start = Stopwatch.GetTimestamp();
         var logits = DecodeLogitsImpl(inputs.TokenIds, inputs: inputs);
@@ -1135,6 +1141,12 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     /// pending token. Returns the tokens per output head (several per head after a speculative round).
     /// <paramref name="speculativeDecodingConfig"/> is the step's (the session's) speculative decoding config.
     /// </summary>
+    public override int[][] Decode(ExecutorDecodeParams decodeParams) =>
+        Decode(decodeParams.RandomState, decodeParams.ConstrainedDecoder, decodeParams.SpeculativeDecodingConfig);
+
+    /// <summary><see cref="Decode(ExecutorDecodeParams)"/> with the decode params' fields. Port note: the max number
+    /// of tokens to emit only bounds NVIDIA's drafter upstream (not ported); the caller rolls back the tokens beyond
+    /// it.</summary>
     public int[][] Decode(RandomState? randomState = null, Components.ConstrainedDecoding.ConstrainedDecoder? constrainedDecoder = null,
         SpeculativeDecodingConfig? speculativeDecodingConfig = null)
     {
@@ -1249,6 +1261,11 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     /// The lenience comes from <paramref name="speculativeDecodingConfig"/>; <paramref name="cancellation"/> stops between
     /// passes.
     /// </summary>
+    public override DraftVerificationResult VerifyDraft(ReadOnlySpan<int> draftTokenIds, ExecutorDecodeParams decodeParams) =>
+        VerifyDraft(draftTokenIds, decodeParams.RandomState, decodeParams.ConstrainedDecoder, decodeParams.SpeculativeDecodingConfig,
+            decodeParams.Cancelled);
+
+    /// <summary><see cref="VerifyDraft(ReadOnlySpan{int}, ExecutorDecodeParams)"/> with the decode params' fields.</summary>
     public DraftVerificationResult VerifyDraft(ReadOnlySpan<int> draftTokenIds, RandomState? randomState = null,
         Components.ConstrainedDecoding.ConstrainedDecoder? constrainedDecoder = null, SpeculativeDecodingConfig? speculativeDecodingConfig = null,
         CancellationToken cancellation = default)
@@ -1344,7 +1361,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     }
 
     /// <summary>Port of <c>UpdateRuntimeConfig</c>.</summary>
-    public void UpdateRuntimeConfig(RuntimeConfig config)
+    public override void UpdateRuntimeConfig(RuntimeConfig config)
     {
         RuntimeConfig = config;
         if (_sampler is null) return;
@@ -1353,7 +1370,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     }
 
     /// <summary>Port of <c>SetCurrentStep</c>.</summary>
-    public void SetCurrentStep(int newStep)
+    public override void SetCurrentStep(int newStep)
     {
         // Moving the step (e.g. rewinding) invalidates the MTP drafter state.
         _mtpPrimed = false;
@@ -1387,7 +1404,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     }
 
     /// <summary>The saved context of the executor (LlmProcessedContext): processed tokens and decode state.</summary>
-    public sealed class SavedContext
+    public sealed class SavedContext : ExecutorProcessedContext
     {
         internal ProcessedTokens Tokens = new();
         internal bool RanDecode;
@@ -1399,7 +1416,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     /// <summary>Port of <c>SaveContext</c>: the processed tokens, the decode flag, the mRoPE state and the recurrent state
     /// (CloneLocalOrRecurrentState; global-attention KV caches keep the entries before the step intact). Port note: the
     /// port has no local (sliding-window) caches.</summary>
-    public SavedContext SaveContext()
+    public override SavedContext SaveContext()
     {
         var saved = new SavedContext
         {
@@ -1410,6 +1427,10 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     }
 
     /// <summary>Port of <c>RestoreContext(ProcessedContext)</c>.</summary>
+    public override void RestoreContext(ExecutorProcessedContext processedContext) =>
+        RestoreContext(processedContext as SavedContext ?? throw LiteRtLmException.InvalidArgument("Invalid processed context."));
+
+    /// <summary>Port of <c>RestoreContext(ProcessedContext)</c> of a context that <see cref="SaveContext"/> saved.</summary>
     public void RestoreContext(SavedContext context)
     {
         // RestoreLocalOrRecurrentState.
@@ -1470,25 +1491,25 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
 
     /// <summary>Port of <c>ProcessedContext</c> (LlmProcessedContext): the processed tokens and the KV state of a
     /// context, which context handlers can share (SharedProcessedContext); null state for a fresh context.</summary>
-    public sealed class ProcessedContext
+    public sealed class ProcessedContext : ExecutorProcessedContext
     {
         internal ProcessedTokens Tokens = new();
         internal Dictionary<string, byte[]>? State;
     }
 
     /// <summary>CloneContext()->RetrieveProcessedContext(): a copy of the processed tokens and KV state.</summary>
-    public ProcessedContext CloneProcessedContext() => new() { Tokens = _processedTokens.Clone(), State = _state.CloneActive() };
+    public override ProcessedContext CloneProcessedContext() => new() { Tokens = _processedTokens.Clone(), State = _state.CloneActive() };
 
     /// <summary>Port of <c>GetRuntimeConfig</c>: a copy.</summary>
-    public RuntimeConfig GetRuntimeConfig() =>
+    public override RuntimeConfig GetRuntimeConfig() =>
         new() { SamplerParams = RuntimeConfig.SamplerParams?.Clone(), OutputHeads = RuntimeConfig.OutputHeads };
 
     /// <summary>Port of <c>GetRuntimeState</c>: a copy.</summary>
-    public RuntimeState GetRuntimeState() => RuntimeState.Clone();
+    public override RuntimeState GetRuntimeState() => RuntimeState.Clone();
 
     /// <summary>Port of <c>UpdateRuntimeState</c>: switches to another runtime state (the step) on the same processed
     /// context, as context handlers that share it do.</summary>
-    public void UpdateRuntimeState(RuntimeState runtimeState)
+    public override void UpdateRuntimeState(RuntimeState runtimeState)
     {
         RuntimeState.CopyFrom(runtimeState);
         OnContextSwitch();
@@ -1496,8 +1517,10 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
 
     /// <summary>RestoreContext of an LlmContext made of a processed context (null: a fresh one), a runtime config and a
     /// runtime state.</summary>
-    public void RestoreContext(ProcessedContext? processedContext, RuntimeConfig runtimeConfig, RuntimeState runtimeState)
+    public override void RestoreContext(ExecutorProcessedContext? executorProcessedContext, RuntimeConfig runtimeConfig, RuntimeState runtimeState)
     {
+        var processedContext = executorProcessedContext is null ? null
+            : executorProcessedContext as ProcessedContext ?? throw LiteRtLmException.InvalidArgument("Invalid processed context.");
         var context = new LlmContext
         {
             Tokens = processedContext?.Tokens ?? new ProcessedTokens(), State = processedContext?.State, Config = runtimeConfig,
@@ -1533,8 +1556,11 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         _speculativeDecodingController.OnContextSwitch();
     }
 
+    /// <summary>The processed context of <c>CreateNewContext</c>: no processed tokens and no KV state.</summary>
+    public override ProcessedContext CreateNewProcessedContext() => new();
+
     /// <summary>Port of <c>Reset</c>.</summary>
-    public void Reset()
+    public override void Reset()
     {
         _mtpPrimed = false;
         RuntimeState.CurrentStep = 0;
@@ -1552,7 +1578,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         else _state.Reset();
     }
 
-    public void Dispose()
+    public override void Dispose()
     {
         foreach (var b in _decodeInputBuffers.Values) b.Dispose();
         foreach (var b in _decodeOutputBuffers.Values) b.Dispose();

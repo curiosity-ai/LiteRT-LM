@@ -14,11 +14,11 @@ namespace LiteRT.LM.Engine;
 
 /// <summary>Port of <c>ContextHandler::SharedProcessedContext</c>: the processed context of the sessions that share it,
 /// while none of them is loaded in the executor (null while one is: the executor holds it).</summary>
-internal sealed class SharedProcessedContext(LlmLiteRtCompiledModelExecutor.ProcessedContext? processedContext)
+internal sealed class SharedProcessedContext(ExecutorProcessedContext? processedContext)
 {
     // handlers_: a chain of sessions that share this context, where handlers[i] is copied from handlers[i-1].
     private readonly List<Session> _handlers = [];
-    private LlmLiteRtCompiledModelExecutor.ProcessedContext? _processedContext = processedContext;
+    private ExecutorProcessedContext? _processedContext = processedContext;
 
     public void AddHandler(Session handler)
     {
@@ -42,7 +42,7 @@ internal sealed class SharedProcessedContext(LlmLiteRtCompiledModelExecutor.Proc
 
     /// <summary>Port of <c>LongestHandlerTimeStep</c>: the largest step of the sessions sharing this context (the
     /// executor's for the loaded one).</summary>
-    public int LongestHandlerTimeStep(LlmLiteRtCompiledModelExecutor executor)
+    public int LongestHandlerTimeStep(LlmExecutor executor)
     {
         lock (_handlers)
         {
@@ -59,14 +59,14 @@ internal sealed class SharedProcessedContext(LlmLiteRtCompiledModelExecutor.Proc
 
     public bool HasProcessedContext => _processedContext is not null;
 
-    public void SetProcessedContext(LlmLiteRtCompiledModelExecutor.ProcessedContext processedContext)
+    public void SetProcessedContext(ExecutorProcessedContext processedContext)
     {
         if (HasProcessedContext) throw LiteRtLmException.Internal("The processed context is already set.");
         _processedContext = processedContext;
     }
 
     /// <summary>Takes the processed context (it is no longer held here).</summary>
-    public LlmLiteRtCompiledModelExecutor.ProcessedContext? RetrieveProcessedContext()
+    public ExecutorProcessedContext? RetrieveProcessedContext()
     {
         var context = _processedContext;
         _processedContext = null;
@@ -75,19 +75,31 @@ internal sealed class SharedProcessedContext(LlmLiteRtCompiledModelExecutor.Proc
 }
 
 /// <summary>Port of <c>LockedLlmExecutor</c>: the executor as the session that the engine loaded uses it.</summary>
-internal sealed class LockedLlmExecutor(LlmLiteRtCompiledModelExecutor executor, Session currentHandler)
+internal sealed class LockedLlmExecutor(LlmExecutor executor, Session currentHandler) : LlmExecutor
 {
-    public LlmLiteRtCompiledModelExecutor Executor => executor;
-    public int CurrentStep => executor.CurrentStep;
-    public int VocabSize => executor.VocabSize;
-    public bool SupportsDraftVerification => executor.SupportsDraftVerification;
-    public LlmExecutorSettings Settings => executor.Settings;
-    public ExecutorStats? GetExecutorStats() => executor.GetExecutorStats();
-    public void ResetExecutorStats() => executor.ResetExecutorStats();
+    public LlmExecutor Executor => executor;
+    public override string ExecutorBackendName => executor.ExecutorBackendName;
+    public override int CurrentStep => executor.CurrentStep;
+    public override int VocabSize => executor.VocabSize;
+    public override LlmExecutorProperties GetLlmExecutorProperties() => executor.GetLlmExecutorProperties();
+    public override LlmExecutorSettings Settings => executor.Settings;
+    public override void UpdateExecutorSettings(LlmExecutorSettings executorSettings) => executor.UpdateExecutorSettings(executorSettings);
+    public override ProcessedTokens ProcessedTokens => executor.ProcessedTokens;
+    public override RuntimeConfig GetRuntimeConfig() => executor.GetRuntimeConfig();
+    public override void UpdateRuntimeConfig(RuntimeConfig runtimeConfig) => executor.UpdateRuntimeConfig(runtimeConfig);
+    public override RuntimeState GetRuntimeState() => executor.GetRuntimeState();
+    public override void UpdateRuntimeState(RuntimeState runtimeState) => executor.UpdateRuntimeState(runtimeState);
+    public override ExecutorStats? GetExecutorStats() => executor.GetExecutorStats();
+    public override void ResetExecutorStats() => executor.ResetExecutorStats();
+
+    // Port note: the locked executor doesn't own the executor (upstream holds a shared_ptr): disposing it does nothing.
+    public override void Dispose() { }
+
+    public override void Prefill(ExecutorInputs inputs) => Prefill(inputs, new ExecutorPrefillParams());
 
     /// <summary>Port of <c>LockedLlmExecutor::Prefill</c>: the input tokens that match the processed tokens past the
     /// step are skipped (their KV entries are already there).</summary>
-    public void Prefill(ExecutorInputs inputs)
+    public override void Prefill(ExecutorInputs inputs, ExecutorPrefillParams prefillParams)
     {
         if (inputs.TokenIds.Length == 0) return;
         int currentStep = executor.CurrentStep;
@@ -95,7 +107,7 @@ internal sealed class LockedLlmExecutor(LlmLiteRtCompiledModelExecutor executor,
         // At the step right after the last processed token there is nothing to reuse.
         if (processedTokens.TokenCount == currentStep)
         {
-            executor.Prefill(inputs);
+            executor.Prefill(inputs, prefillParams);
             return;
         }
         var inputIds = new List<int>(inputs.TokenIds);
@@ -111,7 +123,7 @@ internal sealed class LockedLlmExecutor(LlmLiteRtCompiledModelExecutor executor,
         if (processedTokens.TokenCount == currentStep)
         {
             executor.SetCurrentStep(currentStep);
-            executor.Prefill(newInputs);
+            executor.Prefill(newInputs, prefillParams);
             return;
         }
         // Part of the processed tokens does not match the input. Unless this session is the longest of those sharing
@@ -119,49 +131,46 @@ internal sealed class LockedLlmExecutor(LlmLiteRtCompiledModelExecutor executor,
         int largestTimeStep = currentHandler.Shared.LongestHandlerTimeStep(executor);
         if (largestTimeStep != currentStep) SaveProcessedContextAndSeparateLoadedHandler(currentHandler, executor);
         executor.SetCurrentStep(currentStep);
-        executor.Prefill(newInputs);
+        executor.Prefill(newInputs, prefillParams);
     }
 
-    public int[][] Decode(Components.RandomState? randomState, Components.ConstrainedDecoding.ConstrainedDecoder? constrainedDecoder,
-        SpeculativeDecodingConfig? speculativeDecodingConfig)
+    public override int[][] Decode(ExecutorDecodeParams decodeParams)
     {
         MaybeTruncateProcessedTokens();
-        return executor.Decode(randomState, constrainedDecoder, speculativeDecodingConfig);
+        return executor.Decode(decodeParams);
     }
 
-    public TensorBuffer DecodeLogits(ReadOnlySpan<int> inputTokenIds)
+    public override TensorBuffer DecodeLogits(ExecutorInputs inputs)
     {
         MaybeTruncateProcessedTokens();
-        return executor.DecodeLogits(inputTokenIds);
+        return executor.DecodeLogits(inputs);
     }
 
-    public DraftVerificationResult VerifyDraft(ReadOnlySpan<int> draftTokenIds, Components.RandomState? randomState,
-        Components.ConstrainedDecoding.ConstrainedDecoder? constrainedDecoder, SpeculativeDecodingConfig? speculativeDecodingConfig,
-        CancellationToken cancellation)
+    public override DraftVerificationResult VerifyDraft(ReadOnlySpan<int> draftTokenIds, ExecutorDecodeParams decodeParams)
     {
         MaybeTruncateProcessedTokens();
-        return executor.VerifyDraft(draftTokenIds, randomState, constrainedDecoder, speculativeDecodingConfig, cancellation);
+        return executor.VerifyDraft(draftTokenIds, decodeParams);
     }
 
     /// <summary>Port of <c>LockedLlmExecutor::SetCurrentStep</c>: a rewind diverges from a shared context, so the session
     /// gets its own copy first.</summary>
-    public void SetCurrentStep(int newStep)
+    public override void SetCurrentStep(int newStep)
     {
         if (newStep < executor.CurrentStep) CopyContextIfShared();
         executor.SetCurrentStep(newStep);
     }
 
     /// <summary>Port of <c>LockedLlmExecutor::RestoreContext(ProcessedContext)</c>.</summary>
-    public void RestoreContext(LlmLiteRtCompiledModelExecutor.SavedContext context)
+    public override void RestoreContext(ExecutorProcessedContext context)
     {
         CopyContextIfShared();
         executor.RestoreContext(context);
     }
 
-    public LlmLiteRtCompiledModelExecutor.SavedContext SaveContext() => executor.SaveContext();
+    public override ExecutorProcessedContext SaveContext() => executor.SaveContext();
 
     /// <summary>Port of <c>LockedLlmExecutor::Reset</c>.</summary>
-    public void Reset()
+    public override void Reset()
     {
         CopyContextIfShared();
         executor.Reset();
@@ -188,7 +197,7 @@ internal sealed class LockedLlmExecutor(LlmLiteRtCompiledModelExecutor executor,
     /// <summary>Port of <c>SaveProcessedContextAndSeparateLoadedHandler</c>: the executor's processed context goes to the
     /// sessions that shared it with <paramref name="contextHandler"/>, which gets a context of its own (the one loaded in
     /// the executor).</summary>
-    internal static void SaveProcessedContextAndSeparateLoadedHandler(Session contextHandler, LlmLiteRtCompiledModelExecutor executor)
+    internal static void SaveProcessedContextAndSeparateLoadedHandler(Session contextHandler, LlmExecutor executor)
     {
         if (contextHandler.SavedConfig is not null || contextHandler.SavedState is not null || contextHandler.Shared.HasProcessedContext)
             throw LiteRtLmException.Internal("The context_handler should not own any RuntimeState, RuntimeConfig and actual ProcessedContext " +

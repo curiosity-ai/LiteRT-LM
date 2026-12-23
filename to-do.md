@@ -126,7 +126,12 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] `CompiledModel.Run(name map)` allocated per call (LINQ): fixed in LiteRT (positional and name-keyed Run are
       allocation-free once warm, `CompiledModelTests.WarmRunDoesNotAllocate`); packages repacked 2026-12-23
 - [ ] Magic-number configs helper, model signature utils
-- [ ] `FakeLlmExecutor` (used by engine/session tests)
+- [x] `FakeLlmExecutor` / `DiffusionLlmFakeLlmExecutor` (`tests/LiteRT.LM.Tests/FakeLlmExecutor.cs`; upstream's target is
+      testonly) with fake_llm_executor_test.cc ported (`FakeLlmExecutorTests`). For it, the executor interface
+      `LlmExecutor` (llm_executor_base.h: `Executor/LlmExecutor.cs`, with `ExecutorDecodeParams` / `ExecutorPrefillParams`
+      / `LlmExecutorProperties` and opaque `ExecutorProcessedContext`s): the compiled model executor and
+      `LockedLlmExecutor` implement it, the tasks, sessions and context handlers run on it, and
+      `Engine.CreateForTesting` / `CreateSessionAdvanced` (SessionAdvanced::Create) build sessions over any executor
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
       greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
 - [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`, 5 prompts x 12
@@ -214,7 +219,19 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [ ] External samplers
 - [x] Ported `stop_token_detector_test.cc` (`StopTokenDetectorTests`), `buffered_streaming_detokenizer_test.cc`
       (`BufferedStreamingDetokenizerTests`)
-- [ ] Ported `tasks_test.cc`, `session_advanced_test.cc`
+- [x] Ported `tasks_test.cc` (`TasksTests`) and `session_advanced_test.cc` (`SessionAdvancedTests`) on the fake executor.
+      Fixed on the way: Tasks::Decode works on a copy of the stop token detector (a reused detector ended the next
+      decode at once), ignores stop tokens (no early stop, no rollback) for a fixed-length benchmark decode, tells
+      each step the tokens it may emit (`MaxNumTokensToEmit`) and its cancellation, drops the output of a step that a
+      cancellation interrupted, and streams the flushed texts of all candidates in one response (each went out as
+      candidate 0); Tasks::Score scores several multi-token targets as output candidates (was Unimplemented);
+      SessionAdvanced applies the session config's suppress tokens when the decode config sets none, keeps its state
+      after a prefill that doesn't fit (ForgetPrefillIfInputDoesNotFit), lends its random state to prefills, and has
+      `RewindToStep`. Not ported: the async session API cases (RunPrefillAsync / RunDecodeAsync / GenerateContentStream
+      / RunTextScoringAsync / CancelProcess / CloneAsync), the external sampler cases, the fake execution manager /
+      engine cases (timeouts, GetEnvironment)
+- [ ] Ported `session_utils_test.cc` (ApplyPromptTemplates / PreprocessContents are private to `Session`;
+      CalculateInputDataTokens is `SessionUtils`)
 - [x] `Conversation` core (`Conversation/`): `ConversationConfig` (prompt template, channels and data processor
   config from the metadata), single-turn and full-history prompt rendering (`prompt_utils`), the streaming callback
   (`internal_callback_util`: text, channels, text-content blocks, tool-call fences), channel extraction and the

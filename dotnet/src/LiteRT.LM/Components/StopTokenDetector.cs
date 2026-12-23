@@ -16,6 +16,20 @@ public sealed class StopTokenDetector
         ResetBatch(batchSize);
     }
 
+    private StopTokenDetector() { }
+
+    /// <summary>A copy of the detector, with its stop sequences and match progress (upstream's copy constructor).</summary>
+    public StopTokenDetector Clone()
+    {
+        var copy = new StopTokenDetector
+        {
+            _stopTokenFound = [.. _stopTokenFound], _maxMatchProgress = [.. _maxMatchProgress],
+            _matchProgress = _matchProgress.ConvertAll(p => (int[])p.Clone()), _matchedStopSequenceLength = [.. _matchedStopSequenceLength],
+        };
+        copy._stopSequences.AddRange(_stopSequences);
+        return copy;
+    }
+
     public IReadOnlyList<int[]> StopSequences => _stopSequences;
 
     /// <summary>Port of <c>AddStopTokenSequence</c> (duplicates are ignored).</summary>

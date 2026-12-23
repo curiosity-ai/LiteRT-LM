@@ -12,6 +12,7 @@
 // GetMutableBenchmarkInfo fails with "Session does not have benchmark info." (upstream names the session id).
 using Litert.Lm.Proto;
 using LiteRT.LM.Components;
+using LiteRT.LM.Components.ConstrainedDecoding;
 using LiteRT.LM.Components.EmbeddingLookup;
 using LiteRT.LM.Components.Preprocessor;
 using LiteRT.LM.Executor;
@@ -65,7 +66,7 @@ public sealed class EngineSettings
 /// <summary>Port of <c>Engine</c> (EngineAdvancedImpl): loads a .litertlm model and creates sessions.</summary>
 public sealed class Engine : IDisposable
 {
-    private readonly LlmLiteRtCompiledModelExecutor _executor;
+    private readonly LlmExecutor _executor;
     private readonly VisionLiteRtCompiledModelExecutor? _visionExecutor;
     private readonly AudioLiteRtCompiledModelExecutor? _audioExecutor;
     private readonly Func<string, Model?> _getModel;
@@ -80,7 +81,7 @@ public sealed class Engine : IDisposable
     public LlmMetadata? LlmMetadata { get; }
     public EngineSettings Settings { get; }
 
-    private Engine(EngineSettings settings, Tokenizer.Tokenizer tokenizer, LlmMetadata? metadata, LlmLiteRtCompiledModelExecutor executor,
+    private Engine(EngineSettings settings, Tokenizer.Tokenizer tokenizer, LlmMetadata? metadata, LlmExecutor executor,
         VisionLiteRtCompiledModelExecutor? visionExecutor, AudioLiteRtCompiledModelExecutor? audioExecutor, Func<string, Model?> getModel,
         BenchmarkInfo? benchmarkInfo = null)
     {
@@ -97,8 +98,16 @@ public sealed class Engine : IDisposable
     /// <summary>Test seam, like upstream's resource manager tests (ResourceManager::Create without model resources): an
     /// engine over <paramref name="executor"/> without tokenizer or metadata, whose sessions are driven through
     /// <see cref="EnsureActive"/> and <see cref="Locked"/>.</summary>
-    internal static Engine CreateForExecutorTesting(LlmLiteRtCompiledModelExecutor executor) =>
+    internal static Engine CreateForExecutorTesting(LlmExecutor executor) =>
         new(new EngineSettings(), null!, null, executor, null, null, _ => null);
+
+    /// <summary>Test seam, like upstream's session tests (a ThreadedExecutionManager over <paramref name="executor"/>
+    /// without model resources): an engine over <paramref name="tokenizer"/> and <paramref name="executor"/> (e.g. a fake
+    /// executor) without metadata or vision executor, and with <paramref name="audioExecutor"/> if given. Its sessions come from
+    /// <see cref="CreateSessionAdvanced"/> (SessionAdvanced::Create).</summary>
+    internal static Engine CreateForTesting(Tokenizer.Tokenizer tokenizer, LlmExecutor executor, EngineSettings? settings = null,
+        AudioLiteRtCompiledModelExecutor? audioExecutor = null) =>
+        new(settings ?? new EngineSettings(), tokenizer, null, executor, null, audioExecutor, _ => null);
 
     /// <summary>Creates an engine from a .litertlm file (port of <c>EngineFactory::CreateDefault</c> on the CPU).</summary>
     public static Engine Create(EngineSettings settings)
@@ -323,7 +332,13 @@ public sealed class Engine : IDisposable
         if (metadata.StartToken != null) Resolve(metadata.StartToken);
     }
 
-    public LlmLiteRtCompiledModelExecutor Executor => _executor;
+    /// <summary>The engine's compiled model executor. Port note: upstream's engine doesn't expose its executor; tests use
+    /// it to check the executor's state.</summary>
+    public LlmLiteRtCompiledModelExecutor Executor =>
+        _executor as LlmLiteRtCompiledModelExecutor ?? throw LiteRtLmException.FailedPrecondition("The engine's executor is not a compiled model executor.");
+
+    /// <summary>The engine's LLM executor.</summary>
+    internal LlmExecutor LlmExecutor => _executor;
 
     /// <summary>Port of <c>Engine::CreateSession</c>.</summary>
     public Session CreateSession(SessionConfig? config = null)
@@ -333,6 +348,15 @@ public sealed class Engine : IDisposable
         var sessionBenchmarkInfo = _benchmarkInfo?.Clone();
         sessionBenchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Session);
         config.MaybeUpdateAndValidate(LlmMetadata, Settings);
+        var session = CreateSessionAdvanced(config, sessionBenchmarkInfo);
+        sessionBenchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Session);
+        return session;
+    }
+
+    /// <summary>Port of <c>SessionAdvanced::Create</c> (with ResourceManager::CreateContextHandler and
+    /// RegisterNewSession): a session over <paramref name="config"/> as is.</summary>
+    internal Session CreateSessionAdvanced(SessionConfig config, BenchmarkInfo? sessionBenchmarkInfo = null)
+    {
         if (sessionBenchmarkInfo is not null && sessionBenchmarkInfo.GetBenchmarkParams().NumPrefillTokens > 0 && config.ApplyPromptTemplateInSession)
         {
             // SessionAdvanced::Create: "Benchmark has num_prefill_tokens > 0; forcing apply_prompt_template_in_session to
@@ -348,12 +372,11 @@ public sealed class Engine : IDisposable
         Session session = config.EnableAudioSessionAdvanced ? new AudioSessionAdvanced(this, config) : new Session(this, config);
         // ContextHandler::Create(CreateNewContext(...)): a fresh processed context of its own, the session's runtime config
         // and a new runtime state.
-        session.InitializeContextHandler(new SharedProcessedContext(new LlmLiteRtCompiledModelExecutor.ProcessedContext()),
+        session.InitializeContextHandler(new SharedProcessedContext(_executor.CreateNewProcessedContext()),
             new RuntimeConfig { SamplerParams = config.SamplerParams, OutputHeads = config.NumOutputCandidates }, new RuntimeState());
         session.AudioContext = audioContext;
         session.BenchmarkInfo = sessionBenchmarkInfo;
         Register(session);
-        sessionBenchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Session);
         return session;
     }
 
@@ -776,6 +799,7 @@ public class Session
         }
         // SessionAdvanced marks the session prefilled when it queues the task; the execution manager
         // (ProcessAndCombineContents) then encodes the media and fails a prefill without any token.
+        var stateBeforePrefill = _state;
         _state = SessionState.Prefilled;
         // A task that follows one that filled the context is not run (TaskState kMaxNumTokensReached).
         if (MaxNumTokensReached) return;
@@ -791,7 +815,16 @@ public class Session
             // chunk; the empty prefill is skipped.
             return;
         }
-        Tasks.Prefill(_engine.Locked(this), inputs, BenchmarkInfo);
+        try
+        {
+            Tasks.Prefill(_engine.Locked(this), inputs, BenchmarkInfo, waitForCompletion: true, _randomState);
+        }
+        catch (LiteRtLmException e) when (e.Code == StatusCode.ResourceExhausted)
+        {
+            // ForgetPrefillIfInputDoesNotFit: an input that doesn't fit in the context leaves the session as before it.
+            _state = stateBeforePrefill;
+            throw;
+        }
         _lastPrefillTokenId = inputs.TokenIds[^1];
     }
 
@@ -818,9 +851,17 @@ public class Session
         if (Config.ApplyPromptTemplateInSession)
         {
             var suffix = PreprocessContents(ApplyPromptTemplates([new InputText("")], ContentType.Last, isFirstTurn: false));
-            if (suffix.Count > 0) Tasks.Prefill(_engine.Locked(this), _engine.ProcessAndCombineContents(suffix, BenchmarkInfo), BenchmarkInfo);
+            if (suffix.Count > 0)
+                Tasks.Prefill(_engine.Locked(this), _engine.ProcessAndCombineContents(suffix, BenchmarkInfo), BenchmarkInfo, waitForCompletion: true,
+                    _randomState);
         }
         _state = SessionState.Decoded;
+        // AddDecodeTask: the decode config's suppress tokens, or else the session config's.
+        if (decodeConfig.SuppressTokensConfig is null && Config.SuppressTokens.Count > 0)
+        {
+            decodeConfig = decodeConfig.Clone();
+            decodeConfig.SuppressTokensConfig = new SuppressTokensConfig(Config.SuppressTokens);
+        }
         _stopTokenDetector.ResetBatch();
         var r = Tasks.Decode(_engine.Locked(this), _engine.Tokenizer, _stopTokenDetector, Config.NumOutputCandidates, _randomState,
             maxOutputTokens ?? Config.MaxOutputTokens, onStep, cancellation, decodeConfig, Config.SpeculativeDecodingConfig, BenchmarkInfo);
@@ -841,15 +882,17 @@ public class Session
                 throw LiteRtLmException.InvalidArgument("Target text size should be 1 unless every target text is a single token.");
         }
         // Upstream hardcodes the scoring temperature to 1 (TODO b/435040163).
-        var r = Tasks.Score(_engine.Locked(this), _engine.Tokenizer, targetTexts, 1.0f, _lastPrefillTokenId, storeTokenLengths);
+        // The execution manager feeds the last prefill token to each output candidate.
+        int[] decodedIds = [.. Enumerable.Repeat(_lastPrefillTokenId, Config.NumOutputCandidates)];
+        var r = Tasks.Score(_engine.Locked(this), _engine.Tokenizer, targetTexts, 1.0f, decodedIds, storeTokenLengths);
         r.Texts.AddRange(targetTexts);
         return r;
     }
 
     /// <summary>Port of <c>GetCurrentStep</c>.</summary>
-    public int CurrentStep => _engine.Executor.CurrentStep;
+    public int CurrentStep => _engine.LlmExecutor.CurrentStep;
 
-    private sealed record Checkpoint(int Step, SessionState State, int LastPrefillTokenId, LlmLiteRtCompiledModelExecutor.SavedContext? Context,
+    private sealed record Checkpoint(int Step, SessionState State, int LastPrefillTokenId, ExecutorProcessedContext? Context,
         bool MaxNumTokensReached);
 
     private readonly Dictionary<string, Checkpoint> _checkpoints = new(StringComparer.Ordinal);
@@ -876,6 +919,18 @@ public class Session
         MaxNumTokensReached = cp.MaxNumTokensReached;
         DropCheckpointsAfter(cp.Step);
         _engine.Locked(this).SetCurrentStep(cp.Step);
+    }
+
+    /// <summary>Port of <c>RewindToStep</c>: moves the session to <paramref name="step"/> (prefilled past step 0, fresh
+    /// at it) and drops the checkpoints after it. Like the dependency chain that upstream breaks, the end state of the
+    /// earlier tasks no longer carries over.</summary>
+    public void RewindToStep(int step)
+    {
+        _engine.EnsureActive(this);
+        _state = step > 0 ? SessionState.Prefilled : SessionState.Fresh;
+        MaxNumTokensReached = false;
+        DropCheckpointsAfter(step);
+        _engine.Locked(this).SetCurrentStep(step);
     }
 
     /// <summary>Port of <c>SaveContext</c>: saves the executor context under <paramref name="label"/>.</summary>

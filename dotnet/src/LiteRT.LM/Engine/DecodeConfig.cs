@@ -21,4 +21,7 @@ public sealed class DecodeConfig
     /// <summary>The optional constraint used to guide the generation (SetConstraint), e.g. an LLGuidance grammar. With
     /// thinking enabled it applies after the thinking phase.</summary>
     public IConstraint? Constraint { get; set; }
+
+    /// <summary>A shallow copy.</summary>
+    internal DecodeConfig Clone() => (DecodeConfig)MemberwiseClone();
 }

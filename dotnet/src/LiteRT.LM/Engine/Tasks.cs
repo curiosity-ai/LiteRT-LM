@@ -8,6 +8,7 @@
 // Not ported: external samplers, LLGuidance constraints, the executor profile summary (the port's executor has no
 // profiler), and DecodeOneStep's TimeMarkDelta marks ("executor_decode_and_sample", ...): upstream records them on
 // DecodeOneStep's own copy of the BenchmarkInfo, so they never reach the session's.
+// The tasks run on any LlmExecutor (the session's LockedLlmExecutor, or e.g. a fake executor in tests).
 using LiteRT.LM.Components;
 using LiteRT.LM.Executor;
 
@@ -16,14 +17,16 @@ namespace LiteRT.LM.Engine;
 internal static class Tasks
 {
     /// <summary>Port of <c>TryGetMaxNumTokens</c>.</summary>
-    private static int MaxNumTokens(LockedLlmExecutor e) => e.Settings.MaxNumTokens > 0 ? e.Settings.MaxNumTokens : int.MaxValue;
+    private static int MaxNumTokens(LlmExecutor e) => e.Settings.MaxNumTokens > 0 ? e.Settings.MaxNumTokens : int.MaxValue;
 
     /// <summary>Port of <c>Tasks::Prefill</c> for token ids.</summary>
-    public static Responses Prefill(LockedLlmExecutor executor, int[] tokenIds, BenchmarkInfo? benchmarkInfo = null) =>
-        Prefill(executor, new ExecutorInputs(tokenIds), benchmarkInfo);
+    public static Responses Prefill(LlmExecutor executor, int[] tokenIds, BenchmarkInfo? benchmarkInfo = null, bool waitForCompletion = true,
+        RandomState? randomState = null) =>
+        Prefill(executor, new ExecutorInputs(tokenIds), benchmarkInfo, waitForCompletion, randomState);
 
     /// <summary>Port of <c>Tasks::Prefill</c>.</summary>
-    public static Responses Prefill(LockedLlmExecutor executor, ExecutorInputs inputs, BenchmarkInfo? benchmarkInfo = null)
+    public static Responses Prefill(LlmExecutor executor, ExecutorInputs inputs, BenchmarkInfo? benchmarkInfo = null, bool waitForCompletion = true,
+        RandomState? randomState = null)
     {
         int[] tokenIds = inputs.TokenIds;
         int max = MaxNumTokens(executor);
@@ -32,8 +35,10 @@ internal static class Tasks
         if (executor.CurrentStep + tokenIds.Length >= max)
             throw ExecutorUtils.ContextLimitReachedError($"Not enough space left in the context window for the input: {executor.CurrentStep} tokens in the context + {tokenIds.Length} input tokens >= {max} max number of tokens.");
         if (tokenIds.Length == 0) throw LiteRtLmException.Internal("Input token ids are empty.");
+        // Wait for prefill to complete if benchmark mode is enabled.
+        var prefillParams = new ExecutorPrefillParams { WaitForCompletion = waitForCompletion || benchmarkInfo is not null, RandomState = randomState };
         benchmarkInfo?.TimePrefillTurnStart();
-        executor.Prefill(inputs);
+        executor.Prefill(inputs, prefillParams);
         if (benchmarkInfo is not null)
         {
             benchmarkInfo.TimePrefillTurnEnd(tokenIds.Length);
@@ -105,7 +110,9 @@ internal static class Tasks
     }
 
     /// <summary>Port of <c>Tasks::Decode</c> with the executor's internal sampler.</summary>
-    public static Responses Decode(LockedLlmExecutor executor, Tokenizer.Tokenizer tokenizer, StopTokenDetector stopTokenDetector,
+    /// <remarks>Like upstream's DecodeOneStep, the decode works on its own copy of <paramref name="stopTokenDetector"/>.
+    /// A cancellation during a step discards the step's output.</remarks>
+    public static Responses Decode(LlmExecutor executor, Tokenizer.Tokenizer tokenizer, StopTokenDetector stopTokenDetector,
         int numOutputCandidates, RandomState randomState, int maxOutputTokens, Action<Responses>? callback = null, CancellationToken cancellation = default,
         DecodeConfig? decodeConfig = null, SpeculativeDecodingConfig? speculativeDecodingConfig = null, BenchmarkInfo? benchmarkInfo = null)
     {
@@ -114,8 +121,7 @@ internal static class Tasks
         {
             // The budgets may cut the draft, even to nothing, before VerifyDraft sees it: the whole draft is checked here.
             if (numOutputCandidates != 1) throw LiteRtLmException.FailedPrecondition("Draft verification supports a single output candidate only.");
-            if (!executor.SupportsDraftVerification)
-                throw LiteRtLmException.FailedPrecondition("Draft verification is not supported by backend: LiteRT Compiled Model");
+            LlmExecutor.CheckSupportsDraftVerification(executor);
             DraftVerification.ValidateDraftTokenIds([.. draftTokenIds], executor.VocabSize);
         }
         int benchmarkDecodeTokenCount = 0;
@@ -127,6 +133,10 @@ internal static class Tasks
             benchmarkDecodeTokenCount = benchmarkInfo.GetBenchmarkParams().NumDecodeTokens;
             benchmarkInfo.TimeDecodeTurnStart();
         }
+        // DecodeOneStep: a fixed-length benchmark decode ignores stop tokens.
+        bool stopOnStopTokens = benchmarkInfo is null || benchmarkInfo.GetBenchmarkParams().NumDecodeTokens <= 0;
+        // DecodeOneStep's stop_token_detector_ is a copy of the caller's.
+        stopTokenDetector = stopTokenDetector.Clone();
         var pendingDraft = draftTokenIds.ToList();
         // DecodeOneStep::Create: the enabled constraints, in upstream's order, over the tokenizer's vocabulary.
         var composite = new Components.ConstrainedDecoding.CompositeConstraint();
@@ -178,14 +188,20 @@ internal static class Tasks
             int maxTokensThisStep = Math.Max(1, Math.Min(outputBudgetLeft, contextBudgetLeft));
             // DecodeOneStep::Run with the internal sampling path.
             if (pendingDraft.Count >= maxTokensThisStep) pendingDraft.RemoveRange(maxTokensThisStep - 1, pendingDraft.Count - (maxTokensThisStep - 1));
+            var decodeParams = new ExecutorDecodeParams
+            {
+                Cancelled = cancellation, SpeculativeDecodingConfig = speculativeDecodingConfig ?? new SpeculativeDecodingConfig(),
+                RandomState = randomState, ConstrainedDecoder = constrainedDecoder,
+                MaxNumTokensToEmit = maxTokensThisStep < int.MaxValue ? maxTokensThisStep : null,
+            };
             int[][] tokenIds;
             if (pendingDraft.Count > 0)
             {
                 var draft = pendingDraft.ToArray();
                 pendingDraft.Clear();
-                tokenIds = [[.. executor.VerifyDraft(draft, randomState, constrainedDecoder, speculativeDecodingConfig, cancellation).Tokens]];
+                tokenIds = [[.. executor.VerifyDraft(draft, decodeParams).Tokens]];
             }
-            else tokenIds = executor.Decode(randomState, constrainedDecoder, speculativeDecodingConfig);
+            else tokenIds = executor.Decode(decodeParams);
             if (benchmarkInfo is not null && !firstDecodeStepTimed)
             {
                 benchmarkInfo.TimeInitToFirstTokenEnd();
@@ -215,13 +231,15 @@ internal static class Tasks
                     stepTexts[i] += released[i].Text;
                     stepIds[i] = [.. stepIds[i] ?? [], .. released[i].TokenIds];
                 }
-                if (stopTokenDetector.AllDone())
+                if (stopOnStopTokens && stopTokenDetector.AllDone())
                 {
                     int after = sequenceLength - 1 - step;
                     if (after > 0) executor.SetCurrentStep(executor.CurrentStep - after);
                     allDone = true;
                 }
             }
+            // A step that a cancellation interrupted emits nothing: the loop ends with the cancellation.
+            if (cancellation.IsCancellationRequested) continue;
             bool any = false;
             for (int j = 0; j < numOutputCandidates; j++)
             {
@@ -236,13 +254,23 @@ internal static class Tasks
             if (ShouldStop(allDone, benchmarkDecodeTokenCount, current - stepBefore, current, maxNumTokens, maxOutputTokens)) break;
         }
         var flushed = detokenizer.Flush();
+        bool anyFlushed = false;
+        var flushedTexts = new string[numOutputCandidates];
+        var flushedIds = new int[numOutputCandidates][];
         for (int j = 0; j < numOutputCandidates; j++)
         {
+            flushedTexts[j] = "";
+            flushedIds[j] = [];
             if (flushed[j].Text.Length == 0) continue;
+            anyFlushed = true;
+            flushedTexts[j] = flushed[j].Text;
+            flushedIds[j] = [.. flushed[j].TokenIds];
             finalTexts[j].Append(flushed[j].Text);
             finalTokenIds[j].AddRange(flushed[j].TokenIds);
-            callback?.Invoke(new Responses(TaskState.Processing) { Texts = [flushed[j].Text], TokenIds = [flushed[j].TokenIds] });
         }
+        // The released texts of all candidates in one response, unless the decode was cancelled.
+        if (callback != null && anyFlushed && !cancellation.IsCancellationRequested)
+            callback(new Responses(TaskState.Processing) { Texts = [.. flushedTexts], TokenIds = [.. flushedIds] });
         if (benchmarkInfo is not null)
         {
             benchmarkInfo.TimeDecodeTurnEnd((long)(executor.CurrentStep - stepBefore) * numOutputCandidates);
@@ -258,25 +286,29 @@ internal static class Tasks
         };
     }
 
-    /// <summary>Port of <c>Tasks::Score</c> (and <c>ScoreSingleTokenTargets</c>).</summary>
-    public static Responses Score(LockedLlmExecutor executor, Tokenizer.Tokenizer tokenizer, IReadOnlyList<string> targetTexts,
-        float temperature, int lastPrefillTokenId, bool storeTokenLengths)
+    /// <summary>Port of <c>Tasks::Score</c> (and <c>ScoreSingleTokenTargets</c>): the log-likelihood of each target
+    /// text, scored as one output candidate each. <paramref name="decodedIds"/> holds the token fed by the first scoring
+    /// step: one per candidate (upstream's [batch, 1] decoded_ids tensor), or a single one for single-token targets,
+    /// which are all scored from one decode step.</summary>
+    public static Responses Score(LlmExecutor executor, Tokenizer.Tokenizer tokenizer, IReadOnlyList<string> targetTexts,
+        float temperature, int[] decodedIds, bool storeTokenLengths)
     {
         int n = targetTexts.Count;
         int max = MaxNumTokens(executor);
         var ids = targetTexts.Select(tokenizer.TextToTokenIds).ToList();
-        int maxTarget = ids.Max(x => x.Length);
+        int maxTarget = ids.Count == 0 ? 0 : ids.Max(x => x.Length);
         if (maxTarget >= max)
             throw ExecutorUtils.ContextLimitReachedError($"Input token ids are too long. Exceeding the maximum number of tokens allowed: {maxTarget} >= {max}");
         if (executor.CurrentStep + maxTarget > max)
             throw ExecutorUtils.ContextLimitReachedError($"Not enough space left in the context window to score target: {executor.CurrentStep} tokens in the context + {maxTarget} target tokens > {max} max number of tokens.");
-        if (n > 1 && ids.All(x => x.Length == 1))
+        if (n > 1 && ids.All(x => x.Length == 1) && decodedIds.Length == 1)
         {
-            var logits = executor.DecodeLogits([lastPrefillTokenId]).AsSpan<float>();
+            var logits = GetLogitsAsFloats(executor.DecodeLogits(new ExecutorInputs(decodedIds)), batchSize: 1);
             var scores = new List<float>();
             var tokenScores = new List<float[]>();
             foreach (var t in ids)
             {
+                // Same computation as scoring each target on its own.
                 float ll = ScoringCpuUtil.ComputeLogLikelihood(logits, t, temperature)[0];
                 scores.Add(ll);
                 tokenScores.Add([ll]);
@@ -287,21 +319,26 @@ internal static class Tasks
                 TokenLengths = storeTokenLengths ? [.. Enumerable.Repeat(1, n)] : [],
             };
         }
-        if (n != 1) throw LiteRtLmException.Unimplemented("Scoring several multi-token targets needs several output heads, which is not ported yet.");
         var total = new float[n];
         var perToken = Enumerable.Range(0, n).Select(_ => new List<float>()).ToArray();
-        int decodedId = lastPrefillTokenId;
+        // We support multiple targets by padding the targets with a null token which does not exist in the vocabulary
+        // and thus does not contribute to the perplexity.
+        var stepIds = new int[n];
+        int[] decoded = [.. decodedIds];
         for (int i = 0; i < maxTarget; i++)
         {
-            // DecodeOneStep::RunScoreStep: feed the previous token, score the target's next token.
-            var logits = executor.DecodeLogits([decodedId]).AsSpan<float>();
-            int stepId = i < ids[0].Length ? ids[0][i] : 0;
-            float ll = ScoringCpuUtil.ComputeLogLikelihood(logits, [stepId], temperature)[0];
-            decodedId = stepId;
-            if (i < ids[0].Length)
+            for (int j = 0; j < n; j++) stepIds[j] = i < ids[j].Length ? ids[j][i] : 0;
+            // DecodeOneStep::RunScoreStep: feed the decoded ids, score the targets' next tokens, which become the decoded
+            // ids of the next step.
+            var logits = GetLogitsAsFloats(executor.DecodeLogits(new ExecutorInputs(decoded)), n);
+            decoded = [.. stepIds];
+            var ll = ScoringCpuUtil.ComputeLogLikelihood(logits, stepIds, temperature);
+            for (int j = 0; j < n; j++)
             {
-                total[0] += ll;
-                perToken[0].Add(ll);
+                // Only add the log likelihood of the non-padded tokens to the score.
+                if (i >= ids[j].Length) continue;
+                total[j] += ll[j];
+                perToken[j].Add(ll[j]);
             }
         }
         return new Responses(TaskState.Done)
@@ -309,5 +346,19 @@ internal static class Tasks
             Scores = [.. total], TokenScores = [.. perToken.Select(p => p.ToArray())], TokenIds = ids,
             TokenLengths = storeTokenLengths ? [.. ids.Select(x => x.Length)] : [],
         };
+    }
+
+    /// <summary>Port of <c>GetLogitsAsFloats</c>: the float32 logits of one decode step ([batch, 1, vocab]).</summary>
+    private static ReadOnlySpan<float> GetLogitsAsFloats(TensorBuffer outputLogits, int batchSize)
+    {
+        var dims = outputLogits.TensorType.Layout.Dimensions;
+        if (dims.Length != 3) throw LiteRtLmException.Internal("Output logits must have shape [batch, seq, vocab].");
+        if (dims[0] != batchSize) throw LiteRtLmException.Internal("Logits batch size does not match the input batch size.");
+        if (dims[1] != 1) throw LiteRtLmException.Internal("Scoring expects a single decode step.");
+        if (outputLogits.TensorType.ElementType != ElementType.Float32)
+            throw LiteRtLmException.InvalidArgument($"Unsupported logits element type for scoring: {outputLogits.TensorType.ElementType}");
+        var logits = outputLogits.AsSpan<float>();
+        if (logits.Length != batchSize * dims[2]) throw LiteRtLmException.Internal("Logits buffer size does not match logits tensor shape.");
+        return logits;
     }
 }
