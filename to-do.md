@@ -317,9 +317,11 @@ add discovered work. See `CLAUDE.md` for conventions.
       - [x] bit-exact image / audio embeddings vs the engine: with the LiteRT port's XNNPACK-order AVERAGE_POOL_2D /
             FC / depthwise / TANH / GELU the rows match exactly on all three model sets (`MultimodalGoldenTests`,
             tolerance 0)
-      - [ ] Flaky test: `ConversationAsyncTests.CancellingAStreamFailsTheTurnAndKeepsTheHistory` failed once in a
-            full-suite run (2026-12-23) and passed in 6 isolated runs, runs under CPU load and the next full run; the
-            message was not captured. Likely a race between the streaming producer and the cancel after the first chunk
+      - [x] Flaky test: `ConversationAsyncTests.CancellingAStreamFailsTheTurnAndKeepsTheHistory` ("No exception was
+            thrown"). Cause: the stream used an unbounded channel, so the decoder could finish the whole reply before the
+            consumer read its first chunk and cancelled. Fixed with a capacity-1 channel (upstream's callback is
+            synchronous, so decoding waits for the consumer); abandoning a stream now cancels the turn
+            (`AbandoningAStreamCancelsTheTurnAndFreesTheEngine`). Full suite passes under CPU load
       - [x] prefill / decode with embeddings from the inputs, per-layer embeddings of vision / audio data, mRoPE, video
             items, MiniCPM-V / FastVLM media prompts (see above and Phase 4)
       - [x] Streaming audio across turns: `SessionConfig.AudioModalityEnabled` / `VisionModalityEnabled` /
