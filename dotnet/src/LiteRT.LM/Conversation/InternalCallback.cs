@@ -100,7 +100,7 @@ internal sealed class InternalCallback
         _userCallback(DataUtils.TextMessage(text));
     }
 
-    private void SendCompleteMessage(string activeChannelName, bool flushAsPlainText, FinishReason finishReason)
+    private void SendCompleteMessage(string activeChannelName, bool flushAsPlainText, FinishReason finishReason, LiteRT.LM.Executor.ExecutorStats? executorStats)
     {
         if (_cursor < _accumulated.Length)
         {
@@ -115,7 +115,7 @@ internal sealed class InternalCallback
         var complete = _processor.ToMessage(responses, _args);
         ChannelUtil.InsertChannelContentIntoMessage(extracted, complete, custom);
         _completeMessageCallback?.Invoke(complete);
-        _userCallback(EndOfTurn.CreateEndOfTurnMessage(finishReason));
+        _userCallback(EndOfTurn.CreateEndOfTurnMessage(finishReason, executorStats));
     }
 
     private static List<StreamChannel> GetStreamChannels(ModelDataProcessor processor, IReadOnlyList<Channel> customChannels)
@@ -195,7 +195,8 @@ internal sealed class InternalCallback
             SendCompleteMessage(
                 _insideChannel && _activeKind == StreamChannelKind.CustomChannel ? _activeName : "",
                 _insideChannel && _activeKind == StreamChannelKind.TextContent,
-                responses.TaskState == TaskState.Done ? FinishReason.Stop : FinishReason.MaxTokens);
+                responses.TaskState == TaskState.Done ? FinishReason.Stop : FinishReason.MaxTokens,
+                responses.ExecutorStats);
             _cursor = _accumulated.Length;
             return;
         }

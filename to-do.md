@@ -250,7 +250,21 @@ add discovered work. See `CLAUDE.md` for conventions.
       FailedPrecondition). Tests: conversation_test's two `*DependentTaskFailedRemovesTurnFromHistory` cases on a
       session whose earlier prefill failed
 - [ ] Conversation on the async session API (upstream's conversation.cc is callback based; the port's runs turns
-      synchronously); executor stats in the end-of-turn message
+      synchronously)
+- [x] Executor stats in the end-of-turn message: `ExecutorStats` brought up to upstream (`MetricValue` int64 / double
+      variant, substats, optional `GetLatency` / `GetMetric`, `GetMetricAsInt64` / `GetMetricAsDouble`, empty module
+      name by default, deep `Snapshot`, substats in `Subtract` matched by module name, `ToString` = `operator<<`,
+      `AccumulateStat`, `ScopedLatency`); `Conversation/EndOfTurn.cs` ports end_of_turn.{h,cc}
+      (`CreateEndOfTurnMessage(reason, stats)`, `ExecutorStatsToJson` / `ExecutorStatsFromJson` with upstream's
+      messages, `GetExecutorStats`; doubles written like nlohmann so they read back as floats); the internal callback
+      passes the terminal decode response's stats (the conversation's final `Responses` dropped them), appended turns
+      null. Ported: executor_stats_test.cc (`ExecutorStatsTests`), end_of_turn_test.cc (`EndOfTurnTests`, incl.
+      `runtime/testdata/end_of_turn.json`), internal_callback_util_test's OnDone / OnDoneWithExecutorStats
+      (`InternalCallbackTests`), conversation_test's end-of-turn cases on the fake executor (`SessionAdvancedTests`);
+      `SpeculativeGoldenTests` now compares the end-of-turn message's stats, like the golden. Not ported: the C API's
+      `litert_lm_stream_chunk_get_executor_stats_json` (no C API in the port); vision / audio / embedding executors'
+      `latency_stats_` (the port's executors record none yet)
+- [ ] Port the rest of `internal_callback_util_test.cc` (only the end-of-turn cases are in `InternalCallbackTests`)
 - [x] Ported `session_utils_test.cc` (`SessionUtilsTests`): `MaybeGetBosString`, `StringToProcessedInputText`,
       `ApplyPromptTemplates`, `PreprocessContents` moved from `Session` into `SessionUtils` (`Engine/SessionUtils.cs`,
       like upstream's free functions), `CalculateInputDataTokens` with an overload over the engine's getters for the
@@ -303,7 +317,7 @@ add discovered work. See `CLAUDE.md` for conventions.
   `num_decode_tokens` fixed-length decodes, executor stats and max tokens, vision / audio executor marks,
   `Conversation.GetBenchmarkInfo` with the "Init Conversation" phase and the benchmark special cases (no channel
   filtering, closing prefill of an appended turn as token ids). Not ported: profile summaries (no executor profiler)
-- [ ] Conversation leftovers: executor stats in end-of-turn messages, `conversation_test.cc` port
+- [ ] Conversation leftovers: `conversation_test.cc` port (its end-of-turn cases are in `SessionAdvancedTests`)
 - [x] Benchmark (`tools/benchmark/benchmark.cs`, measured like upstream's `litert_lm.Benchmark`): on fake_gemma4
   with 4 threads (upstream's CPU default), runs interleaved with upstream's engine on this shared 4-core machine give
   prefill 14-18k vs 15-19k tok/s (96 tokens) and decode 606-696 vs 616-651 tok/s: on par within the noise. Decode

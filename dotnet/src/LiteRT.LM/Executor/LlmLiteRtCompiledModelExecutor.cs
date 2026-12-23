@@ -65,10 +65,10 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     public RuntimeState RuntimeState { get; } = new();
     public RuntimeConfig RuntimeConfig { get; private set; } = new();
     /// <summary>The accumulated executor statistics since creation (executor_stats_, GetCumulativeExecutorStats).</summary>
-    public ExecutorStats Stats { get; } = new();
+    public ExecutorStats Stats { get; } = new() { ModuleName = ExecutorStats.LlmModuleName };
 
     /// <summary>executor_stats_at_reset_: <see cref="Stats"/> at the last <see cref="ResetExecutorStats"/>.</summary>
-    private ExecutorStats _statsAtReset = new();
+    private ExecutorStats _statsAtReset = new() { ModuleName = ExecutorStats.LlmModuleName };
 
     /// <summary>Port of <c>GetExecutorStats</c>: the statistics accumulated since creation or the last
     /// <see cref="ResetExecutorStats"/>; null when there are none.</summary>

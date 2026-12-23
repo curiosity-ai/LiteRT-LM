@@ -1,4 +1,4 @@
-// Port of runtime/conversation/io_types.h, thinking_config.h, end_of_turn.{h,cc} and channel_util.{h,cc}.
+// Port of runtime/conversation/io_types.h, thinking_config.h and channel_util.{h,cc} (end_of_turn.{h,cc} is EndOfTurn.cs).
 //
 // Port note: a Message is a System.Text.Json JsonObject (upstream: nlohmann::ordered_json).
 using System.Text;
@@ -23,36 +23,6 @@ public sealed record Channel(string ChannelName, string Start, string End, bool 
 
 /// <summary>Configuration of thinking / reasoning generation (ThinkingConfig).</summary>
 public sealed record ThinkingConfig(bool EnableThinking = true, int ThinkingTokenBudget = -1);
-
-/// <summary>Why a turn ended (FinishReason).</summary>
-public enum FinishReason { Stop, MaxTokens, Appended, Cancelled }
-
-/// <summary>Port of end_of_turn.cc.</summary>
-public static class EndOfTurn
-{
-    public const string FinishReasonKey = "finish_reason";
-    public const string ExecutorStatsKey = "executor_stats";
-
-    public static string FinishReasonToString(FinishReason reason) => reason switch
-    {
-        FinishReason.Stop => "stop",
-        FinishReason.MaxTokens => "max_tokens",
-        FinishReason.Appended => "appended",
-        FinishReason.Cancelled => "cancelled",
-        _ => "unknown",
-    };
-
-    /// <summary>Whether <paramref name="message"/> ends a turn (has a non-null finish_reason; a null message also does).</summary>
-    public static bool IsEndOfTurnMessage(JsonObject? message) => message is null || message[FinishReasonKey] is not null;
-
-    /// <summary>CreateEndOfTurnMessage. Port note: the executor stats are not collected yet, so they are always null.</summary>
-    public static JsonObject CreateEndOfTurnMessage(FinishReason reason) => new()
-    {
-        ["role"] = "assistant",
-        [FinishReasonKey] = FinishReasonToString(reason),
-        [ExecutorStatsKey] = null,
-    };
-}
 
 /// <summary>Port of channel_util.cc.</summary>
 public static class ChannelUtil

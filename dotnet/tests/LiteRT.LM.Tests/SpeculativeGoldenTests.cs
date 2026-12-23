@@ -79,7 +79,7 @@ public sealed class SpeculativeGoldenTests
             var message = (JsonObject)turn["message"]!.DeepClone();
             var chunks = new List<string>();
             string? finishReason = null;
-            var before = engine.Executor.Stats.Snapshot();
+            JsonObject? endOfTurn = null;
             LiteRtLmException? error = null;
             try
             {
@@ -88,6 +88,7 @@ public sealed class SpeculativeGoldenTests
                     if (m[EndOfTurn.FinishReasonKey] is JsonValue f)
                     {
                         finishReason = (string)f!;
+                        endOfTurn = m;
                         return;
                     }
                     if (m["content"] is JsonArray items)
@@ -98,7 +99,8 @@ public sealed class SpeculativeGoldenTests
             {
                 error = e;
             }
-            var stats = ExecutorStats.Subtract(engine.Executor.Stats.Snapshot(), before);
+            // The golden's stats are the end-of-turn message's, like the turn's here.
+            var stats = EndOfTurn.GetExecutorStats(endOfTurn);
             var expectedChunks = ((JsonArray)turn["chunks"]!).Select(x => (string)x!).ToList();
             if (turn["finish_reason"] is null && expectedChunks.Count == 0)
             {
@@ -118,8 +120,8 @@ public sealed class SpeculativeGoldenTests
             Assert.Equal(expectedChunks, chunks);
             var expectedStats = (JsonObject)turn["executor_stats"]!;
             foreach (var metric in Metrics)
-                Assert.True((expectedStats[metric] is JsonValue v ? (long)v : 0) == stats.GetMetric(metric),
-                    $"{at}: {metric} {stats.GetMetric(metric)} != {expectedStats[metric]?.ToJsonString() ?? "0"}");
+                Assert.True((expectedStats[metric] is JsonValue v ? (long)v : 0) == (stats?.GetMetricAsInt64(metric) ?? 0),
+                    $"{at}: {metric} {stats?.GetMetricAsInt64(metric)} != {expectedStats[metric]?.ToJsonString() ?? "0"}");
         }
         if (c["plain_replies"] is JsonArray plain) Assert.Equal(plain.Select(p => (string)p!), replies);
     }

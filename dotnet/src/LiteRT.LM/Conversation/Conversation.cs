@@ -562,7 +562,7 @@ public sealed class Conversation
                     throw;
                 }
             }
-            callback(EndOfTurn.CreateEndOfTurnMessage(FinishReason.Appended));
+            callback(EndOfTurn.CreateEndOfTurnMessage(FinishReason.Appended, executorStats: null));
             return;
         }
 
@@ -625,7 +625,8 @@ public sealed class Conversation
             RemoveTurnFromHistory();
             throw;
         }
-        internalCallback.OnResponses(new Responses(final.TaskState));
+        // The terminal response, with the executor stats of the decode (the turn's).
+        internalCallback.OnResponses(new Responses(final.TaskState) { ExecutorStats = final.ExecutorStats });
     }
 
     /// <summary>Port of <c>HasEmptyContent</c>: whether the message has no content, or only empty texts.</summary>

@@ -83,6 +83,8 @@ public sealed class ThinkingGoldenTests
             var r = conversation.SendMessage(new JsonObject { ["role"] = "user", ["content"] = "Hello" },
                 new OptionalArgs { MaxOutputTokens = 12, ExtraContext = [], ThinkingConfig = new ThinkingConfig(true, budget) });
             tokens = conversation.GetTokenCount();
+            // The end-of-turn executor stats hold timings.
+            r.Remove(EndOfTurn.ExecutorStatsKey);
             return r;
         }
         using var tokenizerEngine = Engine.Engine.Create(new EngineSettings { ModelPath = Path.Combine(TestData.Root, (string)Golden["model"]!), MaxNumTokens = 160 });

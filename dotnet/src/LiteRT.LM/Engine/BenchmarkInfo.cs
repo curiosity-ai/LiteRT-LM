@@ -362,9 +362,9 @@ public sealed class BenchmarkInfo
             long emitted = stats.MtpEmittedTokens;
             double acceptance = drafted > 0 ? (double)accepted / drafted : 0.0;
             double tokensPerRound = (double)emitted / mtpRounds;
-            double msPerRound = stats.GetLatency(ExecutorStats.MtpRoundTimeLatency).TotalMilliseconds / mtpRounds;
-            double draftMs = stats.GetLatency(ExecutorStats.MtpDraftingTimeLatency).TotalMilliseconds / mtpRounds;
-            double verifyMs = stats.GetLatency(ExecutorStats.MtpVerifyTimeLatency).TotalMilliseconds / mtpRounds;
+            double msPerRound = stats.MtpRoundTime.TotalMilliseconds / mtpRounds;
+            double draftMs = stats.MtpDraftingTime.TotalMilliseconds / mtpRounds;
+            double verifyMs = stats.MtpVerifyTime.TotalMilliseconds / mtpRounds;
             // Re-priming decodes count as plain decodes, so the round share is below 100% even when every Decode() call
             // speculates.
             double roundPct = 100.0 * mtpRounds / (double)(mtpRounds + plainSteps);
@@ -376,9 +376,9 @@ public sealed class BenchmarkInfo
             PrintSummaryLine(os, "Time per round", $"{F2(msPerRound)} ms (draft {F2(draftMs)} ms, verify {F2(verifyMs)} ms)");
             PrintSummaryLine(os, "Plain decodes",
                 plainSteps > 0 ? $"{plainSteps} (incl. re-priming), {F2(stats.PlainStepTime.TotalMilliseconds / plainSteps)} ms/step" : "0");
-            if (stats.HasMetric(ExecutorStats.MtpModeSwitchesMetric))
+            if (stats.GetMetric(ExecutorStats.MtpModeSwitchesMetric) is not null)
                 PrintSummaryLine(os, "Mode switches", stats.MtpModeSwitches.ToString(CultureInfo.InvariantCulture));
-            if (stats.HasMetric(ExecutorStats.MtpLenientAcceptedTokensMetric))
+            if (stats.GetMetric(ExecutorStats.MtpLenientAcceptedTokensMetric) is not null)
             {
                 long lenient = stats.MtpLenientAcceptedTokens;
                 PrintSummaryLine(os, "Lenient accepts", $"{lenient} ({F1(accepted > 0 ? 100.0 * lenient / accepted : 0.0)}% of accepted)");
@@ -398,14 +398,14 @@ public sealed class BenchmarkInfo
             long drafted = stats.DraftVerifyDraftTokens;
             long accepted = stats.DraftVerifyAcceptedTokens;
             long emitted = stats.DraftVerifyEmittedTokens;
-            double verifyMs = stats.GetLatency(ExecutorStats.DraftVerifyTimeLatency).TotalMilliseconds;
+            double verifyMs = stats.DraftVerifyTime.TotalMilliseconds;
             os.Append(Separator);
             os.Append("  Draft Verification:\n");
             PrintSummaryLine(os, "Verifications", $"{verifications} ({passes} passes)");
             PrintSummaryLine(os, "Acceptance rate", $"{F1(drafted > 0 ? 100.0 * accepted / drafted : 0.0)}% ({accepted} of {drafted} draft tokens)");
             PrintSummaryLine(os, "Tokens per pass", $"{F2(passes > 0 ? (double)emitted / passes : 0.0)} ({emitted} emitted)");
             PrintSummaryLine(os, "Time per pass", $"{F2(passes > 0 ? verifyMs / passes : 0.0)} ms ({F2(verifyMs / verifications)} ms per verification)");
-            if (stats.HasMetric(ExecutorStats.DraftVerifyLenientAcceptedTokensMetric))
+            if (stats.GetMetric(ExecutorStats.DraftVerifyLenientAcceptedTokensMetric) is not null)
             {
                 long lenient = stats.DraftVerifyLenientAcceptedTokens;
                 PrintSummaryLine(os, "Lenient accepts", $"{lenient} ({F1(accepted > 0 ? 100.0 * lenient / accepted : 0.0)}% of accepted)");

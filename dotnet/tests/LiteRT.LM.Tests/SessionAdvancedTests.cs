@@ -1276,6 +1276,144 @@ public class SessionAdvancedTests
         Assert.Equal(TimeSpan.FromMilliseconds(8), asyncTerminalStats.PlainStepTime);
     }
 
+    // ---- conversation_test's end-of-turn cases (the session's decode stands for the mocked RunDecodeAsync) ----
+
+    /// <summary>conversation_test's kTestJinjaPromptTemplate.</summary>
+    private const string TestJinjaPromptTemplate = """
+
+        {%- for message in messages -%}
+          {{- '<start_of_turn>' + message.role + '\n' -}}
+          {%- if message.content is string -%}
+            {{- message.content + '<end_of_turn>\n' -}}
+          {%- else -%}
+            {{- message.content[0].text + '<end_of_turn>\n' -}}
+          {%- endif -%}
+        {%- endfor -%}
+        """;
+
+    /// <summary>The prefill tokens of the user turn "How are you?" in <see cref="TestJinjaPromptTemplate"/> (with the
+    /// start token).</summary>
+    private int[] HowAreYouPrefillTokens() => [2, .. _tokenizer.TextToTokenIds("<start_of_turn>user\nHow are you?<end_of_turn>\n")];
+
+    /// <summary>A conversation with <see cref="TestJinjaPromptTemplate"/> over <paramref name="executor"/>.</summary>
+    private LiteRT.LM.Conversation.Conversation CreateTestTemplateConversation(LlmExecutor executor)
+    {
+        var engine = Engine.Engine.CreateForTesting(_tokenizer, executor);
+        var sessionConfig = CreateSessionConfig();
+        sessionConfig.ApplyPromptTemplateInSession = false;
+        return LiteRT.LM.Conversation.Conversation.Create(engine, new LiteRT.LM.Conversation.ConversationConfig
+        {
+            SessionConfig = sessionConfig,
+            OverwriteProcessorConfig = new LiteRT.LM.Conversation.Gemma3DataProcessorConfig(),
+            OverwritePromptTemplate = new LiteRT.LM.Components.PromptTemplate(TestJinjaPromptTemplate),
+        });
+    }
+
+    /// <summary>The executor stats of <paramref name="numSteps"/> steps of <see cref="StatsFakeLlmExecutor"/>.</summary>
+    private static ExecutorStats PlainSteps(int numSteps)
+    {
+        var stats = new ExecutorStats { ModuleName = "LLM" };
+        for (int i = 0; i < numSteps; i++) stats.AccumulatePlainStep(TimeSpan.FromMilliseconds(4));
+        return stats;
+    }
+
+    private static System.Text.Json.Nodes.JsonObject WithoutEndOfTurnFields(System.Text.Json.Nodes.JsonObject message)
+    {
+        var copy = (System.Text.Json.Nodes.JsonObject)message.DeepClone();
+        copy.Remove(LiteRT.LM.Conversation.EndOfTurn.FinishReasonKey);
+        copy.Remove(LiteRT.LM.Conversation.EndOfTurn.ExecutorStatsKey);
+        return copy;
+    }
+
+    [Fact]
+    public void ConversationSendMessageWithoutExecutorStats()
+    {
+        // conversation_test's SendMessage (its end-of-turn part): the decode reported no executor stats (the fake
+        // executor has none), so the turn ends with null stats.
+        var executor = CreateFakeLlmExecutor([HowAreYouPrefillTokens()], HowsItGoingDecodeTokens());
+        var conversation = CreateTestTemplateConversation(executor);
+        var userMessage = UserMessage("How are you?");
+
+        var response = conversation.SendMessage(userMessage);
+
+        var assistantMessage = System.Text.Json.Nodes.JsonNode.Parse("""
+            {"role": "assistant", "content": [{"type": "text", "text": "How's it going?"}]}
+            """);
+        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(assistantMessage, WithoutEndOfTurnFields(response)), response.ToJsonString());
+        Assert.Equal(2, conversation.History.Count);
+        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(assistantMessage, conversation.History[1]));
+        Assert.Equal("stop", (string?)response[LiteRT.LM.Conversation.EndOfTurn.FinishReasonKey]);
+        Assert.True(response.ContainsKey(LiteRT.LM.Conversation.EndOfTurn.ExecutorStatsKey));
+        Assert.Null(response[LiteRT.LM.Conversation.EndOfTurn.ExecutorStatsKey]);
+    }
+
+    [Fact]
+    public void ConversationSendMessageReturnsTheEndOfTurnFields()
+    {
+        // conversation_test's SendMessageReturnsTheEndOfTurnFields: the decode's 8 steps (7 texts and the stop token).
+        var executor = new StatsFakeLlmExecutor(_tokenizer.VocabSize, [HowAreYouPrefillTokens()], HowsItGoingDecodeTokens());
+        var conversation = CreateTestTemplateConversation(executor);
+        var userMessage = UserMessage("How are you?");
+
+        var response = conversation.SendMessage(userMessage);
+
+        Assert.Equal("stop", (string?)response[LiteRT.LM.Conversation.EndOfTurn.FinishReasonKey]);
+        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(LiteRT.LM.Conversation.EndOfTurn.ExecutorStatsToJson(PlainSteps(8)),
+            response[LiteRT.LM.Conversation.EndOfTurn.ExecutorStatsKey]), response.ToJsonString());
+        // The history keeps the complete message without the end-of-turn fields.
+        Assert.Equal(2, conversation.History.Count);
+        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(userMessage, conversation.History[0]));
+        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(WithoutEndOfTurnFields(response), conversation.History[1]));
+        Assert.False(conversation.History[^1].ContainsKey(LiteRT.LM.Conversation.EndOfTurn.FinishReasonKey));
+    }
+
+    [Fact]
+    public void ConversationSendMessageAsyncEndsTheTurnWithTheEndOfTurnMessage()
+    {
+        // conversation_test's SendMessageAsyncEndsTheTurnWithTheEndOfTurnMessage: the decode fills the context window
+        // after 2 steps (upstream's mock reports kMaxNumTokensReached with MTP stats).
+        int[] prefillTokens = HowAreYouPrefillTokens();
+        var executor = new StatsFakeLlmExecutor(_tokenizer.VocabSize, [prefillTokens], HowsItGoingDecodeTokens());
+        executor.GetMutableExecutorSettings().MaxNumTokens = prefillTokens.Length + 2;
+        var conversation = CreateTestTemplateConversation(executor);
+        var messages = new List<System.Text.Json.Nodes.JsonObject>();
+
+        conversation.SendMessageStream(UserMessage("How are you?"), messages.Add);
+
+        // The 2 decoded texts, then the end of the turn.
+        Assert.Equal(3, messages.Count);
+        Assert.DoesNotContain(messages[..^1], LiteRT.LM.Conversation.EndOfTurn.IsEndOfTurnMessage);
+        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(
+            LiteRT.LM.Conversation.EndOfTurn.CreateEndOfTurnMessage(LiteRT.LM.Conversation.FinishReason.MaxTokens, PlainSteps(2)), messages[^1]),
+            string.Join(" | ", messages.Select(m => m.ToJsonString())));
+    }
+
+    [Fact]
+    public void ConversationAppendedTurnEndsWithoutExecutorStats()
+    {
+        // Port addition: an appended message isn't decoded, so its end-of-turn message has null stats (upstream passes
+        // std::nullopt), even when the executor reports stats. Appending needs a template that renders single turns.
+        LiteRT.LM.Conversation.Conversation Create(LlmExecutor executor) =>
+            LiteRT.LM.Conversation.Conversation.Create(Engine.Engine.CreateForTesting(_tokenizer, executor), new LiteRT.LM.Conversation.ConversationConfig
+            {
+                SessionConfig = CreateSessionConfig(),
+                OverwriteProcessorConfig = new LiteRT.LM.Conversation.Gemma3DataProcessorConfig(),
+                OverwritePromptTemplate = new LiteRT.LM.Components.PromptTemplate(File.ReadAllText(
+                    Path.Combine(TestData.Root, "runtime", "components", "testdata", "google-gemma-3n-e2b-it-tools-multi-prefill.jinja"))),
+            });
+        var userMessage = UserMessage("How are you?");
+        var args = new LiteRT.LM.Conversation.OptionalArgs { HasPendingMessage = true };
+        string text = Create(CreateFakeLlmExecutor([], [])).RenderMessageIntoString(userMessage, args);
+        var conversation = Create(new StatsFakeLlmExecutor(_tokenizer.VocabSize, [[2, .. _tokenizer.TextToTokenIds(text)]], HowsItGoingDecodeTokens()));
+        var messages = new List<System.Text.Json.Nodes.JsonObject>();
+
+        conversation.SendMessageStream(userMessage, messages.Add, args);
+
+        var endOfTurn = Assert.Single(messages);
+        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(
+            LiteRT.LM.Conversation.EndOfTurn.CreateEndOfTurnMessage(LiteRT.LM.Conversation.FinishReason.Appended, null), endOfTurn));
+    }
+
     // ---- CloneAsync (port additions: upstream has no CloneAsync cases; SessionCloneAsyncTests runs it on a model) ----
 
     [Fact]
