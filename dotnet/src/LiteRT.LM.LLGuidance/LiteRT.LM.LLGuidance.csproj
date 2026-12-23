@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Pure C# port of llguidance (guidance-ai/llguidance 1.9.1): toktrie, derivre and the regex-syntax front end it uses.</Description>
+    <Description>Pure C# port of llguidance (guidance-ai/llguidance 1.9.1): toktrie, derivre, the regex-syntax front end, the Earley parser, lark and JSON-schema grammars and the constraint / matcher API.</Description>
     <RootNamespace>LiteRT.LM.LLGuidance</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

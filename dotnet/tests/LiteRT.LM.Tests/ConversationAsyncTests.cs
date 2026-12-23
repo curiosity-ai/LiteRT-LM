@@ -94,6 +94,18 @@ public sealed class ConversationAsyncTests
     }
 
     [Fact]
+    public async Task AbandoningAStreamCancelsTheTurnAndFreesTheEngine()
+    {
+        using var engine = CreateEngine();
+        var c = Create(engine);
+        await foreach (var _ in c.SendMessageStreamAsync(User("Tell me a long story."), Args(40))) break;
+        Assert.Empty(c.History);
+        var reply = await c.SendMessageAsync(User("Hello"), Args()).WaitAsync(TimeSpan.FromMinutes(2));
+        Assert.NotNull(reply);
+        Assert.Equal(2, c.History.Count);
+    }
+
+    [Fact]
     public async Task CancellingQueuedWorkFailsItBeforeItStarts()
     {
         using var engine = CreateEngine();

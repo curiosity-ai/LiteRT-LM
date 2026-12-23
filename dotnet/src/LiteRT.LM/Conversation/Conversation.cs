@@ -331,15 +331,46 @@ public sealed class Conversation
     public async IAsyncEnumerable<JsonObject> SendMessageStreamAsync(JsonObject message, OptionalArgs? args = null,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellation = default)
     {
-        var channel = System.Threading.Channels.Channel.CreateUnbounded<JsonObject>(new() { SingleReader = true, SingleWriter = true });
+        // Port note: upstream calls the stream callback synchronously on the engine thread, so decoding waits for the
+        // consumer. A capacity-1 channel keeps that backpressure (an unbounded one let the whole reply finish before the
+        // consumer saw its first chunk, so cancelling from the consumer raced the decoder).
+        var channel = System.Threading.Channels.Channel.CreateBounded<JsonObject>(new System.Threading.Channels.BoundedChannelOptions(1)
+        {
+            SingleReader = true, SingleWriter = true, FullMode = System.Threading.Channels.BoundedChannelFullMode.Wait,
+        });
         var linked = Link(cancellation, args?.TaskGroupId);
+        var token = linked.Token;
         var run = Track(_engine.RunSerializedAsync(() =>
         {
-            SendMessageStreamCore(message, m => channel.Writer.TryWrite(m), args, linked.Token);
+            SendMessageStreamCore(message, m =>
+            {
+                try
+                {
+                    channel.Writer.WriteAsync(m, token).AsTask().GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException)
+                {
+                    // The decoder sees the cancelled token at its next check and fails the turn with Cancelled.
+                }
+            }, args, token);
             return true;
-        }, linked.Token), linked);
+        }, token), linked);
         _ = run.ContinueWith(t => channel.Writer.TryComplete(t.Exception?.InnerException), TaskScheduler.Default);
-        await foreach (var m in channel.Reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false)) yield return m;
+        bool finished = false;
+        try
+        {
+            await foreach (var m in channel.Reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false)) yield return m;
+            finished = true;
+        }
+        finally
+        {
+            if (!finished && !run.IsCompleted)
+            {
+                // The consumer stopped reading early: cancel the turn so the engine thread is not left waiting.
+                try { linked.Cancel(); } catch (ObjectDisposedException) { }
+                try { await run.ConfigureAwait(false); } catch (LiteRtLmException) { }
+            }
+        }
         await run.ConfigureAwait(false);
     }
 
