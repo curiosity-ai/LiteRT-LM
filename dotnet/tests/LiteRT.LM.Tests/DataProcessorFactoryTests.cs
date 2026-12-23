@@ -72,6 +72,48 @@ public sealed class DataProcessorFactoryTests
         AssertInvalid(() => Config(generic, tools, text: new TextContentConfig { Start = "<|message_model|>", End = "<|end_message|>" }));
     }
 
+    /// <summary>CreateGemma4DataProcessorConfig: merge_patches and skip_mel_spectrogram_extraction (the 12B layout,
+    /// golden-tested in tests/golden/multimodal_gemma4_merged).</summary>
+    [Fact]
+    public void Gemma4MergePatchesAndSkipMel()
+    {
+        var plain = Assert.IsType<Gemma4DataProcessorConfig>(Config(new LlmModelType { Gemma4 = new Gemma4() }));
+        Assert.Equal((false, false), (plain.MergePatches, plain.SkipMelSpectrogramExtraction));
+        var g = Assert.IsType<Gemma4DataProcessorConfig>(Config(new LlmModelType
+        {
+            Gemma4 = new Gemma4 { MergePatches = true, SkipMelSpectrogramExtraction = true },
+        }));
+        Assert.Equal((true, true), (g.MergePatches, g.SkipMelSpectrogramExtraction));
+    }
+
+    /// <summary>CreateLfm2DataProcessor of model_data_processor_factory_test.cc, plus the image fields of the proto.</summary>
+    [Fact]
+    public void CreateLfm2DataProcessor()
+    {
+        var config = Assert.IsType<Lfm2DataProcessorConfig>(Config(new LlmModelType { Lfm2 = new Lfm2() }));
+        var processor = ModelDataProcessorFactory.CreateModelDataProcessor(config, null);
+        Assert.Single(processor.ToInputDataVector("test prompt", [], new DataProcessorArguments()));
+        Assert.Equal(16, config.PatchWidth);
+        Assert.Equal(16, config.PatchHeight);
+        Assert.Equal((1024, 2, 512, 512, 1.0f / 255), (config.MaxNumPatches, config.PoolingKernelSize, config.ImageHeight, config.ImageWidth,
+            config.NormalizationRescaleFactor));
+        Assert.Equal([0.5f, 0.5f, 0.5f], config.NormalizationMean);
+        var lfm2 = new Lfm2
+        {
+            StartOfImageToken = new TokenUnion { TokenStr = "<boi>" }, EndOfImageToken = new TokenUnion { TokenStr = "<eoi>" },
+            PatchWidth = 14, PatchHeight = 14, MaxNumPatches = 256, PoolingKernelSize = 4, ImageTensorHeight = 224, ImageTensorWidth = 336,
+            NormalizationRescaleFactor = 0.5f, CodeFenceStart = "<tc>", CodeFenceEnd = "</tc>", EscapeFenceStrings = false,
+        };
+        lfm2.NormalizationMean.Add([0.1f, 0.2f, 0.3f]);
+        lfm2.NormalizationStd.Add([0.4f, 0.5f, 0.6f]);
+        var c = Assert.IsType<Lfm2DataProcessorConfig>(Config(new LlmModelType { Lfm2 = lfm2 }));
+        Assert.Equal(("<boi>", "<eoi>", 14, 14, 256, 4, 224, 336, 0.5f), (c.BoiToken, c.EoiToken, c.PatchWidth, c.PatchHeight, c.MaxNumPatches,
+            c.PoolingKernelSize, c.ImageHeight, c.ImageWidth, c.NormalizationRescaleFactor));
+        Assert.Equal([0.1f, 0.2f, 0.3f], c.NormalizationMean);
+        Assert.Equal([0.4f, 0.5f, 0.6f], c.NormalizationStd);
+        Assert.Equal(("<tc>", "</tc>", false), (c.CodeFenceStart, c.CodeFenceEnd, c.EscapeFenceStrings));
+    }
+
     [Fact]
     public void ModelSpecificConfigs()
     {

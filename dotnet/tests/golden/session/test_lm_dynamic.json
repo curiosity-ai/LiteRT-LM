@@ -1,0 +1,492 @@
+{
+ "model": "runtime/testdata/test_lm_dynamic.litertlm",
+ "max_num_tokens": 128,
+ "bos_token_id": 1,
+ "eos_token_ids": [
+  [
+   2
+  ]
+ ],
+ "cases": [
+  {
+   "prompt": "Hello",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 14647 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "Hello",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 6496 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "Hello",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 10722 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "Hello",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 9049 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "Hello",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -79.3544692993164
+   ],
+   "token_lengths": [
+    8
+   ],
+   "token_scores": [
+    [
+     -9.863896369934082,
+     -10.005484580993652,
+     -10.13588809967041,
+     -9.388158798217773,
+     -9.80092716217041,
+     -10.302878379821777,
+     -9.937455177307129,
+     -9.919783592224121
+    ]
+   ]
+  },
+  {
+   "prompt": "Hello",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "error": "litert_lm_session_run_text_scoring failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Target text size should be 1 unless every target text is a single token."
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 12838 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 14112 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 9385 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 8172 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -79.51666259765625
+   ],
+   "token_lengths": [
+    8
+   ],
+   "token_scores": [
+    [
+     -9.854037284851074,
+     -10.30240249633789,
+     -9.82757568359375,
+     -9.633501052856445,
+     -10.057632446289062,
+     -9.731005668640137,
+     -10.04177474975586,
+     -10.068737030029297
+    ]
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "error": "litert_lm_session_run_text_scoring failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Target text size should be 1 unless every target text is a single token."
+  },
+  {
+   "prompt": "The capital of France is",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 5421 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "The capital of France is",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 10902 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "The capital of France is",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 6869 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "The capital of France is",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 13411 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "The capital of France is",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -77.5935287475586
+   ],
+   "token_lengths": [
+    8
+   ],
+   "token_scores": [
+    [
+     -9.974719047546387,
+     -9.926663398742676,
+     -9.50441837310791,
+     -9.957193374633789,
+     -9.744499206542969,
+     -9.14762020111084,
+     -9.625844955444336,
+     -9.71257209777832
+    ]
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "error": "litert_lm_session_run_text_scoring failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Target text size should be 1 unless every target text is a single token."
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 14238 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 5117 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 13984 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 10910 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -77.60559844970703
+   ],
+   "token_lengths": [
+    8
+   ],
+   "token_scores": [
+    [
+     -9.851361274719238,
+     -9.90704345703125,
+     -9.704723358154297,
+     -9.557206153869629,
+     -9.456770896911621,
+     -9.3915376663208,
+     -10.125625610351562,
+     -9.611334800720215
+    ]
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "error": "litert_lm_session_run_text_scoring failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Target text size should be 1 unless every target text is a single token."
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 5790 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 5610 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 5001 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 8408 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -77.04243469238281
+   ],
+   "token_lengths": [
+    8
+   ],
+   "token_scores": [
+    [
+     -9.660993576049805,
+     -9.424468040466309,
+     -9.99674129486084,
+     -9.433353424072266,
+     -9.474562644958496,
+     -9.647958755493164,
+     -10.004572868347168,
+     -9.399787902832031
+    ]
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "error": "litert_lm_session_run_text_scoring failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Target text size should be 1 unless every target text is a single token."
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 15263 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 6872 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 13009 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "error": "litert_lm_session_run_decode failed with status NOT_FOUND (5): NOT_FOUND: Token id 16144 is out of range. Vocab size is 4000"
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -77.7760238647461
+   ],
+   "token_lengths": [
+    8
+   ],
+   "token_scores": [
+    [
+     -9.979310035705566,
+     -9.798508644104004,
+     -9.646770477294922,
+     -9.604394912719727,
+     -9.758549690246582,
+     -9.76482105255127,
+     -9.59073257446289,
+     -9.632939338684082
+    ]
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "error": "litert_lm_session_run_text_scoring failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Target text size should be 1 unless every target text is a single token."
+  }
+ ]
+}

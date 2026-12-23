@@ -1,7 +1,9 @@
 // Port of runtime/core/tasks.cc: Prefill, Decode (DecodeOneStep with the internal sampler,
 // StopTokenStreamFilter, ShouldStop) and Score / ScoreSingleTokenTargets.
-// Not ported: external samplers, constraints (repetition penalty, no-repeat n-gram, suppressed tokens,
-// constrained decoding, thinking budget), speculative draft verification, benchmark timing, streaming callbacks.
+// Decode passes the session's speculative decoding config to the executor's steps, verifies a caller's draft in the first
+// step (DecodeConfig.DraftTokenIds), and handles steps of several tokens (speculative rounds): they are cut to the output
+// and context budgets and, after a stop token, rolled back so that the executor ends as after single-token steps.
+// Not ported: external samplers, LLGuidance constraints, benchmark timing.
 using LiteRT.LM.Components;
 using LiteRT.LM.Executor;
 
@@ -10,13 +12,13 @@ namespace LiteRT.LM.Engine;
 internal static class Tasks
 {
     /// <summary>Port of <c>TryGetMaxNumTokens</c>.</summary>
-    private static int MaxNumTokens(LlmLiteRtCompiledModelExecutor e) => e.Settings.MaxNumTokens > 0 ? e.Settings.MaxNumTokens : int.MaxValue;
+    private static int MaxNumTokens(LockedLlmExecutor e) => e.Settings.MaxNumTokens > 0 ? e.Settings.MaxNumTokens : int.MaxValue;
 
     /// <summary>Port of <c>Tasks::Prefill</c> for token ids.</summary>
-    public static Responses Prefill(LlmLiteRtCompiledModelExecutor executor, int[] tokenIds) => Prefill(executor, new ExecutorInputs(tokenIds));
+    public static Responses Prefill(LockedLlmExecutor executor, int[] tokenIds) => Prefill(executor, new ExecutorInputs(tokenIds));
 
     /// <summary>Port of <c>Tasks::Prefill</c>.</summary>
-    public static Responses Prefill(LlmLiteRtCompiledModelExecutor executor, ExecutorInputs inputs)
+    public static Responses Prefill(LockedLlmExecutor executor, ExecutorInputs inputs)
     {
         int[] tokenIds = inputs.TokenIds;
         int max = MaxNumTokens(executor);
@@ -84,10 +86,20 @@ internal static class Tasks
         hitStopTokens || currentStep >= maxNumTokens || numDecodedSteps >= maxOutputTokens;
 
     /// <summary>Port of <c>Tasks::Decode</c> with the executor's internal sampler.</summary>
-    public static Responses Decode(LlmLiteRtCompiledModelExecutor executor, Tokenizer.Tokenizer tokenizer, StopTokenDetector stopTokenDetector,
+    public static Responses Decode(LockedLlmExecutor executor, Tokenizer.Tokenizer tokenizer, StopTokenDetector stopTokenDetector,
         int numOutputCandidates, RandomState randomState, int maxOutputTokens, Action<Responses>? callback = null, CancellationToken cancellation = default,
-        DecodeConfig? decodeConfig = null)
+        DecodeConfig? decodeConfig = null, SpeculativeDecodingConfig? speculativeDecodingConfig = null)
     {
+        var draftTokenIds = decodeConfig?.DraftTokenIds ?? [];
+        if (draftTokenIds.Count > 0)
+        {
+            // The budgets may cut the draft, even to nothing, before VerifyDraft sees it: the whole draft is checked here.
+            if (numOutputCandidates != 1) throw LiteRtLmException.FailedPrecondition("Draft verification supports a single output candidate only.");
+            if (!executor.SupportsDraftVerification)
+                throw LiteRtLmException.FailedPrecondition("Draft verification is not supported by backend: LiteRT Compiled Model");
+            DraftVerification.ValidateDraftTokenIds([.. draftTokenIds], executor.VocabSize);
+        }
+        var pendingDraft = draftTokenIds.ToList();
         // DecodeOneStep::Create: the enabled constraints, in upstream's order, over the tokenizer's vocabulary.
         var composite = new Components.ConstrainedDecoding.CompositeConstraint();
         if (decodeConfig?.RepetitionPenaltyConfig is { Enabled: true } rp)
@@ -111,12 +123,35 @@ internal static class Tasks
         while (true)
         {
             if (cancellation.IsCancellationRequested) throw new LiteRtLmException(StatusCode.Cancelled, "Process cancelled.");
-            // DecodeOneStep::Run with the internal sampling path: one token per candidate.
-            var tokenIds = executor.Decode(randomState, constrainedDecoder);
+            // max_output_tokens and max_num_tokens count tokens, not steps: a speculative step must not take the turn past
+            // either limit (at least one token per step, ShouldStop ends the turn).
+            int tokensInContext = executor.CurrentStep;
+            int outputBudgetLeft = maxOutputTokens == int.MaxValue ? int.MaxValue : maxOutputTokens - (tokensInContext - stepBefore);
+            int contextBudgetLeft = maxNumTokens == int.MaxValue ? int.MaxValue : maxNumTokens - tokensInContext;
+            int maxTokensThisStep = Math.Max(1, Math.Min(outputBudgetLeft, contextBudgetLeft));
+            // DecodeOneStep::Run with the internal sampling path.
+            if (pendingDraft.Count >= maxTokensThisStep) pendingDraft.RemoveRange(maxTokensThisStep - 1, pendingDraft.Count - (maxTokensThisStep - 1));
+            int[][] tokenIds;
+            if (pendingDraft.Count > 0)
+            {
+                var draft = pendingDraft.ToArray();
+                pendingDraft.Clear();
+                tokenIds = [[.. executor.VerifyDraft(draft, randomState, constrainedDecoder, speculativeDecodingConfig, cancellation).Tokens]];
+            }
+            else tokenIds = executor.Decode(randomState, constrainedDecoder, speculativeDecodingConfig);
             bool allDone = false;
             var stepTexts = new string[numOutputCandidates];
             var stepIds = new int[numOutputCandidates][];
             int sequenceLength = tokenIds[0].Length;
+            for (int b = 1; b < tokenIds.Length; b++)
+                if (tokenIds[b].Length != sequenceLength)
+                    throw LiteRtLmException.Internal("The current implementation of ProcessTokens() requires that latest_tokens must contain sequences of the same length.");
+            if (sequenceLength > maxTokensThisStep)
+            {
+                // Drop the tokens beyond the budget, so that the last emitted token becomes the pending input token.
+                executor.SetCurrentStep(executor.CurrentStep - (sequenceLength - maxTokensThisStep));
+                sequenceLength = maxTokensThisStep;
+            }
             for (int step = 0; step < sequenceLength && !allDone; step++)
             {
                 var stepTokens = new int[numOutputCandidates][];
@@ -167,7 +202,7 @@ internal static class Tasks
     }
 
     /// <summary>Port of <c>Tasks::Score</c> (and <c>ScoreSingleTokenTargets</c>).</summary>
-    public static Responses Score(LlmLiteRtCompiledModelExecutor executor, Tokenizer.Tokenizer tokenizer, IReadOnlyList<string> targetTexts,
+    public static Responses Score(LockedLlmExecutor executor, Tokenizer.Tokenizer tokenizer, IReadOnlyList<string> targetTexts,
         float temperature, int lastPrefillTokenId, bool storeTokenLengths)
     {
         int n = targetTexts.Count;

@@ -16,6 +16,12 @@ Variants:
            tf_lite_audio_encoder_hw: src_inputs [1,128,128], mask [1,128] bool -> features [1,32,16],
              mask_out [1,32] (4 mel frames per audio token, like Gemma 4's 40 ms tokens).
            tf_lite_audio_adapter, tf_lite_end_of_vision, tf_lite_end_of_audio.
+  gemma4_merged  as gemma4 with merge_patches and skip_mel_spectrogram_extraction (the 12B layout):
+           tf_lite_vision_encoder: vision_4 / vision_16 take merged patches (each 3x3 patch group is one row):
+             images [1,T,6912] f32, positions_xy [1,T,2] i32 (merged-grid coordinates) -> features [1,T,16], one token
+             per merged patch: tanh(patch @ W + b + pos_x[x] + pos_y[y]) (padding = -1 gives zero rows).
+           tf_lite_audio_encoder_hw: src_inputs [1,32,640] (raw PCM frames of 640 samples, one audio token each),
+             mask [1,32] bool -> features [1,32,16], mask_out [1,32].
   generic  LlmMetadata generic_model with images and audio enabled: custom placeholders / tokens / prefixes, fixed
            48x32 (height x width) images, a custom 64-bin log-mel config, add_image_end, no audio end.
            tf_lite_vision_encoder: images [1,48,32,3] -> features [1,6,16] (16x16 average pool); adapter -> [1,6,32].
@@ -28,6 +34,11 @@ Variants:
              positions_xy [1,1088,2] i32, vit_positions [1,1088,2] i32 -> features [1,64,32]; token t is the mean of
              patches 17t..17t+16 of tanh(patch @ W + b + vit_x[.] + vit_y[.] + pos_x[.] + pos_y[.]) (padding = -1),
              projected to the model dimension. KV cache of 1024 entries (an image is up to 10 slices).
+  lfm2     LlmMetadata lfm2 (images resized to 64x96, 16x16 patches, max_num_patches 24, pooling 2, a non-default
+           normalization) with the LFM2 chat template (models/lfm2), no audio. Lfm2DataProcessor splits at <image>.
+           tf_lite_vision_encoder: the single-input LFM2-VL-style encoder without an adapter: images [1,24,768] f32 ->
+             features [1,6,32]; token t is the mean of tanh(patch @ W + b + pos[p]) over patches p = 4t..4t+3,
+             projected to the model dimension.
   fastvlm  LlmMetadata fast_vlm (image_tensor_height 64, image_tensor_width 48; FastVlmDataProcessor splits at
            <image_soft_token>, no begin / end tokens), no audio.
            tf_lite_vision_encoder: images [1,64,48,3] -> features [1,12,16] (16x16 average pool); adapter -> [1,12,32].
@@ -88,6 +99,16 @@ VARIANTS = {
         template="models/gemma4/chat_template_e2b_e4b.jinja",
         patch=16, pool=3, signatures=[4, 16],  # output tokens per signature
         mel=128, audio_frames=128, audio_shrink=4, end_of_audio=True),
+    # The Gemma 4 12B-style variant: merged 3x3 patch groups (merge_patches) and raw 640-sample PCM frames instead of
+    # log-mel spectrograms (skip_mel_spectrogram_extraction).
+    "gemma4_merged": dict(
+        seed=20261231,
+        special=["<|turn>", "<turn|>", "<|image>", "<image|>", "<|audio>", "<audio|>", "<|image|>", "<|audio|>",
+                 "<|think|>", "<|channel>", "<channel|>"],
+        stop="<turn|>",
+        template="models/gemma4/chat_template_e2b_e4b.jinja",
+        patch=16, pool=3, signatures=[4, 16], merge=True,
+        mel=640, audio_frames=32, audio_shrink=1, end_of_audio=True, skip_mel=True),
     "generic": dict(
         seed=20261224,
         special=["<|user|>", "<|assistant|>", "<|system|>", "<|end|>", "<image_start>", "<image_end>",
@@ -119,6 +140,14 @@ VARIANTS = {
         template=None,  # GENERIC_TEMPLATE
         mel=64, audio_frames=32, audio_shrink=4, end_of_audio=True, streaming_audio=dict(overlap=8, skip_tokens=2),
         end_of_vision=False, ctx=1024),
+    "lfm2": dict(
+        seed=20261230,
+        special=["<|startoftext|>", "<|im_start|>", "<|im_end|>", "<|image_start|>", "<|image_end|>", "<image>",
+                 "<|tool_call_start|>", "<|tool_call_end|>", "<think>", "</think>"],
+        stop="<|im_end|>",
+        template="models/lfm2/chat_template.jinja",
+        lfm2=dict(image_hw=(64, 96), patch=16, pool=2),
+        audio=False, end_of_vision=False),
     "fastvlm": dict(
         seed=20261227,
         special=["<|im_start|>", "<|im_end|>", "<image_soft_token>"],
@@ -325,6 +354,25 @@ def build_models(work, sp, v):
                [tf.TensorSpec([1, n_t, pd], tf.float32, name="images"),
                 tf.TensorSpec([1, n_t, pd], tf.float32, name="images_t1"),
                 tf.TensorSpec([1, n_t, 2], tf.int32, name="positions_xy")])
+    elif "lfm2" in v:
+        c = v["lfm2"]
+        h, wd = c["image_hw"]
+        n_p = (h // c["patch"]) * (wd // c["patch"])
+        n_t = n_p // (c["pool"] * c["pool"])
+        pd = c["patch"] * c["patch"] * 3
+        vis_w1 = w(pd, DV, scale=2.0 / np.sqrt(pd))
+        vis_b1 = w(DV, scale=0.5)
+        vis_pos = w(n_p, DV, scale=0.5)
+        vis_w2 = w(DV, D, scale=1.0)
+        group = tf.constant(np.repeat(np.arange(n_t), n_p // n_t).astype(np.int32))
+
+        def lfm2_encoder(images):
+            feats = tf.tanh(tf.matmul(images[0], vis_w1) + vis_b1 + vis_pos)
+            onehot = tf.one_hot(group, n_t, dtype=tf.float32)  # [P, T]
+            pooled = tf.matmul(onehot, feats, transpose_a=True) * (n_t / n_p)
+            return {"features": tf.matmul(pooled, vis_w2)[None]}
+
+        single("tf_lite_vision_encoder", lfm2_encoder, [tf.TensorSpec([1, n_p, pd], tf.float32, name="images")])
     elif "minicpmv" in v:
         # Fused navit + resampler stand-in: per patch tanh(patch @ W + b + vit_x + vit_y + pos_x + pos_y), the mean of
         # each run of patches / tokens patches (padded patches, position -1, add nothing), projected to D.
@@ -355,6 +403,41 @@ def build_models(work, sp, v):
                 tf.TensorSpec([1, n_p, 2], tf.int32, name="vit_positions")])
     elif "signatures" not in v and "image_hw" not in v:
         pass  # no vision sections
+    elif "signatures" in v and v.get("merge"):
+        # Merged patches: each row is a pool x pool group of patches, one output token per row.
+        pool = v["pool"]
+        patch_dim = v["patch"] * v["patch"] * 3 * pool * pool
+        vis_w1 = w(patch_dim, DV, scale=2.0 / np.sqrt(patch_dim))
+        vis_b1 = w(DV, scale=0.5)
+        max_side = max(v["signatures"])  # a merged grid side can be at most this many merged patches
+        pos_x = w(max_side, DV, scale=0.5)
+        pos_y = w(max_side, DV, scale=0.5)
+        vis_w2 = w(DV, D, scale=1.0)
+
+        def merged_vit(tokens):
+            def f(images, positions_xy):
+                pos = positions_xy[0]  # [T, 2]
+                x, y = pos[:, 0], pos[:, 1]
+                valid = tf.cast(x >= 0, tf.float32)[:, None]
+                xc, yc = tf.maximum(x, 0), tf.maximum(y, 0)
+                feats = tf.tanh(tf.matmul(images[0], vis_w1) + vis_b1 + tf.gather(pos_x, xc) + tf.gather(pos_y, yc))
+                return {"features": (feats * valid)[None]}
+
+            return tf.function(f, input_signature=[tf.TensorSpec([1, tokens, patch_dim], tf.float32, name="images"),
+                                                   tf.TensorSpec([1, tokens, 2], tf.int32, name="positions_xy")])
+
+        enc, adp = tf.Module(), tf.Module()
+        enc_sigs, adp_sigs = {}, {}
+        for tokens in v["signatures"]:
+            fn = merged_vit(tokens)
+            setattr(enc, f"vision_{tokens}", fn)
+            enc_sigs[f"vision_{tokens}"] = fn.get_concrete_function()
+            afn = tf.function(lambda features: {"mm_embedding": tf.matmul(features, vis_w2)},
+                              input_signature=[tf.TensorSpec([1, tokens, DV], tf.float32, name="features")])
+            setattr(adp, f"vision_adapter_{tokens}", afn)
+            adp_sigs[f"vision_adapter_{tokens}"] = afn.get_concrete_function()
+        models["tf_lite_vision_encoder"] = to_tflite(enc, enc_sigs, work, "vision_encoder")
+        models["tf_lite_vision_adapter"] = to_tflite(adp, adp_sigs, work, "vision_adapter")
     elif "signatures" in v:
         # Patchified ViT-style encoder: per patch tanh(patch @ W + b + pos_x[x] + pos_y[y]), then the mean of each
         # pool x pool block of patches (row-major over the pooled grid, whose width comes from the largest x).
@@ -419,7 +502,7 @@ def build_models(work, sp, v):
         return models
     mel, frames, shrink = v["mel"], v["audio_frames"], v["audio_shrink"]
     tokens = frames // shrink
-    aud_w1 = w(mel, DA, scale=0.3)
+    aud_w1 = w(mel, DA, scale=(4.0 / np.sqrt(mel)) if v.get("skip_mel") else 0.3)
     aud_b1 = w(DA, scale=0.5)
     aud_w2 = w(DA, D, scale=1.0)
 
@@ -526,21 +609,41 @@ max_num_tokens: {CTX}
 """
     elif variant == "minicpmv":
         model_type = "llm_model_type { minicpmv4 {} }\n"
+    elif variant == "lfm2":
+        c = v["lfm2"]
+        h, wd = c["image_hw"]
+        model_type = f"""llm_model_type {{
+  lfm2 {{
+    start_of_image_token {{ token_str: "<|image_start|>" }}
+    end_of_image_token {{ token_str: "<|image_end|>" }}
+    patch_width: {c['patch']}
+    patch_height: {c['patch']}
+    max_num_patches: {(h // c['patch']) * (wd // c['patch'])}
+    pooling_kernel_size: {c['pool']}
+    image_tensor_height: {h}
+    image_tensor_width: {wd}
+    normalization_mean: [0.5, 0.4, 0.3]
+    normalization_std: [0.25, 0.5, 0.75]
+    normalization_rescale_factor: 0.00390625
+  }}
+}}
+"""
     elif variant == "fastvlm":
         h, wd = v["image_hw"]
         model_type = f"llm_model_type {{ fast_vlm {{ image_tensor_height: {h} image_tensor_width: {wd} }} }}\n"
-    elif variant == "gemma4":
-        model_type = """llm_model_type {
-  gemma4 {
-    start_of_image_token { token_str: "<|image>" }
-    end_of_image_token { token_str: "<image|>" }
+    elif variant in ("gemma4", "gemma4_merged"):
+        extra = "    merge_patches: true\n    skip_mel_spectrogram_extraction: true\n" if variant == "gemma4_merged" else ""
+        model_type = f"""llm_model_type {{
+  gemma4 {{
+    start_of_image_token {{ token_str: "<|image>" }}
+    end_of_image_token {{ token_str: "<image|>" }}
     patch_width: 16
     patch_height: 16
     max_num_patches: 144
-    start_of_audio_token { token_str: "<|audio>" }
-    end_of_audio_token { token_str: "<audio|>" }
-  }
-}
+    start_of_audio_token {{ token_str: "<|audio>" }}
+    end_of_audio_token {{ token_str: "<audio|>" }}
+{extra}  }}
+}}
 """
     elif variant == "streaming":
         model_type = f"""llm_model_type {{

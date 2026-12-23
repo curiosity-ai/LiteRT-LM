@@ -108,6 +108,9 @@ public sealed class CompositeLogitMask : LogitMask
 
     public void AddMask(LogitMask mask) => _masks.Add(mask);
 
+    /// <summary>The masks, in the order they were added.</summary>
+    public IReadOnlyList<LogitMask> Masks => _masks;
+
     /// <summary>ApplyCompositeImpl.</summary>
     public override void Apply(Span<float> logits)
     {
@@ -467,10 +470,32 @@ public sealed class ConstrainedDecoder
     {
         if (nextTokenIds.Length != _states.Length)
             throw LiteRtLmException.Internal($"Batch size [{nextTokenIds.Length}] does not match the expected batch size [{_states.Length}].");
-        for (int i = 0; i < _states.Length; i++)
-        {
-            var next = _constraint.ComputeNext(_states[i], nextTokenIds[i]);
-            _states[i] = _constraint.IsEnded(next) ? _constraint.Start() : next;
-        }
+        for (int i = 0; i < _states.Length; i++) _states[i] = AdvanceConstraintState(_constraint, _states[i], nextTokenIds[i]);
+    }
+
+    /// <summary>The constraint the decoder applies.</summary>
+    public IConstraint Constraint => _constraint;
+
+    /// <summary>GetState: the constraint state of sequence <paramref name="index"/>.</summary>
+    public object GetState(int index)
+    {
+        if (index < 0 || index >= _states.Length)
+            throw new LiteRtLmException(StatusCode.OutOfRange, $"Sequence index {index} is out of range [0, {_states.Length}).");
+        return _states[index];
+    }
+
+    /// <summary>SetState: replaces the constraint state of sequence <paramref name="index"/>.</summary>
+    public void SetState(int index, object state)
+    {
+        if (index < 0 || index >= _states.Length)
+            throw new LiteRtLmException(StatusCode.OutOfRange, $"Sequence index {index} is out of range [0, {_states.Length}).");
+        _states[index] = state ?? throw LiteRtLmException.InvalidArgument("Constraint state must not be null.");
+    }
+
+    /// <summary>AdvanceConstraintState: the state after <paramref name="tokenId"/>; a constraint that ends starts over.</summary>
+    public static object AdvanceConstraintState(IConstraint constraint, object state, int tokenId)
+    {
+        var next = constraint.ComputeNext(state, tokenId);
+        return constraint.IsEnded(next) ? constraint.Start() : next;
     }
 }

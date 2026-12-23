@@ -6,9 +6,8 @@
 // input but no embedding lookup: GetEmbeddingsFromInputs / PopulateLastTokenEmbedding / GetTokenToDecode), which no
 // upstream test covers, on the same fake LM.
 //
-// Port notes: the draft verification check (VerifyDraft / supports_draft_verification) is left out: speculative
-// decoding is not ported. LlmLiteRtCompiledModelExecutorDynamicMropeTest needs the dynamic-shape executor, which is not
-// ported either.
+// LlmLiteRtCompiledModelExecutorDynamicMropeTest runs the dynamic-shape executor (CreateDynamic) on the model that
+// BuildFakeDynamicMropeLmBuffer() builds (fake_dynamic_mrope_lm.tflite, from the same tool).
 using LiteRT.LM.Components;
 using LiteRT.LM.Components.EmbeddingLookup;
 using LiteRT.LM.Executor;
@@ -193,6 +192,10 @@ public sealed class ExecutorMropeTests
         Assert.Equal([10], runs[0].InputPos);
         Assert.Equal([7, 7, 7], runs[0].MropePos);
 
+        // Speculative draft verification is explicitly guarded for mRoPE models.
+        Assert.False(executor.SupportsDraftVerification);
+        Assert.Equal(StatusCode.Unimplemented, Assert.ThrowsAny<LiteRtLmException>(() => executor.VerifyDraft([1])).Code);
+
         // Reset clears mrope_position_delta back to 0.
         runs.Clear();
         executor.Reset();
@@ -205,6 +208,104 @@ public sealed class ExecutorMropeTests
         Assert.Equal("decode", runs[1].SignatureName);
         Assert.Equal([1], runs[1].InputPos);
         Assert.Equal([1, 1, 1], runs[1].MropePos);
+    }
+
+    [Fact]
+    public void DynamicSingleTokenPendingUnchunkedAndChunkedPrefill()
+    {
+        var env = LiteRT.Environment.Create();
+        foreach (int prefillChunkSize in new[] { 0, 4 })
+        {
+            var lm = LiteRT.Model.CreateFromFile(Model("fake_dynamic_mrope_lm.tflite"));
+            using var executor = LlmLiteRtCompiledModelExecutor.CreateDynamic(
+                new LlmExecutorSettings { MaxNumTokens = ContextSize, NumThreads = 1, PrefillChunkSize = prefillChunkSize }, env, lm);
+            executor.RestoreContext(LlmLiteRtCompiledModelExecutor.CreateContext(new RuntimeConfig { SamplerParams = SamplerParamsUtil.GreedySamplerParams() }));
+            var runs = new List<CapturedRun>();
+            executor.PreGraphRunCallback = (signature, _, buffers) =>
+            {
+                Assert.True(buffers.ContainsKey("input_pos"), signature);
+                Assert.True(buffers.ContainsKey("mrope_pos"), signature);
+                runs.Add(new CapturedRun(signature, buffers["input_pos"].AsSpan<int>().ToArray(), buffers["mrope_pos"].AsSpan<int>().ToArray()));
+            };
+
+            // 1. A single-token prefill into an empty context sets pending_mrope_pos {0, 0, 0} without running the prefill,
+            // then Decode() consumes it.
+            executor.Prefill(MakeVisionInputs([1], []));
+            Assert.Empty(runs);
+            executor.Decode();
+            var run = Assert.Single(runs);
+            Assert.Equal("decode", run.SignatureName);
+            Assert.Equal([0], run.InputPos);
+            Assert.Equal([0, 0, 0], run.MropePos);
+
+            // 2. Reset, then prefill 1 text + 2x3 image + 1 text (8 tokens) and decode.
+            executor.Reset();
+            runs.Clear();
+            executor.Prefill(MakeVisionInputs([1, Vis, Vis, Vis, Vis, Vis, Vis, 2], [new VisionGridSize(2, 3)]));
+            executor.Decode();
+            executor.Decode();
+            // The last 2 runs are decodes at physical steps 7 (rope 4) and 8 (rope 5).
+            Assert.True(runs.Count >= 3);
+            var dec1 = runs[^2];
+            var dec2 = runs[^1];
+            Assert.Equal("decode", dec1.SignatureName);
+            Assert.Equal([7], dec1.InputPos);
+            Assert.Equal([4, 4, 4], dec1.MropePos);
+            Assert.Equal("decode", dec2.SignatureName);
+            Assert.Equal([8], dec2.InputPos);
+            Assert.Equal([5, 5, 5], dec2.MropePos);
+
+            // 3. A rewind and a return to the max step keep mrope_position_delta (-3).
+            int maxStep = executor.CurrentStep;
+            executor.SetCurrentStep(6);
+            executor.SetCurrentStep(maxStep);
+            runs.Clear();
+            executor.Decode();
+            run = Assert.Single(runs);
+            Assert.Equal([9], run.InputPos);
+            Assert.Equal([6, 6, 6], run.MropePos);
+        }
+    }
+
+    /// <summary>The dynamic executor's KV cache grows with the prefills and decodes (LitertState::Resize,
+    /// kv_increment_size), and the prefill runs of a chunked prefill are as long as the chunks.</summary>
+    [Fact]
+    public void DynamicKvCacheGrowsWithTheContext()
+    {
+        var env = LiteRT.Environment.Create();
+        var lm = LiteRT.Model.CreateFromFile(Model("fake_dynamic_mrope_lm.tflite"));
+        using var executor = LlmLiteRtCompiledModelExecutor.CreateDynamic(
+            new LlmExecutorSettings { MaxNumTokens = ContextSize, NumThreads = 1, PrefillChunkSize = 4, KvIncrementSize = 8 }, env, lm);
+        executor.RestoreContext(LlmLiteRtCompiledModelExecutor.CreateContext(new RuntimeConfig { SamplerParams = SamplerParamsUtil.GreedySamplerParams() }));
+        var runs = new List<(string Signature, int Tokens, int[] Mask, int[] KvCache)>();
+        executor.PreGraphRunCallback = (signature, _, buffers) => runs.Add((signature, buffers["input_pos"].TensorType.Layout.Dimensions[0],
+            buffers["mask"].TensorType.Layout.Dimensions.ToArray(), buffers["kv_cache_k_0"].TensorType.Layout.Dimensions.ToArray()));
+        Assert.Equal(1, executor.NumEntries);
+        // 6 tokens in chunks of 4 and 2: the first chunk runs 3 tokens (the 4th is pending) into a cache of 3 entries,
+        // the second the pending token and 1 more into a cache of 3 + 2.
+        executor.Prefill(MakeVisionInputs([1, 2, 3, 1, 2, 3], []));
+        Assert.Equal(2, runs.Count);
+        Assert.Equal(("prefill", 3), (runs[0].Signature, runs[0].Tokens));
+        Assert.Equal([1, 1, 3, 3], runs[0].Mask);
+        Assert.Equal([1, 1, 3, 1], runs[0].KvCache);
+        Assert.Equal(("prefill", 2), (runs[1].Signature, runs[1].Tokens));
+        Assert.Equal([1, 1, 2, 5], runs[1].Mask);
+        Assert.Equal([1, 1, 5, 1], runs[1].KvCache);
+        Assert.Equal(5, executor.NumEntries);
+        // Decodes at steps 5..13: the full cache grows by 8 at step 5.
+        runs.Clear();
+        for (int i = 0; i < 9; i++) executor.Decode();
+        Assert.All(runs, r => Assert.Equal("decode", r.Signature));
+        Assert.Equal([1, 1, 1, 13], runs[0].Mask);
+        Assert.Equal([1, 1, 13, 1], runs[0].KvCache);
+        Assert.Equal([1, 1, 13, 1], runs[7].KvCache);
+        Assert.Equal([1, 1, 21, 1], runs[8].KvCache);
+        Assert.Equal([1, 1, 1, 21], runs[8].Mask);
+        Assert.Equal(21, executor.NumEntries);
+        Assert.Equal(15, executor.CurrentStep);
+        // A reset starts over from one entry.
+        executor.Reset();
+        Assert.Equal(1, executor.NumEntries);
     }
 
     // ---- Embeddings from the inputs (no embedding lookup) ----

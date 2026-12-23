@@ -1,12 +1,13 @@
 // Port of runtime/conversation/model_data_processor/{function_gemma,qwen3,lfm2,minicpm5}_data_processor.{h,cc},
 // their configs and the matching Create*DataProcessorConfig functions (model_data_processor_factory.cc,
-// model_data_processor_factory_common.cc), for text prompts (Qwen 4: Qwen4DataProcessor.cs).
+// model_data_processor_factory_common.cc) (Qwen 4: Qwen4DataProcessor.cs). LFM2 prompts carry images (patchified with
+// fixed target dimensions and the configured normalization, without patch positions).
 //
-// Port note: image prompts of LFM2 and the LLGuidance tool-call constraints are not ported; media prompts of these
-// processors fail with Unimplemented.
+// Port note: the LLGuidance tool-call constraints are not ported.
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Litert.Lm.Proto;
+using LiteRT.LM.Components.Preprocessor;
 using LiteRT.LM.Components.ToolUse;
 using LiteRT.LM.Engine;
 
@@ -163,40 +164,99 @@ public sealed class Qwen3DataProcessor(Qwen3DataProcessorConfig config, JsonPref
     }
 }
 
-/// <summary>Lfm2DataProcessorConfig (the text-relevant fields).</summary>
+/// <summary>Lfm2DataProcessorConfig.</summary>
 public sealed class Lfm2DataProcessorConfig : DataProcessorConfig
 {
+    /// <summary>Code fence delimiters enclosing tool call blocks.</summary>
     public string CodeFenceStart { get; set; } = "<|tool_call_start|>";
     public string CodeFenceEnd { get; set; } = "<|tool_call_end|>";
     public bool EscapeFenceStrings { get; set; } = true;
+    /// <summary>The beginning / end of image tokens.</summary>
     public string BoiToken { get; set; } = "<|image_start|>";
     public string EoiToken { get; set; } = "<|image_end|>";
+    /// <summary>The patch size, the maximum number of patches and the pooling kernel size of the patchify config.</summary>
+    public int PatchWidth { get; set; } = 16;
+    public int PatchHeight { get; set; } = 16;
+    public int MaxNumPatches { get; set; } = 1024;
+    public int PoolingKernelSize { get; set; } = 2;
+    /// <summary>The dimensions the image preprocessor resizes the image to.</summary>
+    public int ImageHeight { get; set; } = 512;
+    public int ImageWidth { get; set; } = 512;
+    /// <summary>Per-channel normalization: (pixel * rescale_factor - mean) / std.</summary>
+    public float[] NormalizationMean { get; set; } = [0.5f, 0.5f, 0.5f];
+    public float[] NormalizationStd { get; set; } = [0.5f, 0.5f, 0.5f];
+    public float NormalizationRescaleFactor { get; set; } = 1.0f / 255.0f;
 }
 
-/// <summary>Lfm2DataProcessor, text prompts; Python-style tool calls.</summary>
-public sealed class Lfm2DataProcessor(Lfm2DataProcessorConfig config, JsonPreface? preface) : ModelDataProcessor
+/// <summary>Lfm2DataProcessor: text and image prompts; Python-style tool calls.</summary>
+public sealed class Lfm2DataProcessor : ModelDataProcessor
 {
-    private static readonly Regex Delimiter = new(@"(<\|image_start\|>|<image>)", RegexOptions.CultureInvariant);
+    /// <summary>kImageChannels: the number of channels (RGB) the image encoder expects.</summary>
+    private const int ImageChannels = 3;
 
-    public override string CodeFenceStart => config.CodeFenceStart;
-    public override string CodeFenceEnd => config.CodeFenceEnd;
+    private readonly Lfm2DataProcessorConfig _config;
+    private readonly JsonPreface? _preface;
+    private readonly StbImagePreprocessor _imagePreprocessor = new();
 
-    public override List<InputData> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args) =>
-        GemmaText.ProcessTextPrompt(renderedTemplatePrompt, messages, Delimiter);
+    public Lfm2DataProcessor(Lfm2DataProcessorConfig config, JsonPreface? preface = null)
+    {
+        _config = config;
+        _preface = preface;
+    }
+
+    public Lfm2DataProcessorConfig Config => _config;
+    public override string CodeFenceStart => _config.CodeFenceStart;
+    public override string CodeFenceEnd => _config.CodeFenceEnd;
+
+    /// <summary>ToInputDataVectorImpl: the prompt split at its image placeholders (<c>&lt;|image_start|&gt;</c> or
+    /// <c>&lt;image&gt;</c>), each image preceded by the begin-of-image token and followed by the end-of-image token,
+    /// resized to the configured size, normalized and patchified (no patch positions).</summary>
+    public override List<InputData> ToInputDataVector(string renderedTemplatePrompt, JsonArray messages, DataProcessorArguments args)
+    {
+        var multiConfig = new MultimodalPromptProcessingConfig
+        {
+            DelimiterRegex = @"(<\|image_start\|>|<image>)",
+            ImageTokenRegex = @"(<\|image_start\|>|<image>)",
+            BoiToken = _config.BoiToken,
+            ImageSuffix = _config.EoiToken,
+            AddImageEnd = false,
+        };
+        var imageParams = new ImagePreprocessParameter
+        {
+            // LFM2 VL has a single image encoder input and does not consume the per-patch positions tensor.
+            Patchify = new ImagePreprocessParameter.PatchifyConfig(_config.PatchWidth, _config.PatchHeight, _config.MaxNumPatches,
+                _config.PoolingKernelSize, EmitPositions: false),
+            TargetDimensions = [1, _config.ImageHeight, _config.ImageWidth, ImageChannels],
+            Normalization = new ImagePreprocessParameter.NormalizationConfig(_config.NormalizationMean, _config.NormalizationStd,
+                _config.NormalizationRescaleFactor),
+        };
+        return MultimodalProcessorHelper.ProcessMultimodalPrompt(renderedTemplatePrompt, messages, _imagePreprocessor, audioPreprocessor: null,
+            multiConfig, imageParams, visualTokenBudget: null, args.DryRun);
+    }
 
     public override JsonObject ToMessage(Responses responses, DataProcessorArguments args) =>
-        DataUtils.ResponseTextToMessage(responses.Texts[0], preface, config.CodeFenceStart, config.CodeFenceEnd, SyntaxType.Python,
-            new ParserOptions { EscapeFenceStrings = config.EscapeFenceStrings, ReturnErrorOnParseFailure = ReturnErrorOnParseFailure });
+        DataUtils.ResponseTextToMessage(responses.Texts[0], _preface, _config.CodeFenceStart, _config.CodeFenceEnd, SyntaxType.Python,
+            new ParserOptions { EscapeFenceStrings = _config.EscapeFenceStrings, ReturnErrorOnParseFailure = ReturnErrorOnParseFailure });
 
-    /// <summary>CreateLfm2DataProcessorConfig (the image preprocessing fields only matter for image prompts).</summary>
+    /// <summary>CreateLfm2DataProcessorConfig: proto fields equal to their defaults keep the config's.</summary>
     public static Lfm2DataProcessorConfig CreateConfig(LlmModelType modelType)
     {
         if (modelType.ModelTypeCase != LlmModelType.ModelTypeOneofCase.Lfm2)
             throw LiteRtLmException.InvalidArgument("Lfm2 LlmModelType is required to create Lfm2DataProcessorConfig.");
         var l = modelType.Lfm2;
+        var d = new Lfm2();
         var c = new Lfm2DataProcessorConfig();
         if (l.StartOfImageToken is not null) c.BoiToken = GemmaConfigUtil.GetTokenString(l.StartOfImageToken);
         if (l.EndOfImageToken is not null) c.EoiToken = GemmaConfigUtil.GetTokenString(l.EndOfImageToken);
+        if (l.PatchWidth != d.PatchWidth) c.PatchWidth = l.PatchWidth;
+        if (l.PatchHeight != d.PatchHeight) c.PatchHeight = l.PatchHeight;
+        if (l.MaxNumPatches != d.MaxNumPatches) c.MaxNumPatches = l.MaxNumPatches;
+        if (l.PoolingKernelSize != d.PoolingKernelSize) c.PoolingKernelSize = l.PoolingKernelSize;
+        if (l.ImageTensorHeight != d.ImageTensorHeight) c.ImageHeight = l.ImageTensorHeight;
+        if (l.ImageTensorWidth != d.ImageTensorWidth) c.ImageWidth = l.ImageTensorWidth;
+        if (l.NormalizationMean.Count > 0) c.NormalizationMean = [.. l.NormalizationMean];
+        if (l.NormalizationStd.Count > 0) c.NormalizationStd = [.. l.NormalizationStd];
+        if (l.NormalizationRescaleFactor != d.NormalizationRescaleFactor) c.NormalizationRescaleFactor = l.NormalizationRescaleFactor;
         if (l.HasCodeFenceStart) c.CodeFenceStart = l.CodeFenceStart;
         if (l.HasCodeFenceEnd) c.CodeFenceEnd = l.CodeFenceEnd;
         if (l.HasEscapeFenceStrings) c.EscapeFenceStrings = l.EscapeFenceStrings;

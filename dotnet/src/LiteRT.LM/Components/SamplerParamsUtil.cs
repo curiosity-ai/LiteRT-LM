@@ -36,6 +36,19 @@ public static class SamplerParamsUtil
             throw LiteRtLmException.InvalidArgument($"Temperature must be >= 0 and finite, but got {temperature}");
     }
 
+    /// <summary>Port of <c>SamplerParamsEquivalent</c>: whether two (optional) sampler configurations sample alike; unset
+    /// or TYPE_UNSPECIFIED parameters are only equivalent to each other.</summary>
+    public static bool SamplerParamsEquivalent(SamplerParameters? a, SamplerParameters? b, bool ignoreSeed)
+    {
+        static bool IsDefault(SamplerParameters? p) => p is null || p.Type == SamplerParameters.Types.Type.Unspecified;
+        bool aDefault = IsDefault(a), bDefault = IsDefault(b);
+        if (aDefault || bDefault) return aDefault == bDefault;
+        var na = NormalizeSamplerParams(a!);
+        var nb = NormalizeSamplerParams(b!);
+        return na.Type == nb.Type && na.K == nb.K && na.P == nb.P && na.Temperature == nb.Temperature && (ignoreSeed || na.Seed == nb.Seed) &&
+               na.Backend == nb.Backend && na.ComputeExactLogProbs == nb.ComputeExactLogProbs;
+    }
+
     /// <summary>Port of <c>GreedySamplerParams</c>.</summary>
     public static SamplerParameters GreedySamplerParams() =>
         new() { Type = SamplerParameters.Types.Type.TopP, K = 1, P = 0.0f, Temperature = 1.0f, Seed = 0 };

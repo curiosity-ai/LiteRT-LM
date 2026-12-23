@@ -37,6 +37,7 @@ the first-chunk padding), is switched with the LLM context between conversations
 steps on named conversations: a message (format of `../multimodal/README.md`), `{"clone": [source, new]}` or
 `{"close": name}`.
 
-Not covered: after `Conversation.clone()` upstream's original session shares its processed context with the clone
-(`SharedProcessedContext`), so the original's next prefill reuses tokens its clone processed meanwhile; the port's
-sessions do not share contexts, so the clone case only continues the clone.
+After `Conversation.clone()` the original session shares its processed context with the clone
+(`SharedProcessedContext`): `clone_continues_the_stream` continues the clone, then the original, whose next prefill
+reuses the tokens its clone processed meanwhile that match its input (its prefill runs start two positions later) and
+separates it from the clone, then the clone again.

@@ -4,7 +4,9 @@
 // images through a multi-signature ViT with positions_xy, Gemma 4 audio config, visual token budgets) and
 // tests/golden/multimodal_generic (generic model with custom media tokens and log-mel config), tests/golden/multimodal_minicpmv
 // (MiniCPM-V-4: sliced images through a fused encoder without an adapter), tests/golden/multimodal_fastvlm (FastVLM) and
-// tests/golden/multimodal_qwen4 (Qwen 4: merged super-patches, temporal frame pairs, video items, 3D mRoPE positions)
+// tests/golden/multimodal_qwen4 (Qwen 4: merged super-patches, temporal frame pairs, video items, 3D mRoPE positions) and
+// tests/golden/multimodal_lfm2 (LFM2-VL: fixed-size patchified images without positions, a single-input encoder) and
+// tests/golden/multimodal_gemma4_merged (Gemma 4 with merge_patches and skip_mel_spectrogram_extraction)
 // (see the READMEs there): per turn the rendered prompt, the reply and the token count, or the engine's error; for the cases with
 // `executor_runs`, every LLM signature run's inputs (input_pos, embeddings, per-layer embeddings, mask) and the decode
 // logits, from the engine debugger's tensor dumps.
@@ -22,7 +24,7 @@ public sealed class MultimodalGoldenTests
 {
     /// <summary>The golden sets: tests/golden/&lt;set&gt;/&lt;set&gt;.json (the Gemma 3n-style, Gemma 4-style and generic-model test
     /// models).</summary>
-    private static readonly string[] Sets = ["multimodal", "multimodal_gemma4", "multimodal_generic", "multimodal_minicpmv", "multimodal_fastvlm", "multimodal_qwen4"];
+    private static readonly string[] Sets = ["multimodal", "multimodal_gemma4", "multimodal_generic", "multimodal_minicpmv", "multimodal_fastvlm", "multimodal_qwen4", "multimodal_lfm2", "multimodal_gemma4_merged"];
 
     private static readonly Dictionary<string, JsonObject> Goldens = Sets.ToDictionary(s => s,
         s => (JsonObject)JsonNode.Parse(File.ReadAllText(Path.Combine(TestData.Root, "dotnet", "tests", "golden", s, s + ".json")))!);

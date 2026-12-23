@@ -71,7 +71,7 @@ public sealed class ConversationConfig
         if (Preface is not null) PromptUtils.ValidatePreface(Preface);
         var session = CloneSessionConfig(SessionConfig);
         session.ApplyPromptTemplateInSession = false;
-        session.MaybeUpdateAndValidate(engine.LlmMetadata);
+        session.MaybeUpdateAndValidate(engine.LlmMetadata, engine.Settings);
 
         var metadata = engine.LlmMetadata;
         PromptTemplate template;
@@ -123,6 +123,7 @@ public sealed class ConversationConfig
         AudioModalityEnabled = c.AudioModalityEnabled,
         VisionModalityEnabled = c.VisionModalityEnabled,
         EnableAudioSessionAdvanced = c.EnableAudioSessionAdvanced,
+        SpeculativeDecodingConfig = c.SpeculativeDecodingConfig,
     };
 }
 
@@ -552,7 +553,14 @@ public sealed class Conversation
         internalCallback.OnResponses(new Responses(final.TaskState));
     }
 
-    private void Prefill(List<InputData> inputs) => _session.RunPrefill(inputs);
+    /// <summary>The session's prefill; a prefill that follows a decode that filled the context is not run and reports
+    /// the context window as full (IsContextWindowFull / ContextWindowFullError).</summary>
+    private void Prefill(List<InputData> inputs)
+    {
+        _session.RunPrefill(inputs);
+        if (_session.MaxNumTokensReached)
+            throw LiteRT.LM.Executor.ExecutorUtils.ContextLimitReachedError("Max number of tokens reached, the context window is full.");
+    }
 
     private void SaveCheckpoint()
     {

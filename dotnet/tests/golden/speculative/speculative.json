@@ -1,0 +1,1434 @@
+{
+ "model": "dotnet/tests/golden/speculative/speculative_test.litertlm",
+ "engine": "litert-lm-api 0.21.0",
+ "cases": [
+  {
+   "name": "greedy_engine_on",
+   "engine_config": {
+    "mode": "ON"
+   },
+   "session_config": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "timing_dependent": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "chunks": [
+      "ea",
+      "u",
+      " on",
+      "ea",
+      "es",
+      "lue",
+      " fo",
+      " as",
+      " on",
+      "delors",
+      "g",
+      " he"
+     ],
+     "reply": "eau oneaeslue fo as ondelorsg he",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 14,
+      "mtp_num_draft_tokens": 42,
+      "mtp_num_accepted_tokens": 3,
+      "mtp_emitted_tokens": 17
+     },
+     "token_count": 22
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me more about the weather today."
+     },
+     "chunks": [
+      "lue",
+      "Co",
+      " as",
+      "F",
+      " he",
+      "b",
+      "bj",
+      "s",
+      " on"
+     ],
+     "reply": "lueCo asF hebbjs on",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 10,
+      "mtp_num_draft_tokens": 30,
+      "mtp_emitted_tokens": 10
+     },
+     "token_count": 52
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "chunks": [
+      "ea",
+      " li",
+      " he",
+      " this",
+      " he",
+      "b",
+      "delb",
+      "delb",
+      "b",
+      "delb",
+      " c",
+      " he",
+      "b",
+      " c",
+      "2",
+      "delb",
+      " c",
+      "n",
+      " h",
+      "b"
+     ],
+     "reply": "ea li he this hebdelbdelbbdelb c heb c2delb cn hb",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 23,
+      "mtp_num_draft_tokens": 69,
+      "mtp_emitted_tokens": 23
+     },
+     "token_count": 84
+    }
+   ],
+   "plain_replies": [
+    "eau oneaeslue fo as ondelorsg he",
+    "lueCo asF hebbjs on",
+    "ea li he this hebdelbdelbbdelb c heb c2delb cn hb"
+   ]
+  },
+  {
+   "name": "greedy_engine_off",
+   "engine_config": {
+    "mode": "OFF"
+   },
+   "session_config": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "timing_dependent": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "chunks": [
+      "ea",
+      "u",
+      " on",
+      "ea",
+      "es",
+      "lue",
+      " fo",
+      " as",
+      " on",
+      "delors",
+      "g",
+      " he"
+     ],
+     "reply": "eau oneaeslue fo as ondelorsg he",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 15
+     },
+     "token_count": 22
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me more about the weather today."
+     },
+     "chunks": [
+      "lue",
+      "Co",
+      " as",
+      "F",
+      " he",
+      "b",
+      "bj",
+      "s",
+      " on"
+     ],
+     "reply": "lueCo asF hebbjs on",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 11
+     },
+     "token_count": 52
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "chunks": [
+      "ea",
+      " li",
+      " he",
+      " this",
+      " he",
+      "b",
+      "delb",
+      "delb",
+      "b",
+      "delb",
+      " c",
+      " he",
+      "b",
+      " c",
+      "2",
+      "delb",
+      " c",
+      "n",
+      " h",
+      "b"
+     ],
+     "reply": "ea li he this hebdelbdelbbdelb c heb c2delb cn hb",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 24
+     },
+     "token_count": 84
+    }
+   ],
+   "plain_replies": [
+    "eau oneaeslue fo as ondelorsg he",
+    "lueCo asF hebbjs on",
+    "ea li he this hebdelbdelbbdelb c heb c2delb cn hb"
+   ]
+  },
+  {
+   "name": "greedy_session_on",
+   "engine_config": {},
+   "session_config": {
+    "mode": "ON"
+   },
+   "sampler": {
+    "top_k": 1
+   },
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "timing_dependent": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "chunks": [
+      "ea",
+      "u",
+      " on",
+      "ea",
+      "es",
+      "lue",
+      " fo",
+      " as",
+      " on",
+      "delors",
+      "g",
+      " he"
+     ],
+     "reply": "eau oneaeslue fo as ondelorsg he",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 14,
+      "mtp_num_draft_tokens": 42,
+      "mtp_num_accepted_tokens": 3,
+      "mtp_emitted_tokens": 17
+     },
+     "token_count": 22
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me more about the weather today."
+     },
+     "chunks": [
+      "lue",
+      "Co",
+      " as",
+      "F",
+      " he",
+      "b",
+      "bj",
+      "s",
+      " on"
+     ],
+     "reply": "lueCo asF hebbjs on",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 10,
+      "mtp_num_draft_tokens": 30,
+      "mtp_emitted_tokens": 10
+     },
+     "token_count": 52
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "chunks": [
+      "ea",
+      " li",
+      " he",
+      " this",
+      " he",
+      "b",
+      "delb",
+      "delb",
+      "b",
+      "delb",
+      " c",
+      " he",
+      "b",
+      " c",
+      "2",
+      "delb",
+      " c",
+      "n",
+      " h",
+      "b"
+     ],
+     "reply": "ea li he this hebdelbdelbbdelb c heb c2delb cn hb",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 23,
+      "mtp_num_draft_tokens": 69,
+      "mtp_emitted_tokens": 23
+     },
+     "token_count": 84
+    }
+   ],
+   "plain_replies": [
+    "eau oneaeslue fo as ondelorsg he",
+    "lueCo asF hebbjs on",
+    "ea li he this hebdelbdelbbdelb c heb c2delb cn hb"
+   ]
+  },
+  {
+   "name": "greedy_engine_on_session_off",
+   "engine_config": {
+    "mode": "ON"
+   },
+   "session_config": {
+    "mode": "OFF"
+   },
+   "sampler": {
+    "top_k": 1
+   },
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "timing_dependent": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "chunks": [
+      "ea",
+      "u",
+      " on",
+      "ea",
+      "es",
+      "lue",
+      " fo",
+      " as",
+      " on",
+      "delors",
+      "g",
+      " he"
+     ],
+     "reply": "eau oneaeslue fo as ondelorsg he",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 15
+     },
+     "token_count": 22
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me more about the weather today."
+     },
+     "chunks": [
+      "lue",
+      "Co",
+      " as",
+      "F",
+      " he",
+      "b",
+      "bj",
+      "s",
+      " on"
+     ],
+     "reply": "lueCo asF hebbjs on",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 11
+     },
+     "token_count": 52
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "chunks": [
+      "ea",
+      " li",
+      " he",
+      " this",
+      " he",
+      "b",
+      "delb",
+      "delb",
+      "b",
+      "delb",
+      " c",
+      " he",
+      "b",
+      " c",
+      "2",
+      "delb",
+      " c",
+      "n",
+      " h",
+      "b"
+     ],
+     "reply": "ea li he this hebdelbdelbbdelb c heb c2delb cn hb",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 24
+     },
+     "token_count": 84
+    }
+   ],
+   "plain_replies": [
+    "eau oneaeslue fo as ondelorsg he",
+    "lueCo asF hebbjs on",
+    "ea li he this hebdelbdelbbdelb c heb c2delb cn hb"
+   ]
+  },
+  {
+   "name": "greedy_adaptive",
+   "engine_config": {
+    "mode": "ADAPTIVE"
+   },
+   "session_config": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "timing_dependent": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "chunks": [
+      "ea",
+      "u",
+      " on",
+      "ea",
+      "es",
+      "lue",
+      " fo",
+      " as",
+      " on",
+      "delors",
+      "g",
+      " he"
+     ],
+     "reply": "eau oneaeslue fo as ondelorsg he",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 14,
+      "mtp_num_draft_tokens": 42,
+      "mtp_num_accepted_tokens": 3,
+      "mtp_emitted_tokens": 17
+     },
+     "token_count": 22
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me more about the weather today."
+     },
+     "chunks": [
+      "lue",
+      "Co",
+      " as",
+      "F",
+      " he",
+      "b",
+      "bj",
+      "s",
+      " on"
+     ],
+     "reply": "lueCo asF hebbjs on",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 7,
+      "mtp_rounds": 4,
+      "mtp_num_draft_tokens": 12,
+      "mtp_emitted_tokens": 4
+     },
+     "token_count": 52
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "chunks": [
+      "ea",
+      " li",
+      " he",
+      " this",
+      " he",
+      "b",
+      "delb",
+      "delb",
+      "b",
+      "delb",
+      " c",
+      " he",
+      "b",
+      " c",
+      "2",
+      "delb",
+      " c",
+      "n",
+      " h",
+      "b"
+     ],
+     "reply": "ea li he this hebdelbdelbbdelb c heb c2delb cn hb",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 24,
+      "mtp_mode_switches": 1
+     },
+     "token_count": 84
+    }
+   ],
+   "plain_replies": [
+    "eau oneaeslue fo as ondelorsg he",
+    "lueCo asF hebbjs on",
+    "ea li he this hebdelbdelbbdelb c heb c2delb cn hb"
+   ]
+  },
+  {
+   "name": "greedy_max_output_10",
+   "engine_config": {
+    "mode": "ON"
+   },
+   "session_config": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "max_num_tokens": 512,
+   "max_output_tokens": 10,
+   "timing_dependent": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "chunks": [
+      "ea",
+      "u",
+      " on",
+      "ea",
+      "es",
+      "lue",
+      " fo",
+      " as",
+      " on"
+     ],
+     "reply": "eau oneaeslue fo as on",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 9,
+      "mtp_num_draft_tokens": 27,
+      "mtp_num_accepted_tokens": 0,
+      "mtp_emitted_tokens": 9
+     },
+     "token_count": 17
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me more about the weather today."
+     },
+     "chunks": [
+      "lue",
+      "g",
+      " in",
+      "n",
+      " h",
+      "b",
+      "ar",
+      "eat",
+      "li",
+      " h"
+     ],
+     "reply": "lueg inn hbareatli h",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 9,
+      "mtp_num_draft_tokens": 27,
+      "mtp_emitted_tokens": 9
+     },
+     "token_count": 46
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "chunks": [
+      "li",
+      "ou",
+      "ny",
+      "Pl",
+      "g",
+      "Pl",
+      "g",
+      "n",
+      " h",
+      "b"
+     ],
+     "reply": "liounyPlgPlgn hb",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 9,
+      "mtp_num_draft_tokens": 27,
+      "mtp_emitted_tokens": 9
+     },
+     "token_count": 64
+    }
+   ],
+   "plain_replies": [
+    "eau oneaeslue fo as on",
+    "lueg inn hbareatli h",
+    "liounyPlgPlgn hb"
+   ]
+  },
+  {
+   "name": "greedy_lenience_0_5",
+   "engine_config": {
+    "mode": "ON",
+    "lenience": 0.5
+   },
+   "session_config": null,
+   "sampler": {
+    "top_k": 1,
+    "seed": 11
+   },
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "timing_dependent": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "chunks": [
+      "eaea",
+      "u",
+      " on",
+      "ea",
+      "uuuu",
+      "n",
+      "eat",
+      " on on onl",
+      "o",
+      "atat",
+      "nnnn",
+      "b",
+      " are"
+     ],
+     "reply": "eaeau oneauuuuneat on on onloatatnnnnb are",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 12,
+      "mtp_num_draft_tokens": 36,
+      "mtp_num_accepted_tokens": 13,
+      "mtp_emitted_tokens": 25,
+      "mtp_lenient_accepted_tokens": 10
+     },
+     "token_count": 31
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me more about the weather today."
+     },
+     "chunks": [
+      "ea",
+      " li",
+      "urpurp green",
+      "bje",
+      "uuu",
+      "2",
+      "HellGGG",
+      "ks",
+      " this",
+      "n",
+      " h",
+      "ararar",
+      " ",
+      " of",
+      "rom"
+     ],
+     "reply": "ea liurpurp greenbjeuuu2HellGGGks thisn hararar  ofrom",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 14,
+      "mtp_num_draft_tokens": 42,
+      "mtp_num_accepted_tokens": 9,
+      "mtp_emitted_tokens": 23,
+      "mtp_lenient_accepted_tokens": 9
+     },
+     "token_count": 74
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "chunks": [
+      "daydayii",
+      "ksksks",
+      "luelue",
+      "romromromrom",
+      "estdidi",
+      "ear",
+      "romromromrom",
+      " nde",
+      "reen"
+     ],
+     "reply": "daydayiiksksksluelueromromromromestdidiearromromromrom ndereen",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 8,
+      "mtp_num_draft_tokens": 24,
+      "mtp_num_accepted_tokens": 15,
+      "mtp_emitted_tokens": 23,
+      "mtp_lenient_accepted_tokens": 10
+     },
+     "token_count": 106
+    }
+   ]
+  },
+  {
+   "name": "greedy_lenience_1",
+   "engine_config": {
+    "mode": "ON",
+    "lenience": 1.0
+   },
+   "session_config": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "timing_dependent": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "chunks": [
+      "eaeaeaea",
+      "eseseses",
+      "xondondond",
+      "gggg",
+      "yTTT",
+      " on on on",
+      " on"
+     ],
+     "reply": "eaeaeaeaesesesesxondondondggggyTTT on on on on",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 6,
+      "mtp_num_draft_tokens": 18,
+      "mtp_num_accepted_tokens": 18,
+      "mtp_emitted_tokens": 24,
+      "mtp_lenient_accepted_tokens": 18
+     },
+     "token_count": 31
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me more about the weather today."
+     },
+     "chunks": [
+      "eaeaeaea",
+      " foamoo",
+      "atatatat",
+      " w wkeke",
+      "romromromrom",
+      "romromrom",
+      "rom"
+     ],
+     "reply": "eaeaeaea foamooatatatat w wkekeromromromromromromromrom",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 6,
+      "mtp_num_draft_tokens": 18,
+      "mtp_num_accepted_tokens": 18,
+      "mtp_emitted_tokens": 24,
+      "mtp_lenient_accepted_tokens": 14
+     },
+     "token_count": 74
+    }
+   ]
+  },
+  {
+   "name": "sampled_top_k_seed_3",
+   "engine_config": {
+    "mode": "ON"
+   },
+   "session_config": null,
+   "sampler": {
+    "top_k": 16,
+    "temperature": 2.0,
+    "seed": 3
+   },
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "timing_dependent": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "chunks": [
+      "ea",
+      "g",
+      " ",
+      "nd",
+      "ee",
+      "azy",
+      "able",
+      " g",
+      " p",
+      "et",
+      "m",
+      "u",
+      "M",
+      "nt",
+      " he he",
+      "ny",
+      "ay",
+      "Tran",
+      "ick",
+      "ny",
+      "inds",
+      "lue",
+      "o"
+     ],
+     "reply": "eag ndeeazyable g petmuMnt he henyayTranicknyindslueo",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 22,
+      "mtp_num_draft_tokens": 66,
+      "mtp_num_accepted_tokens": 1,
+      "mtp_emitted_tokens": 23
+     },
+     "token_count": 31
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me more about the weather today."
+     },
+     "chunks": [
+      "fu",
+      "mor",
+      "nd",
+      "azy",
+      " me",
+      "es",
+      "ve",
+      "ra",
+      "nd",
+      "bj",
+      " b",
+      "in",
+      " app",
+      " li",
+      " he"
+     ],
+     "reply": "fumorndazy meesverandbj bin app li he",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 16,
+      "mtp_num_draft_tokens": 48,
+      "mtp_emitted_tokens": 16
+     },
+     "token_count": 67
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "chunks": [
+      "lue",
+      "ads",
+      " this",
+      "f",
+      "2",
+      " mo",
+      " on",
+      "ea",
+      " h",
+      "b",
+      "ab",
+      "f",
+      "nd",
+      " mo",
+      "ank",
+      "b",
+      "del ",
+      "delb",
+      "delb",
+      "ar",
+      "Pl"
+     ],
+     "reply": "lueads thisf2 mo onea hbabfnd moankbdel delbdelbarPl",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 23,
+      "mtp_num_draft_tokens": 69,
+      "mtp_emitted_tokens": 23
+     },
+     "token_count": 99
+    }
+   ]
+  },
+  {
+   "name": "sampled_top_p_seed_42",
+   "engine_config": {
+    "mode": "ON"
+   },
+   "session_config": null,
+   "sampler": {
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 1.5,
+    "seed": 42
+   },
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "timing_dependent": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "chunks": [
+      "r",
+      "se",
+      "est",
+      "romrom",
+      "g",
+      " fo",
+      "ny",
+      " n",
+      "li",
+      "o",
+      "pp",
+      " one",
+      "ou",
+      "y",
+      " mo",
+      " this",
+      "y",
+      "w",
+      " on",
+      "en",
+      "romrom",
+      " n"
+     ],
+     "reply": "rseestromromg fony nliopp oneouy mo thisyw onenromrom n",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 21,
+      "mtp_num_draft_tokens": 63,
+      "mtp_num_accepted_tokens": 2,
+      "mtp_emitted_tokens": 23
+     },
+     "token_count": 31
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me more about the weather today."
+     },
+     "chunks": [
+      "h",
+      " li",
+      "PlPl",
+      "romrom",
+      " a",
+      "r",
+      " li",
+      "bers",
+      " he",
+      "delPl",
+      "g",
+      "delb",
+      "ar",
+      "Pl",
+      "ic",
+      "b",
+      "D",
+      "lue",
+      "if",
+      "D"
+     ],
+     "reply": "h liPlPlromrom ar libers hedelPlgdelbarPlicbDlueifD",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 21,
+      "mtp_num_draft_tokens": 63,
+      "mtp_num_accepted_tokens": 2,
+      "mtp_emitted_tokens": 23
+     },
+     "token_count": 74
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "chunks": [
+      "est",
+      "o",
+      " b",
+      "b",
+      " you",
+      "D",
+      "r",
+      "est",
+      " this",
+      " n",
+      "w",
+      " ea",
+      "pp",
+      "w",
+      "r",
+      "ze",
+      "cri",
+      "ate",
+      "delPl",
+      " n",
+      "li",
+      "di",
+      "z"
+     ],
+     "reply": "esto bb youDrest this nw eappwrzecriatedelPl nlidiz",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 23,
+      "mtp_num_draft_tokens": 69,
+      "mtp_emitted_tokens": 23
+     },
+     "token_count": 106
+    }
+   ]
+  },
+  {
+   "name": "sampled_lenience_0_3_seed_5",
+   "engine_config": {
+    "mode": "ON",
+    "lenience": 0.3
+   },
+   "session_config": null,
+   "sampler": {
+    "top_k": 8,
+    "temperature": 1.0,
+    "seed": 5
+   },
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "timing_dependent": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "chunks": [
+      "ea",
+      "es",
+      "rom",
+      "oooo",
+      "ze",
+      "lue",
+      "D",
+      "rrnd",
+      " k",
+      "u",
+      " on on on",
+      "luelue",
+      "D",
+      "lue",
+      " one",
+      " n"
+     ],
+     "reply": "eaesromoooozelueDrrnd ku on on onluelueDlue one n",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 15,
+      "mtp_num_draft_tokens": 45,
+      "mtp_num_accepted_tokens": 8,
+      "mtp_emitted_tokens": 23,
+      "mtp_lenient_accepted_tokens": 6
+     },
+     "token_count": 31
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me more about the weather today."
+     },
+     "chunks": [
+      "luelue",
+      "T",
+      "lu",
+      "bers",
+      " he",
+      "delo",
+      " li limama",
+      " on on",
+      "eaea",
+      " li",
+      "Hell",
+      " one one"
+     ],
+     "reply": "luelueTlubers hedelo li limama on oneaea liHell one one",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 13,
+      "mtp_num_draft_tokens": 39,
+      "mtp_num_accepted_tokens": 11,
+      "mtp_emitted_tokens": 24,
+      "mtp_lenient_accepted_tokens": 6
+     },
+     "token_count": 72
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "chunks": [
+      "ea",
+      " li",
+      "luelue green green",
+      "bjebjebje",
+      " g",
+      "its",
+      " li",
+      "atatat",
+      " ma",
+      "bers",
+      " he",
+      "delPl",
+      "estnch",
+      " imag",
+      "o"
+     ],
+     "reply": "ea liluelue green greenbjebjebje gits liatatat mabers hedelPlestnch imago",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 1,
+      "mtp_rounds": 15,
+      "mtp_num_draft_tokens": 45,
+      "mtp_num_accepted_tokens": 8,
+      "mtp_emitted_tokens": 23,
+      "mtp_lenient_accepted_tokens": 8
+     },
+     "token_count": 104
+    }
+   ]
+  },
+  {
+   "name": "sampled_off_seed_3",
+   "engine_config": {
+    "mode": "OFF"
+   },
+   "session_config": null,
+   "sampler": {
+    "top_k": 16,
+    "temperature": 2.0,
+    "seed": 3
+   },
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "timing_dependent": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "chunks": [
+      "ea",
+      "g",
+      " k",
+      "x",
+      " on",
+      " on",
+      "en",
+      "li",
+      "x",
+      "rom",
+      "rom",
+      "x",
+      "bers",
+      " he",
+      "sl",
+      "b",
+      "u",
+      " on",
+      "en",
+      "r",
+      "n",
+      "eat",
+      "ve",
+      "lue"
+     ],
+     "reply": "eag kx on onenlixromromxbers heslbu onenrneatvelue",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 24
+     },
+     "token_count": 31
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me more about the weather today."
+     },
+     "chunks": [
+      "lue",
+      ",",
+      "lue",
+      "g",
+      "Pl",
+      "bers",
+      "ks",
+      " green",
+      "del in",
+      "n",
+      " h",
+      "ar",
+      "eat",
+      "ve",
+      "lue",
+      "z",
+      " green",
+      "del c",
+      "bje",
+      "s",
+      "j",
+      "n"
+     ],
+     "reply": "lue,luegPlbersks greendel inn hareatveluez greendel cbjesjn",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 24
+     },
+     "token_count": 74
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "chunks": [
+      "li",
+      "ext",
+      "gh",
+      "mor",
+      "Pl",
+      "est",
+      "lue",
+      "h",
+      " li",
+      ".",
+      "hoto",
+      "ank",
+      "b",
+      "ar",
+      "b",
+      " fo",
+      "irds",
+      "ps",
+      " app",
+      "lue",
+      "e",
+      " one",
+      "rom",
+      "ext"
+     ],
+     "reply": "liextghmorPlestlueh li.hotoankbarb foirdsps appluee oneromext",
+     "finish_reason": "stop",
+     "executor_stats": {
+      "plain_steps": 24
+     },
+     "token_count": 106
+    }
+   ]
+  },
+  {
+   "name": "greedy_context_limit",
+   "engine_config": {
+    "mode": "ON"
+   },
+   "session_config": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "max_num_tokens": 64,
+   "max_output_tokens": 64,
+   "timing_dependent": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "chunks": [
+      "g",
+      "in",
+      "g",
+      "in",
+      "rom",
+      " li",
+      " fo",
+      " l",
+      "o",
+      " b",
+      "2",
+      "romrom",
+      "g",
+      "rp",
+      "ai",
+      "o",
+      "pp",
+      "ny",
+      "m",
+      "W",
+      " to",
+      "ea",
+      "o",
+      " n",
+      "o",
+      "at",
+      " w",
+      "Tran",
+      "ads",
+      "o",
+      " b",
+      "b",
+      " in",
+      "n",
+      "ai",
+      "ked",
+      "luelue",
+      "luelue",
+      "luelueluelue",
+      "luelueluelue",
+      "luelue",
+      "lue",
+      "lue",
+      "lue",
+      "lue"
+     ],
+     "reply": "ginginrom li fo lo b2romromgrpaioppnymW toeao noat wTranadso bb innaikedluelueluelueluelueluelueluelueluelueluelueluelueluelue",
+     "finish_reason": "max_tokens",
+     "executor_stats": {
+      "plain_steps": 4,
+      "mtp_rounds": 41,
+      "mtp_num_draft_tokens": 123,
+      "mtp_num_accepted_tokens": 10,
+      "mtp_emitted_tokens": 51
+     },
+     "token_count": 64
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Thanks"
+     },
+     "chunks": [],
+     "reply": "",
+     "finish_reason": null,
+     "token_count": 64
+    }
+   ],
+   "plain_replies": [
+    "ginginrom li fo lo b2romromgrpaioppnymW toeao noat wTranadso bb innaikedluelueluelueluelueluelueluelueluelueluelueluelueluelue",
+    ""
+   ]
+  }
+ ]
+}

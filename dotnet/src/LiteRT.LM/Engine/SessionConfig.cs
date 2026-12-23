@@ -22,6 +22,9 @@ public sealed class SessionConfig
     public bool VisionModalityEnabled { get; set; }
     /// <summary>Whether Engine.CreateSession creates an <see cref="AudioSessionAdvanced"/>.</summary>
     public bool EnableAudioSessionAdvanced { get; set; }
+    /// <summary>The session's speculative decoding (MTP) configuration; fields left unset inherit the engine's when the
+    /// session is created.</summary>
+    public Executor.SpeculativeDecodingConfig SpeculativeDecodingConfig { get; set; } = new();
 
     /// <summary>Port of <c>EnableConfiguredModalities</c> (c/c_api_internal.cc, what the C API and the Python binding do
     /// for every session / conversation): the modalities whose executor settings the engine has.</summary>
@@ -90,8 +93,9 @@ public sealed class SessionConfig
         return merged;
     }
 
-    /// <summary>Port of <c>SessionConfig::MaybeUpdateAndValidate</c>: fills unset fields from the model's metadata.</summary>
-    public void MaybeUpdateAndValidate(LlmMetadata? metadata)
+    /// <summary>Port of <c>SessionConfig::MaybeUpdateAndValidate</c>: fills unset fields from the model's metadata and
+    /// the speculative decoding config from the engine's.</summary>
+    public void MaybeUpdateAndValidate(LlmMetadata? metadata, EngineSettings? engineSettings = null)
     {
         if (StopTokenIds.Count == 0 && metadata == null) throw LiteRtLmException.InvalidArgument("Required: set stop tokens, or provide LlmMetadata.");
         if (metadata != null)
@@ -110,5 +114,14 @@ public sealed class SessionConfig
         if (NumOutputCandidates < 1)
             throw LiteRtLmException.InvalidArgument($"Number of output candidates need to be at least 1, but got: {NumOutputCandidates}");
         ValidateSamplerParams(SamplerParams);
+        // Fields of the speculative decoding config left unset inherit the engine's configuration; validation runs after
+        // the inheritance so that it also covers an engine config that was not validated yet.
+        var engineConfig = engineSettings?.SpeculativeDecodingConfig ?? new Executor.SpeculativeDecodingConfig();
+        SpeculativeDecodingConfig = SpeculativeDecodingConfig with
+        {
+            Mode = SpeculativeDecodingConfig.Mode ?? engineConfig.Mode ?? Executor.SpeculativeDecodingMode.Off,
+            Lenience = SpeculativeDecodingConfig.Lenience ?? engineConfig.Lenience,
+        };
+        Executor.SpeculativeDecodingConfig.Validate(SpeculativeDecodingConfig);
     }
 }

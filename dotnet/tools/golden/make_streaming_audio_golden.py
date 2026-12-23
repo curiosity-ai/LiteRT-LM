@@ -45,10 +45,11 @@ CASES = [
     {"name": "close_and_reopen",
      "steps": [say("a", A_W), say("a", A_S), {"close": "a"}, say("b", A_W, True), say("b", A_S, True)]},
     {"name": "clone_continues_the_stream",
-     # The original is not used after the clone: upstream's sessions share their processed context with their clones
-     # (SharedProcessedContext), so the original's next prefill reuses the tokens its clone processed meanwhile; the
-     # port does not model that (see to-do.md).
-     "steps": [say("a", A_W), {"clone": ["a", "b"]}, say("b", A_S, True), say("b", A_W, True)]},
+     # Then the original continues: it shares its processed context with its clone (SharedProcessedContext), so its
+     # next prefill reuses the tokens its clone processed meanwhile that match its input (the user prefix before the
+     # audio), and separates from the clone, which goes on with the context it had.
+     "steps": [say("a", A_W), {"clone": ["a", "b"]}, say("b", A_S, True), say("b", A_W, True), say("a", A_S, True), say("a", "Thanks"),
+               say("b", "Thanks")]},
     {"name": "two_audios_in_one_turn",
      "steps": [say("a", [audio(WONDERFUL), audio(SPEECH), text("Compare them.")], True), say("a", A_W, True)]},
     {"name": "audio_10s", "steps": [say("a", [audio(AUDIO_10S), text("What do you hear?")]), say("a", A_W, True)]},

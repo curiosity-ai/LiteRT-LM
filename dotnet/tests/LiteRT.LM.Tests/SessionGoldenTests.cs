@@ -40,7 +40,7 @@ public class SessionGoldenTests
         JsonDocument.Parse(File.ReadAllText(Path.Combine(TestData.Root, "dotnet", "tests", "golden", "session", "fake_gemma4.json")));
 
     /// <summary>The session config the Python binding builds: TOP_P with k = 1, p = 0.95, temperature 1, seed 0 by default.</summary>
-    private static SessionConfig ConfigFor(JsonElement sampler, int? maxOutputTokens)
+    internal static SessionConfig ConfigFor(JsonElement sampler, int? maxOutputTokens)
     {
         float Get(string name, float dflt) => sampler.TryGetProperty(name, out var v) ? v.GetSingle() : dflt;
         var p = new SamplerParameters

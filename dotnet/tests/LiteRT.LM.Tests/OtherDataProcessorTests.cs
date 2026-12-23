@@ -158,6 +158,51 @@ public sealed class OtherDataProcessorTests
             """, ToMessage(w, "<|tool_call_start|>[get_weather(location=\"London\"), get_weather(location=\"Paris\")]<|tool_call_end|>"));
     }
 
+    [Fact]
+    public void Lfm2ToInputDataVector()
+    {
+        var p = new Lfm2DataProcessor(new Lfm2DataProcessorConfig());
+        const string prompt = "<|im_start|>user\ntest prompt<|im_end|>\n<|im_start|>assistant\ntest response<|im_end|>\n";
+        var messages = (JsonArray)J("""[{"role":"user","content":"test prompt"},{"role":"assistant","content":"test response"}]""");
+        var input = p.ToInputDataVector(prompt, messages, new DataProcessorArguments());
+        Assert.Equal(prompt, Assert.IsType<InputText>(Assert.Single(input)).GetRawTextString());
+    }
+
+    /// <summary>An image prompt (not in upstream's test): the begin-of-image token, the image resized to the configured
+    /// size, normalized and patchified without positions, then the end-of-image token.</summary>
+    [Fact]
+    public void Lfm2ImagePrompt()
+    {
+        var config = new Lfm2DataProcessorConfig
+        {
+            ImageHeight = 32, ImageWidth = 48, MaxNumPatches = 6, NormalizationMean = [0.5f, 0.4f, 0.3f], NormalizationStd = [0.25f, 0.5f, 0.75f],
+            NormalizationRescaleFactor = 1.0f / 256,
+        };
+        var p = new Lfm2DataProcessor(config);
+        string apple = Path.Combine(TestData.Root, "support", "preprocessor", "testdata", "apple.png");
+        var messages = (JsonArray)J($$"""[{"role":"user","content":[{"type":"image","path":{{System.Text.Json.JsonSerializer.Serialize(apple)}}},{"type":"text","text":"What?"}]}]""");
+        var input = p.ToInputDataVector("<|im_start|>user\n<image>What?<|im_end|>\n", messages, new DataProcessorArguments());
+        Assert.Equal("<|im_start|>user\n<|image_start|> | InputImage | <|image_end|> | What?<|im_end|>\n",
+            string.Join(" | ", input.Select(i => i is InputText t ? t.GetRawTextString() : i.GetType().Name)));
+        var image = Assert.IsType<LiteRT.LM.Components.Preprocessor.InputImage>(input[1]);
+        Assert.True(image.IsTensorBufferMap);
+        Assert.Equal(["images"], image.TensorMap!.Keys);
+        var images = image.TensorMap["images"];
+        Assert.Equal([1, 6, 16 * 16 * 3], images.TensorType.Layout.Dimensions.ToArray());
+        // (pixel / 256 - mean) / std lies in [-mean / std, (255 / 256 - mean) / std] per channel.
+        var values = images.AsSpan<float>();
+        for (int i = 0; i < values.Length; i++)
+        {
+            int ch = i % 3;
+            Assert.InRange(values[i], -config.NormalizationMean[ch] / config.NormalizationStd[ch] - 1e-5f,
+                (255f / 256 - config.NormalizationMean[ch]) / config.NormalizationStd[ch] + 1e-5f);
+        }
+        // Too many patches for max_num_patches.
+        var small = new Lfm2DataProcessor(new Lfm2DataProcessorConfig { ImageHeight = 32, ImageWidth = 48, MaxNumPatches = 5 });
+        var e = Assert.Throws<LiteRtLmException>(() => small.ToInputDataVector("<image>", messages, new DataProcessorArguments()));
+        Assert.Equal("Number of patches (6) exceeds max_num_patches (5).", e.Message);
+    }
+
     // ---- MiniCPM 5 ----
 
     [Fact]

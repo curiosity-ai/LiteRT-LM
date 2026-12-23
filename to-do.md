@@ -107,8 +107,16 @@ add discovered work. See `CLAUDE.md` for conventions.
       `DecodeLogits(inputs)` with vision / audio embeddings); `ExecutorVisionData` / `ExecutorAudioData` per-layer
       embeddings. No upstream test or engine path covers it (the engine always has an embedder); tested on the fake
       mRoPE LM (`ExecutorMropeTests`)
-- [ ] Executor: LoRA, local (sliding-window / ring-buffer) masks from
-      `ExecutorMetadata`, several output heads, dynamic-shape (`LlmLiteRtCompiledModelExecutorDynamic`) models
+- [x] Executor: dynamic-shape models (`LlmLiteRtCompiledModelExecutorDynamic`, `LlmLiteRtCompiledModelExecutor.CreateDynamic`;
+      the engine picks it with `IsDynamicModel`, `CreateForModel`): `LitertState` dynamic KV dims (`Resize`,
+      `SyncShapes`, `ExpandBuffer`), prefill buffers resolved to the prefill length, chunked prefill
+      (`PrefillChunkSize`), KV growth by `KvIncrementSize` on decode. Port note: the C# `CompiledModel` reports current
+      shapes, so the shape signature (-1) is read from its interpreter's `dims_signature`. Ported tests: the
+      dynamic-shape mRoPE test (`ExecutorMropeTests`, model `fake_dynamic_mrope_lm.tflite`) and the
+      `LlmLiteRtCompiledModelExecutorDynamicTest`s on `test_lm_dynamic.litertlm` (`ExecutorDynamicTests`); engine goldens
+      `tests/golden/session/test_lm_dynamic.json` (first decoded token of greedy / sampled decodes, text scoring) match.
+      Not ported: dynamism from `ExecutorMetadata` (no executor metadata in the port), external weights
+- [ ] Executor: LoRA, local (sliding-window / ring-buffer) masks from `ExecutorMetadata`, several output heads
 - [ ] `CompiledModel.Run(name map)` allocates per call (LINQ); add a cached binding path for the decode loop
 - [ ] Magic-number configs helper, model signature utils
 - [ ] `FakeLlmExecutor` (used by engine/session tests)
@@ -121,7 +129,17 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] XNNPACK-compatible dynamic-range FULLY_CONNECTED (qd8 activations x qc4w / qc8w weights) and float SUM (rsum
       order) in the LiteRT port, the default there: fake_gemma4's logits match XNNPACK's to ~1e-7 (they differed by up
       to 2e-2 with the builtin hybrid kernels). EMBEDDING_LOOKUP needed no change (XNNPACK does not take it)
-- [ ] Speculative decoding (MTP drafter, verifier) — later
+- [x] Speculative decoding: `LlmLiteRtMtpDrafter` (sequential MTP draft proposer, drafter lenience), `LlmLiteRtVerifier` /
+      `LlmLiteRtDraftVerifier` (verify signature discovery, width selection, exact / sampled / lenient verification,
+      constrained decoding over the drafts), `MtpGatingPolicy` + `SpeculativeDecodingController` (adaptive mode),
+      `SpeculativeDecodingConfig` in engine / session / executor settings, the executor's speculative `Decode` and
+      `VerifyDraft`, `DecodeConfig.DraftTokenIds` in the decode task, the MTP / draft-verification executor stats.
+      Ported tests: llm_litert_verifier_test, llm_litert_mtp_drafter_test (incl. the chi-squared tests),
+      mtp_gating_policy_test, speculative_decoding_controller_test, the draft-verification and FakeLmMtp tests of
+      llm_litert_compiled_model_executor_checksum_fake_lm_test. Engine goldens (`tests/golden/speculative/`, 13 cases:
+      on / off / adaptive, greedy / sampled, lenience, output and context limits) match exactly; greedy speculative
+      decoding equals plain decoding. Not ported: GPU drafter options, graph-run callbacks, the multimodal draft checks
+      (no sentinel tokens in the port's text prefill), the LoRA / ring-buffer fake LMs
 - [x] Vision executor (`Executor/Vision`): `VisionLiteRtCompiledModelExecutor` with the single-tensor and map-based
       `Encode` (signature selection by patch count, mask / shrink-factor row counts, adapter feeding, grid sizes),
       `GetVisionEncoderVariants`, `GetVisionExecutorPropertiesFromModelResources`. The dummy vision models' outputs
@@ -214,7 +232,12 @@ add discovered work. See `CLAUDE.md` for conventions.
       the video / temporal tests of qwen4_data_processor_test.cc and multimodal_processor_helper_test.cc
       (`VideoDataProcessorTests`). Engine goldens `tests/golden/multimodal_qwen4` (25 cases: images, budgets, videos of
       encoded / raw frames, video + image, video budget, errors) match, with 2D mRoPE positions
-- [ ] LFM2 image prompts (the processor is ported for text only)
+- [x] LFM2 image prompts (`Lfm2DataProcessor` in `Conversation/OtherDataProcessors.cs`): images split at `<image>` /
+      `<|image_start|>`, resized to the fixed image tensor size, normalized with the configured mean / std / rescale
+      factor and patchified without positions, between the begin / end of image tokens; all image fields of
+      `CreateLfm2DataProcessorConfig`. Ported: lfm2_data_processor_test.cc's ToInputDataVector and the factory's LFM2 test
+      (plus an image-prompt unit test). Engine goldens `tests/golden/multimodal_lfm2` (single-input encoder without an
+      adapter, shrink factor from the images input; 16 cases) match bit for bit
 - [x] Tool calls (`Components/ToolUse`): upstream's Rust fc / python / json parsers (ANTLR-style lexers with the
   same longest-match and error-recovery rules), `ParseTextAndToolCalls` and the regex syntax, Python and FC tool /
   value formatting; wired into the generic, Gemma 3 and Gemma 4 processors (`ResponseTextToMessage`,
@@ -308,9 +331,16 @@ add discovered work. See `CLAUDE.md` for conventions.
             plus per-session isolation / clone / release tests). Engine goldens `tests/golden/streaming_audio` (streaming
             encoder model; `tools/golden/make_streaming_audio_golden.py`, 8 cases with interleaved, cloned and closed
             conversations) match bit for bit
-      - [ ] Sessions sharing their processed context with their clones (`SharedProcessedContext`): after
-            `Conversation.clone()` upstream's original reuses the tokens its clone processed meanwhile in its next
-            prefill (seen in the streaming-audio goldens); the port's clones copy the context
-      - [ ] Gemma 4's `merge_patches` (12B) and `skip_mel_spectrogram_extraction` paths against the engine (ported, not
-            golden-tested)
+      - [x] Sessions sharing their processed context with their clones (`Engine/ContextHandler.cs`:
+            `SharedProcessedContext`, `LockedLlmExecutor` with the prefix reuse of `RemoveMatchingTokens`,
+            `MaybeTruncateProcessedTokens`, `CopyContextIfShared`, `SaveProcessedContextAndSeparateLoadedHandler`;
+            `AcquireExecutorWithContextHandler` switches sharing sessions by runtime state only; released handlers are
+            discarded unless a clone shares them; `SaveContext` keeps the recurrent state). Ported tests:
+            `SharedContextFakeLmTest` (KV cache and recurrent fake LMs), the context-handler tests of
+            resource_manager_test, `RemoveMatchingTokens` (`SharedProcessedContextTests`); the streaming-audio clone
+            golden now continues the original too and matches (executor runs included). Not ported: the ring-buffer
+            fake LM, `RestoreContext(LlmContext)` through a session
+      - [x] Gemma 4's `merge_patches` (12B) and `skip_mel_spectrogram_extraction` paths against the engine: test model
+            `tests/golden/multimodal_gemma4_merged` (merged 3x3 patch rows, 640-sample PCM audio frames; variant
+            `gemma4_merged` of the generators), 26 cases match bit for bit (executor runs included)
 - [ ] Embedding engine

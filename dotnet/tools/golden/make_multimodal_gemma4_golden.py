@@ -9,7 +9,7 @@ conversation's `visual_token_budget` (Engine.create_conversation(visual_token_bu
 Gemma 4 and Qwen 4 processors only).
 
 Usage (the litert-lm-api venv; run from a directory outside the repository, e.g. /tmp, with python -I):
-  python -I make_multimodal_gemma4_golden.py <repo root> <gemma4 | generic | minicpmv | fastvlm | qwen4> <output json>
+  python -I make_multimodal_gemma4_golden.py <repo root> <gemma4 | gemma4_merged | generic | minicpmv | fastvlm | qwen4 | lfm2> <output json>
       [--no-intermediates]
 """
 import argparse
@@ -32,6 +32,8 @@ MODELS = {
     "minicpmv": "dotnet/tests/golden/multimodal_minicpmv/multimodal_minicpmv_test.litertlm",
     "fastvlm": "dotnet/tests/golden/multimodal_fastvlm/multimodal_fastvlm_test.litertlm",
     "qwen4": "dotnet/tests/golden/multimodal_qwen4/multimodal_qwen4_test.litertlm",
+    "gemma4_merged": "dotnet/tests/golden/multimodal_gemma4_merged/multimodal_gemma4_merged_test.litertlm",
+    "lfm2": "dotnet/tests/golden/multimodal_lfm2/multimodal_lfm2_test.litertlm",
 }
 MAX_NUM_TOKENS = {"minicpmv": 1024, "qwen4": 1024}  # default 512
 APPLE_BMP = "support/preprocessor/testdata/apple.bmp"
@@ -156,6 +158,17 @@ CASES = {
          "turns": [[video(frame("runtime/testdata/does_not_exist.png")), text("What happens?")]]},
         {"name": "error_budget_zero", "visual_token_budget": 0, "turns": ["Hello"]},
     ],
+    "lfm2": VISION_ONLY + [
+        {"name": "image_apple", "intermediates": True,
+         "turns": [[image(APPLE), text("What is in this picture?")], "Describe the colors.", "Thanks"]},
+        {"name": "image_rect", "intermediates": True,
+         "turns": [[image(RECT), text("What is in this picture?")], "Describe the colors."]},
+        {"name": "image_bmp", "turns": [[image(APPLE_BMP), text("What is in this picture?")]]},
+        {"name": "two_images", "intermediates": True,
+         "turns": [[image(APPLE), image(RECT), text("Compare the two images.")]]},
+        {"name": "image_budget_ignored", "visual_token_budget": 1,
+         "turns": [[image(APPLE), text("What is in this picture?")]]},
+    ],
     "fastvlm": VISION_ONLY + [
         {"name": "image_apple", "intermediates": True,
          "turns": [[image(APPLE), text("What is in this picture?")], "Describe the colors.", "Thanks"]},
@@ -182,6 +195,15 @@ CASES = {
             [audio(AUDIO_10S), image(APPLE), text("What is it?")],
             [audio(AUDIO_10S), image(RECT), text("And now?")],
             [audio(AUDIO_10S), image(RECT), text("And now?")]]},
+    ],
+    # merge_patches: 3x3 patch groups are one encoder row; skip_mel_spectrogram_extraction: 640-sample PCM frames.
+    "gemma4_merged": [dict(c, intermediates=c["name"] in ("image_apple", "audio_wonderful", "image_and_audio")) for c in COMMON] + [
+        {"name": "image_budget_4", "visual_token_budget": 4, "intermediates": True,
+         "turns": [[image(APPLE), text("What is in this picture?")], [image(RECT), text("And this one?")]]},
+        {"name": "image_budget_9", "visual_token_budget": 9,
+         "turns": [[image(APPLE), text("What is in this picture?")]]},
+        {"name": "image_budget_16_two_images", "visual_token_budget": 16,
+         "turns": [[image(IMAGE_70), image(APPLE), text("Compare the two images.")]]},
     ],
     "generic": COMMON + [
         # The C API passes visual_token_budget to the Gemma 4 / Qwen 4 processors only: no effect here.
@@ -226,7 +248,7 @@ def main():
     cases = []
     try:
         for spec in CASES[args.variant]:
-            kind = spec.get("engine", "vision" if args.variant in ("minicpmv", "fastvlm", "qwen4") else "multimodal")
+            kind = spec.get("engine", "vision" if args.variant in ("minicpmv", "fastvlm", "qwen4", "lfm2") else "multimodal")
             sampler = spec.get("sampler", GREEDY)
             case = {"name": spec["name"], "engine": kind, "sampler": sampler, "max_num_tokens": max_num_tokens,
                     "max_output_tokens": MAX_OUTPUT_TOKENS, "system": spec.get("system"),

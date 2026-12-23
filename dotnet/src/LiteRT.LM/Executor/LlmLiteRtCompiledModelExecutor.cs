@@ -8,8 +8,15 @@
 // embeddings) of the inputs' vision / audio data (GetEmbeddingsFromInputs, GetPerLayerEmbeddingsFromInputs).
 // Port note: CopyOrAssignTensorBuffer assigns a duplicate of the input tensor to the prefill buffer when type and size
 // match; the port always copies (same bytes, the executor keeps its own buffer).
-// Not ported yet: LoRA, speculative decoding (MTP drafter, verifier), multiple output heads, samplers that handle
-// the decode input, dynamic-shape models.
+// Speculative decoding: the MTP drafter (loaded at creation when the engine's mode is not Off, otherwise on the first
+// speculative step from the model resources), the SpeculativeDecodingController (On / Adaptive), the rounds of Decode and
+// VerifyDraft with the draft verifier of the model's verify signatures.
+// LlmLiteRtCompiledModelExecutorDynamic (CreateDynamic): models whose prefill / decode inputs and KV cache have dynamic
+// dimensions; the KV cache grows with the context (LitertState::Resize), a prefill runs in chunks of
+// prefill_chunk_size, a decode into a full cache adds kv_increment_size entries.
+// Port note: upstream's Base / Static / Dynamic classes are one class here; the dynamic-shape executor is the same
+// class in its dynamic mode, whose Prefill, PrefillInternal, DecodeInternal and Reset follow the Dynamic overrides.
+// Not ported yet: LoRA, multiple output heads, samplers that handle the decode input.
 using System.Diagnostics;
 using Litert.Lm.Proto;
 using LiteRT.LM.Components;
@@ -18,13 +25,18 @@ using LiteRT;
 
 namespace LiteRT.LM.Executor;
 
-/// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic</c>.</summary>
+/// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic</c> and (<see cref="CreateDynamic"/>)
+/// <c>LlmLiteRtCompiledModelExecutorDynamic</c>.</summary>
 public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
 {
     private readonly LlmExecutorSettings _settings;
     private readonly Model _model;
     private readonly CompiledModel _compiled;
-    private readonly LitertState _state;
+    private LitertState _state;
+    // LlmLiteRtCompiledModelExecutorDynamic: kv_increament_size_, prefill_chunk_size_.
+    private readonly bool _dynamic;
+    private readonly int _kvIncrementSize;
+    private readonly int _prefillChunkSize;
     private readonly ModelSignatures _signatures;
     private readonly ModelSignatures _prefillSignatures;
     private readonly SortedDictionary<int, string> _prefillSignatureMap;
@@ -39,6 +51,16 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     private Sampler? _sampler;
     private float[] _samplingUniforms = [];
     private bool _forcePrepareNeeded;
+    private readonly LiteRT.Environment _env;
+    private readonly Options _options;
+    /// <summary>ModelResources::GetTFLiteModel: the models of the file by model type; null without resources.</summary>
+    private readonly Func<string, Model?>? _getModel;
+    private LlmLiteRtMtpDrafter? _mtpDrafter;
+    private LlmLiteRtDraftVerifier? _draftVerifier;
+    /// <summary>mtp_primed_: the last step was a committed speculative round, whose verify pass holds the activations
+    /// of the pending token.</summary>
+    private bool _mtpPrimed;
+    private readonly SpeculativeDecodingController _speculativeDecodingController;
 
     public RuntimeState RuntimeState { get; } = new();
     public RuntimeConfig RuntimeConfig { get; private set; } = new();
@@ -52,9 +74,20 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     private LlmLiteRtCompiledModelExecutor(LlmExecutorSettings settings, Model model, CompiledModel compiled, LitertState state,
         ModelSignatures signatures, ModelSignatures prefillSignatures, SortedDictionary<int, string> prefillMap,
         Dictionary<string, TensorBuffer> decodeInputs, Dictionary<string, TensorBuffer> decodeOutputs,
-        EmbeddingLookupManager? embeddingLookup, EmbeddingLookupManager? perLayerEmbeddingLookup)
+        EmbeddingLookupManager? embeddingLookup, EmbeddingLookupManager? perLayerEmbeddingLookup, LiteRT.Environment env, Options options,
+        Func<string, Model?>? getModel, bool dynamic = false, int kvIncrementSize = 0, int prefillChunkSize = -1)
     {
+        _dynamic = dynamic;
+        _kvIncrementSize = kvIncrementSize;
+        _prefillChunkSize = prefillChunkSize;
         _settings = settings;
+        _env = env;
+        _options = options;
+        _getModel = getModel;
+        // Steps that request no mode follow the creation-time configuration: the engine's mode if the drafter is loaded
+        // at creation (with resources), plain decoding otherwise.
+        _speculativeDecodingController = new SpeculativeDecodingController(settings.AdvancedSettings?.MtpGatingConfig,
+            getModel is not null ? settings.EffectiveSpeculativeDecodingMode : SpeculativeDecodingMode.Off);
         _embeddingLookup = embeddingLookup;
         _perLayerEmbeddingLookup = perLayerEmbeddingLookup;
         _model = model;
@@ -73,16 +106,54 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
 
     /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic::Create</c>. The embedding lookups (from
     /// <c>InitializeEmbeddingLookups</c>, see <see cref="ExecutorUtils.InitializeEmbeddingLookups"/>) fill the
-    /// embedding inputs of models without a token input; the executor owns them.</summary>
+    /// embedding inputs of models without a token input; the executor owns them. <paramref name="getModel"/> gives the
+    /// model resources' TFLite models by model type (the MTP drafter, tf_lite_mtp_drafter); null without resources.</summary>
     public static LlmLiteRtCompiledModelExecutor Create(LlmExecutorSettings settings, LiteRT.Environment env, Model model,
-        EmbeddingLookupManager? embeddingLookup = null, EmbeddingLookupManager? perLayerEmbeddingLookup = null)
+        EmbeddingLookupManager? embeddingLookup = null, EmbeddingLookupManager? perLayerEmbeddingLookup = null, Func<string, Model?>? getModel = null)
     {
         if (settings.Backend != Backend.Cpu && settings.Backend != Backend.Unspecified)
             throw LiteRtLmException.Unimplemented($"Backend {settings.Backend} is not ported yet; use the CPU.");
+        var options = CreateCpuOptions(settings);
+        return CreateStatic(settings, env, model, CompiledModel.Create(env, model, options), options, embeddingLookup, perLayerEmbeddingLookup, getModel);
+    }
+
+    /// <summary>Port of <c>CreateCompilationOptions</c> for the CPU.</summary>
+    private static Options CreateCpuOptions(LlmExecutorSettings settings)
+    {
         var options = new Options { HardwareAccelerators = HardwareAccelerator.Cpu };
         options.Cpu.NumThreads = settings.NumThreads;
         if (settings.ExactRequantization is bool exact) options.Cpu.ExactRequantization = exact;
+        return options;
+    }
+
+    /// <summary>Port of <c>CreateCpuOrGpuLlmLiteRtCompiledModelExecutor</c> (llm_litert_compiled_model_executor_factory.cc)
+    /// on the CPU: the dynamic-shape executor for a model whose prefill KV cache and sequence length are dynamic, the
+    /// static one otherwise. The model is compiled once.</summary>
+    public static LlmLiteRtCompiledModelExecutor CreateForModel(LlmExecutorSettings settings, LiteRT.Environment env, Model model,
+        EmbeddingLookupManager? embeddingLookup = null, EmbeddingLookupManager? perLayerEmbeddingLookup = null, Func<string, Model?>? getModel = null)
+    {
+        if (settings.Backend != Backend.Cpu && settings.Backend != Backend.Unspecified)
+            throw LiteRtLmException.Unimplemented($"Backend {settings.Backend} is not ported yet; use the CPU.");
+        var options = CreateCpuOptions(settings);
         var compiled = CompiledModel.Create(env, model, options);
+        bool isDynamic;
+        try
+        {
+            isDynamic = DynamicShapes.IsDynamicModel(model, compiled);
+        }
+        catch
+        {
+            compiled.Dispose();
+            throw;
+        }
+        return isDynamic
+            ? CreateDynamic(settings, env, model, compiled, options, embeddingLookup, perLayerEmbeddingLookup, getModel)
+            : CreateStatic(settings, env, model, compiled, options, embeddingLookup, perLayerEmbeddingLookup, getModel);
+    }
+
+    private static LlmLiteRtCompiledModelExecutor CreateStatic(LlmExecutorSettings settings, LiteRT.Environment env, Model model, CompiledModel compiled,
+        Options options, EmbeddingLookupManager? embeddingLookup, EmbeddingLookupManager? perLayerEmbeddingLookup, Func<string, Model?>? getModel)
+    {
         try
         {
             var selected = settings.SelectedSignatures;
@@ -112,13 +183,19 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
             var logitsDims = decodeOutputs[signatures.OutputLogits].TensorType.Layout.Dimensions;
             if (logitsDims.Length != 3) throw LiteRtLmException.Internal("Output logits must be (batch, seq, vocab)");
             if (logitsDims[0] != 1) throw LiteRtLmException.Unimplemented("Decode with several output heads is not ported yet.");
+            bool loadMtpDrafter = LoadsMtpDrafterAtCreation(settings, getModel);
             var prefillSig = model.GetSignature(prefillKey);
             var prefillSignatures = ExecutorUtils.GetModelSignaturesFromInputOutputNames(prefillSig.InputNames, prefillSig.OutputNames, strict: false);
             var prefillMap = ExecutorUtils.GetPrefillRunnerSetFromModel(model, compiled, ExecutorUtils.PrefillSignatureRunner,
                 prefillSignatures.InputPositions, selected);
             if (prefillMap.Count == 0) throw LiteRtLmException.Internal("No prefill runner available.");
-            return new LlmLiteRtCompiledModelExecutor(settings, model, compiled, state, signatures, prefillSignatures, prefillMap, decodeInputs, decodeOutputs,
-                embeddingLookup, perLayerEmbeddingLookup);
+            var executor = new LlmLiteRtCompiledModelExecutor(settings, model, compiled, state, signatures, prefillSignatures, prefillMap, decodeInputs,
+                decodeOutputs, embeddingLookup, perLayerEmbeddingLookup, env, options, getModel);
+            executor._draftVerifier = LlmLiteRtDraftVerifier.Create(model, compiled, ExecutorUtils.DecodeSignatureRunner, state, settings,
+                embeddingLookup, perLayerEmbeddingLookup, executor.RunSignature);
+            // Created after the executor, so that the drafter's verify passes run with the executor's pass runner.
+            if (loadMtpDrafter) executor._mtpDrafter = executor.CreateMtpDrafter();
+            return executor;
         }
         catch
         {
@@ -127,7 +204,123 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         }
     }
 
+    /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorDynamic::Create</c>: a model with "prefill" and "decode"
+    /// signatures whose sequence and KV-cache dimensions are dynamic.</summary>
+    public static LlmLiteRtCompiledModelExecutor CreateDynamic(LlmExecutorSettings settings, LiteRT.Environment env, Model model,
+        EmbeddingLookupManager? embeddingLookup = null, EmbeddingLookupManager? perLayerEmbeddingLookup = null, Func<string, Model?>? getModel = null)
+    {
+        if (settings.Backend != Backend.Cpu && settings.Backend != Backend.Unspecified)
+            throw LiteRtLmException.Internal("LlmLiteRtCompiledModelExecutorDynamic only supports CPU backend.");
+        var options = CreateCpuOptions(settings);
+        return CreateDynamic(settings, env, model, CompiledModel.Create(env, model, options), options, embeddingLookup, perLayerEmbeddingLookup,
+            getModel);
+    }
+
+    private static LlmLiteRtCompiledModelExecutor CreateDynamic(LlmExecutorSettings settings, LiteRT.Environment env, Model model, CompiledModel compiled,
+        Options options, EmbeddingLookupManager? embeddingLookup, EmbeddingLookupManager? perLayerEmbeddingLookup, Func<string, Model?>? getModel)
+    {
+        try
+        {
+            if (settings.Backend != Backend.Cpu && settings.Backend != Backend.Unspecified)
+                throw LiteRtLmException.Internal("LlmLiteRtCompiledModelExecutorDynamic only supports CPU backend.");
+            int kvIncrementSize = settings.KvIncrementSize;
+            int prefillChunkSize = settings.PrefillChunkSize;
+            if (kvIncrementSize <= 0) throw LiteRtLmException.Internal("KV increment size must be greater than 0.");
+            var decodeSig = model.GetSignature(ExecutorUtils.DecodeSignatureRunner);
+            var signatures = ExecutorUtils.GetModelSignaturesFromInputOutputNames(decodeSig.InputNames, decodeSig.OutputNames);
+            var logitsDims = compiled.GetOutputTensorType(ExecutorUtils.DecodeSignatureRunner, signatures.OutputLogits).Layout.Dimensions;
+            if (logitsDims.Length != 3) throw LiteRtLmException.Internal("Output logits must be (batch, seq, vocab)");
+            if (logitsDims[0] != 1) throw LiteRtLmException.Internal("Only support batch size 1 for now.");
+            bool clear = settings.AdvancedSettings?.ClearKvCacheBeforePrefill ?? true;
+            var state = LitertState.Create(compiled, model, DynamicPrefillSignature, LitertState.AllocationPolicy.Inplace, batchSize: 1, clear);
+            var decodeInputs = new Dictionary<string, TensorBuffer>();
+            foreach (var n in decodeSig.InputNames)
+            {
+                if (IsLoRABufferInputName(n) || state.Contains(n)) continue;
+                // The attention mask is created at every decode, for the current KV cache size.
+                if (signatures.InputAttnMask is string mask && n.StartsWith(mask, StringComparison.Ordinal)) continue;
+                decodeInputs[n] = compiled.CreateInputBuffer(ExecutorUtils.DecodeSignatureRunner, n);
+            }
+            var decodeOutputs = new Dictionary<string, TensorBuffer>();
+            foreach (var n in decodeSig.OutputNames)
+            {
+                if (state.Contains(n)) continue;
+                decodeOutputs[n] = compiled.CreateOutputBuffer(ExecutorUtils.DecodeSignatureRunner, n);
+            }
+            var prefillSig = model.GetSignature(DynamicPrefillSignature);
+            var prefillSignatures = ExecutorUtils.GetModelSignaturesFromInputOutputNames(prefillSig.InputNames, prefillSig.OutputNames, strict: false);
+            bool loadMtpDrafter = LoadsMtpDrafterAtCreation(settings, getModel);
+            var executor = new LlmLiteRtCompiledModelExecutor(settings, model, compiled, state, signatures, prefillSignatures, [], decodeInputs,
+                decodeOutputs, embeddingLookup, perLayerEmbeddingLookup, env, options, getModel, dynamic: true, kvIncrementSize, prefillChunkSize);
+            executor._draftVerifier = LlmLiteRtDraftVerifier.Create(model, compiled, ExecutorUtils.DecodeSignatureRunner, state, settings,
+                embeddingLookup, perLayerEmbeddingLookup, executor.RunSignature);
+            if (loadMtpDrafter) executor._mtpDrafter = executor.CreateMtpDrafter();
+            return executor;
+        }
+        catch
+        {
+            compiled.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>The prefill signature of a dynamic-shape model (kPrefillSignatureRunner).</summary>
+    private const string DynamicPrefillSignature = "prefill";
+
     private static bool IsLoRABufferInputName(string name) => name.StartsWith("lora_", StringComparison.Ordinal);
+
+    /// <summary>Port of <c>LoadsMtpDrafterAtCreation</c>.</summary>
+    private static bool LoadsMtpDrafterAtCreation(LlmExecutorSettings settings, Func<string, Model?>? getModel) =>
+        getModel is not null && settings.EffectiveSpeculativeDecodingMode != SpeculativeDecodingMode.Off;
+
+    /// <summary>Port of <c>CreateMtpDrafter</c>: the drafter of the tf_lite_mtp_drafter model of the resources, whose
+    /// verify passes run like the executor's other graph runs.</summary>
+    private LlmLiteRtMtpDrafter CreateMtpDrafter()
+    {
+        if (_embeddingLookup is null) throw LiteRtLmException.Internal("Check failed: embedding_lookup != nullptr: Speculative decoding requires embedding lookup.");
+        var drafterModel = _getModel!("tf_lite_mtp_drafter") ?? throw LiteRtLmException.NotFound("TF_LITE_MTP_DRAFTER not found in the model.");
+        return LlmLiteRtMtpDrafter.Create(_env, drafterModel, _options, _settings, _model, _compiled, _embeddingLookup, _perLayerEmbeddingLookup,
+            RunSignature);
+    }
+
+    /// <summary>Port of <c>EnsureMtpDrafterLoaded</c>.</summary>
+    private void EnsureMtpDrafterLoaded()
+    {
+        if (_mtpDrafter is not null) return;
+        if (_getModel is null) throw LiteRtLmException.FailedPrecondition("Cannot lazily load MTP drafter: ModelResources is not available.");
+        if ((RuntimeConfig.OutputHeads ?? 1) != 1)
+            throw LiteRtLmException.Internal("Check failed: output_heads == 1: Speculative decoding (MTP) only supports a single output head.");
+        _mtpDrafter = CreateMtpDrafter();
+        MaybeUpdateVerifierSamplerConfig();
+    }
+
+    /// <summary>Port of <c>MaybeUpdateVerifierSamplerConfig</c>.</summary>
+    private void MaybeUpdateVerifierSamplerConfig()
+    {
+        if (_mtpDrafter is null || _sampler is null) return;
+        _mtpDrafter.UpdateVerifierSamplerConfig(ResolveSamplerParams());
+    }
+
+    /// <summary>Port of <c>CheckRandomState</c>.</summary>
+    private void CheckRandomState(RandomState? randomState, float lenience)
+    {
+        if (randomState is null && (SamplerParamsUtil.SamplingDrawsUniforms(ResolveSamplerParams()) || lenience > 0.0f))
+            throw LiteRtLmException.FailedPrecondition("Sampling that isn't greedy, and lenient speculative decoding, need the session's random " +
+                "state (`ExecutorDecodeParams::SetRandomState`).");
+    }
+
+    /// <summary>The MTP drafter, null until it is loaded.</summary>
+    public LlmLiteRtMtpDrafter? MtpDrafter => _mtpDrafter;
+
+    /// <summary>The draft verifier of the model's verify signatures.</summary>
+    public LlmLiteRtDraftVerifier DraftVerifier => _draftVerifier!;
+
+    /// <summary>The speculative decoding controller.</summary>
+    public SpeculativeDecodingController SpeculativeDecodingController => _speculativeDecodingController;
+
+    /// <summary>Port of <c>GetLlmExecutorProperties</c>: whether the executor can verify a caller's draft.</summary>
+    public bool SupportsDraftVerification =>
+        _signatures.InputMropePositions is null && _prefillSignatures.InputMropePositions is null && _draftVerifier!.IsSupported;
 
     /// <summary>Port of <c>ClampMaxNumTokens</c>.</summary>
     private static void ClampMaxNumTokens(LlmExecutorSettings settings, int modelMaxNumTokens)
@@ -158,7 +351,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         _embeddingLookup?.UpdateMultiModalEmbeddings(inputs.VisionEmbeddings, inputs.ProjectedAudioEmbeddings);
         try
         {
-            PrefillTokens(inputs.TokenIds, inputs.VisionData?.VisionGridSizes ?? [], inputs);
+            if (_dynamic) PrefillTokensDynamic(inputs.TokenIds, inputs.VisionData?.VisionGridSizes ?? [], inputs);
+            else PrefillTokens(inputs.TokenIds, inputs.VisionData?.VisionGridSizes ?? [], inputs);
         }
         finally
         {
@@ -210,6 +404,103 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         }
     }
 
+    /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorDynamic::Prefill</c>: one run, or runs of prefill_chunk_size
+    /// tokens.</summary>
+    private void PrefillTokensDynamic(ReadOnlySpan<int> ids, IReadOnlyList<Vision.VisionGridSize> visionGrids, ExecutorInputs? executorInputs)
+    {
+        ExecutorUtils.MropePositionResult? mropeResult = null;
+        int mropeStartPhys = 0;
+        if (_prefillSignatures.InputMropePositions is not null)
+        {
+            RollBackProcessedTokens();
+            mropeStartPhys = RuntimeState.CurrentStep;
+            int startRope = mropeStartPhys + RuntimeState.MropePositionDelta;
+            mropeResult = ExecutorUtils.ComputeMropePositions(ids, visionGrids, mropeStartPhys, startRope);
+        }
+        try
+        {
+            if (_prefillChunkSize <= 0)
+            {
+                PrefillInternalDynamic(ids, mropeResult is null ? default : mropeResult.Positions, executorInputs);
+                return;
+            }
+            int mropeOffset = 0;
+            while (!ids.IsEmpty)
+            {
+                int chunkSize = Math.Min(ids.Length, _prefillChunkSize);
+                var chunkIds = ids[..chunkSize];
+                ids = ids[chunkSize..];
+                ReadOnlySpan<MropePosition> chunkMrope = default;
+                if (mropeResult is not null)
+                {
+                    chunkMrope = mropeResult.Positions.AsSpan(mropeOffset, chunkSize);
+                    mropeOffset += chunkSize;
+                }
+                PrefillInternalDynamic(chunkIds, chunkMrope, executorInputs);
+            }
+        }
+        finally
+        {
+            // absl::Cleanup commit_mrope.
+            if (mropeResult is not null) CommitMropePrefix(RuntimeState, mropeResult, mropeStartPhys);
+        }
+    }
+
+    /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorDynamic::PrefillInternal</c>: grows the KV cache to fit the
+    /// prefill, then runs it with input buffers of its length.</summary>
+    private void PrefillInternalDynamic(ReadOnlySpan<int> ids, ReadOnlySpan<MropePosition> mropePositions, ExecutorInputs? executorInputs)
+    {
+        RollBackProcessedTokens();
+        var stepAndToken = _processedTokens.GetNextUnprocessedToken();
+        bool hasPendingInputToken = stepAndToken.Token.Count > 0;
+        int prefillLength = hasPendingInputToken ? ids.Length : ids.Length - 1;
+        // Without a pending input token and with one token to prefill, the token becomes the pending input token.
+        if (!hasPendingInputToken && prefillLength == 0)
+        {
+            var pendingToken = new TokenData(ids[0]);
+            LookupPendingTokenEmbeddings(pendingToken);
+            _processedTokens.AddPendingInputToken([pendingToken]);
+            if (_prefillSignatures.InputMropePositions is not null)
+            {
+                if (!mropePositions.IsEmpty) RuntimeState.PendingMropePos = mropePositions[0];
+                else
+                {
+                    int p = RuntimeState.CurrentStep + RuntimeState.MropePositionDelta;
+                    RuntimeState.PendingMropePos = new MropePosition(p, p, p);
+                }
+            }
+            ++RuntimeState.CurrentStep;
+            return;
+        }
+        int kvLength = _state.NumEntries;
+        if (kvLength == 1 && stepAndToken.Step == 0)
+        {
+            _state.Resize(_compiled, DynamicPrefillSignature, prefillLength);
+            kvLength = prefillLength;
+        }
+        else
+        {
+            int freeKvEntries = kvLength - stepAndToken.Step;
+            if (prefillLength > freeKvEntries)
+            {
+                int newKvSeqLen = kvLength + prefillLength;
+                _state.Resize(_compiled, DynamicPrefillSignature, newKvSeqLen);
+                kvLength = newKvSeqLen;
+            }
+        }
+        var inputs = CreatePrefillInputBuffers(DynamicPrefillSignature, prefillLength, kvLength);
+        var outputs = CreatePrefillOutputBuffers(DynamicPrefillSignature);
+        try
+        {
+            PrefillInternal(DynamicPrefillSignature, inputs, outputs, ids, mropePositions, executorInputs);
+        }
+        finally
+        {
+            foreach (var b in inputs.Values) b.Dispose();
+            foreach (var b in outputs.Values) b.Dispose();
+        }
+    }
+
     /// <summary>Port of <c>ValidateMropeBuffer</c>: an int32 [3, T] buffer; returns T.</summary>
     private static int ValidateMropeBuffer(TensorBuffer mropeBuf)
     {
@@ -249,24 +540,44 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         if (list.Count > count) list.RemoveRange(count, list.Count - count);
     }
 
-    /// <summary>Port of <c>CreatePrefillInputBuffers</c> (static shapes).</summary>
-    private Dictionary<string, TensorBuffer> CreatePrefillInputBuffers(string signature)
+    /// <summary>Port of <c>CreatePrefillInputBuffers</c>: the dynamic dimensions of the inputs are resolved to
+    /// <paramref name="sequenceLength"/> (the attention mask's to [1, 1, sequence, context]) first; a static model's
+    /// inputs have none.</summary>
+    private Dictionary<string, TensorBuffer> CreatePrefillInputBuffers(string signature, int sequenceLength = 0, int contextLength = 0)
     {
+        void Resolve(string tensorName)
+        {
+            if (_dynamic) DynamicShapes.ResolveDynamicShape(_compiled, signature, tensorName, sequenceLength);
+        }
         var b = new Dictionary<string, TensorBuffer>();
         if (_prefillSignatures.InputTokens.Length > 0)
+        {
+            Resolve(_prefillSignatures.InputTokens);
             b[_prefillSignatures.InputTokens] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputTokens);
+        }
         else
         {
             if (_prefillSignatures.InputEmbeddings is not string embeddings)
                 throw LiteRtLmException.FailedPrecondition("Input tokens or embeddings must be provided.");
+            Resolve(embeddings);
             b[embeddings] = _compiled.CreateInputBuffer(signature, embeddings);
             if (_prefillSignatures.InputPerLayerEmbeddings is string perLayer)
+            {
+                Resolve(perLayer);
                 b[perLayer] = _compiled.CreateInputBuffer(signature, perLayer);
+            }
         }
+        Resolve(_prefillSignatures.InputPositions);
         b[_prefillSignatures.InputPositions] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputPositions);
-        if (_prefillSignatures.InputMropePositions is string mrope) b[mrope] = _compiled.CreateInputBuffer(signature, mrope);
+        if (_prefillSignatures.InputMropePositions is string mrope)
+        {
+            Resolve(mrope);
+            b[mrope] = _compiled.CreateInputBuffer(signature, mrope);
+        }
         if (_prefillSignatures.InputAttnMask != null)
         {
+            if (_dynamic && DynamicShapes.HasDynamicDim(_compiled, signature, _prefillSignatures.InputAttnMask))
+                DynamicShapes.ResizeInputTensor(_compiled, signature, _prefillSignatures.InputAttnMask, [1, 1, sequenceLength, contextLength]);
             b[_prefillSignatures.InputAttnMask] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputAttnMask);
             if (_prefillSignatures.InputAttnMaskLocal != null)
                 b[_prefillSignatures.InputAttnMaskLocal] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputAttnMaskLocal);
@@ -512,6 +823,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     {
         var inputs = new Dictionary<string, TensorBuffer>(prefillInputs);
         var outputs = new Dictionary<string, TensorBuffer>();
+        if (_state.IsDynamic) _state.SyncShapes(_compiled, signature);
         _state.AddStateBuffers(inputs, outputs);
         foreach (var (n, b) in prefillOutputs) outputs[n] = b;
         RunSignature(signature, inputs, outputs);
@@ -607,6 +919,9 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     /// <summary>Port of <c>PrepareFirstPrefillAfterDecode</c> (one output head).</summary>
     private void PrepareFirstPrefillAfterDecode()
     {
+        _mtpPrimed = false;
+        // A prefill into an empty KV cache starts a new conversation (a new session, or a session that was reset).
+        _speculativeDecodingController.OnPrefill(newConversation: RuntimeState.CurrentStep == 0);
         if (!RuntimeState.RanDecode && !_forcePrepareNeeded) return;
         _forcePrepareNeeded = false;
         RuntimeState.RanDecode = false;
@@ -677,6 +992,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     /// <summary>Port of <c>DecodeInternal</c>: runs the decode signature on one token at step current_step - 1.</summary>
     private void DecodeInternal(IReadOnlyList<TokenData> token, TensorBuffer outputLogits)
     {
+        if (_dynamic) PrepareDynamicDecode();
         int step = RuntimeState.CurrentStep - 1;
         if (_signatures.InputTokens.Length > 0) FillInputBufferWithToken(token, _decodeInputBuffers[_signatures.InputTokens], writeTokenId: true);
         else
@@ -725,9 +1041,28 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         PrepareAttentionMasks(_decodeInputBuffers, _signatures, step, 1);
         var inputs = new Dictionary<string, TensorBuffer>(_decodeInputBuffers);
         var outputs = new Dictionary<string, TensorBuffer>(_decodeOutputBuffers) { [_signatures.OutputLogits] = outputLogits };
+        if (_state.IsDynamic) _state.SyncShapes(_compiled, ExecutorUtils.DecodeSignatureRunner);
         _state.AddStateBuffers(inputs, outputs);
         RunSignature(ExecutorUtils.DecodeSignatureRunner, inputs, outputs);
         _state.CommitRun();
+    }
+
+    /// <summary>Port of the part of <c>LlmLiteRtCompiledModelExecutorDynamic::DecodeInternal</c> before the base
+    /// decode: a full KV cache grows by kv_increment_size entries, and the attention mask is created for its size.</summary>
+    private void PrepareDynamicDecode()
+    {
+        int currentKvLen = _state.NumEntries;
+        if (currentKvLen <= RuntimeState.CurrentStep - 1)
+        {
+            int newKvLen = currentKvLen + _kvIncrementSize;
+            _state.Resize(_compiled, ExecutorUtils.DecodeSignatureRunner, newKvLen);
+            currentKvLen = newKvLen;
+        }
+        string mask = _signatures.InputAttnMask ?? throw LiteRtLmException.Internal("Check failed: signatures_.input_attn_mask.has_value()");
+        DynamicShapes.ResolveDynamicShape(_compiled, ExecutorUtils.DecodeSignatureRunner, mask, currentKvLen);
+        var maskBuffer = _compiled.CreateInputBuffer(ExecutorUtils.DecodeSignatureRunner, mask);
+        if (_decodeInputBuffers.Remove(mask, out var old)) old.Dispose();
+        _decodeInputBuffers[mask] = maskBuffer;
     }
 
     /// <summary>
@@ -757,6 +1092,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     {
         var logits = _decodeOutputBuffers[_signatures.OutputLogits];
         bool lastRunIsDecode = RuntimeState.RanDecode;
+        _mtpPrimed = false;
         PrepareFirstDecode();
         var stepAndToken = GetTokenToDecode(inputTokenIds, inputs);
         if (stepAndToken.Token.Count == 0) throw LiteRtLmException.FailedPrecondition("There is no token to decode: prefill first.");
@@ -778,28 +1114,196 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     }
 
     /// <summary>
-    /// Port of <c>Decode(decode_params)</c> without speculation: decodes one step, samples the next token with the
-    /// runtime config's sampler parameters and makes it the pending token. Returns the tokens per output head.
+    /// Port of <c>Decode(decode_params)</c>: decodes one step, or runs one speculative (MTP) round, sampling with the
+    /// runtime config's sampler parameters and the session's <paramref name="randomState"/>; the last token becomes the
+    /// pending token. Returns the tokens per output head (several per head after a speculative round).
+    /// <paramref name="speculativeDecodingConfig"/> is the step's (the session's) speculative decoding config.
     /// </summary>
-    public int[][] Decode(RandomState? randomState = null, Components.ConstrainedDecoding.ConstrainedDecoder? constrainedDecoder = null)
+    public int[][] Decode(RandomState? randomState = null, Components.ConstrainedDecoding.ConstrainedDecoder? constrainedDecoder = null,
+        SpeculativeDecodingConfig? speculativeDecodingConfig = null)
     {
-        long start = Stopwatch.GetTimestamp();
+        speculativeDecodingConfig ??= new SpeculativeDecodingConfig();
+        // The drafter can only continue from its own last verified state if the previous step was a committed round.
+        bool wasMtpPrimed = _mtpPrimed;
+        _mtpPrimed = false;
+        var speculation = _speculativeDecodingController.Decide(speculativeDecodingConfig.Mode, drafterLoaded: _mtpDrafter is not null,
+            loadDrafter: EnsureMtpDrafterLoaded, RuntimeConfig.SamplerParams);
+        bool drafterIsPrimed = RuntimeState.RanDecode && wasMtpPrimed;
+        // A round advances by up to num_draft_steps + 1 tokens (+ 1 for the priming decode); near the end of the context
+        // window, decode plainly instead.
+        if (speculation.Speculate)
+        {
+            if (_signatures.InputMropePositions is not null || _prefillSignatures.InputMropePositions is not null)
+                throw LiteRtLmException.Unimplemented("Speculative decoding is not yet supported for 3D mRoPE models.");
+            int maxRoundTokens = _mtpDrafter!.NumDraftSteps + (drafterIsPrimed ? 1 : 2);
+            int remainingTokens = _settings.MaxNumTokens - RuntimeState.CurrentStep;
+            if (maxRoundTokens > remainingTokens) speculation = new SpeculativeDecodingController.Decision();
+        }
+        bool enableMtpDrafter = speculation.Speculate;
+        float lenience = enableMtpDrafter ? speculativeDecodingConfig.Lenience ?? 0.0f : 0.0f;
+        CheckRandomState(randomState, lenience);
+
+        int[][] output;
+        TimeSpan stepElapsed;
+        if (!enableMtpDrafter)
+        {
+            long start = Stopwatch.GetTimestamp();
+            output = DecodeAndSample(randomState, constrainedDecoder);
+            stepElapsed = Stopwatch.GetElapsedTime(start);
+            Stats.AccumulatePlainStep(stepElapsed);
+        }
+        else
+        {
+            long roundStart = Stopwatch.GetTimestamp();
+            var primingTime = TimeSpan.Zero;
+            _mtpDrafter!.SetLenience(lenience);
+            if (drafterIsPrimed)
+            {
+                var stepAndToken = GetTokenToDecode(default);
+                ConsumePendingOrAddProcessedToken(stepAndToken.Token);
+                output = _mtpDrafter.Draft(stepAndToken.Step, stepAndToken.Token[0].Id, activations: null, _state, randomState, constrainedDecoder);
+                if (output.Length != 1) throw LiteRtLmException.Internal("Check failed: output_tokens_vector.size() == 1");
+                RuntimeState.CurrentStep += output[0].Length;
+            }
+            else
+            {
+                // The priming decode is a plain step.
+                long primingStart = Stopwatch.GetTimestamp();
+                var primed = DecodeAndSample(randomState, constrainedDecoder);
+                if (primed.Length != 1 || primed[0].Length != 1) throw LiteRtLmException.Internal("Check failed: one priming token");
+                int tokenId = primed[0][0];
+                primingTime = Stopwatch.GetElapsedTime(primingStart);
+                Stats.AccumulatePlainStep(primingTime);
+                if (!_decodeOutputBuffers.TryGetValue("activations", out var activations))
+                    throw LiteRtLmException.Internal("Check failed: decode_output_buffers_.contains(\"activations\")");
+                // The new pending token is at current_step - 1 (DecodeLogits already advanced the step).
+                output = _mtpDrafter.Draft(RuntimeState.CurrentStep - 1, tokenId, activations, _state, randomState, constrainedDecoder);
+                RuntimeState.CurrentStep += output[0].Length;
+                output[0] = [tokenId, .. output[0]];
+            }
+            stepElapsed = Stopwatch.GetElapsedTime(roundStart);
+            var round = _mtpDrafter.LastRoundStats;
+            Stats.AccumulateMtpRound(round.DraftedTokens, round.AcceptedTokens, round.EmittedTokens, round.DraftingTime, round.VerifyTime,
+                stepElapsed - primingTime);
+            Stats.AccumulateMtpLenientAccepted(round.LenientAcceptedTokens);
+        }
+        if (speculation.Adaptive)
+        {
+            long switches = _speculativeDecodingController.Observe(speculation, output[0].Length, stepElapsed);
+            if (switches > 0) Stats.Accumulate(ExecutorStats.MtpModeSwitchesMetric, switches);
+        }
+        bool invalid = false;
+        foreach (var head in output)
+            for (int i = 0; i < head.Length; i++)
+                if (head[i] < 0) { invalid = true; head[i] = 0; }
+        if (invalid && _settings.AdvancedSettings?.ErrorOnInvalidSampledTokenId == true)
+            throw LiteRtLmException.Internal("Invalid decode and sample result. The sampled token is negative. This is caused by invalid " +
+                "sampling or sampling from an invalid logits tensor, usually an overflowed logits tensor.");
+        // The last token of each head is the pending input token; the others are processed.
+        var processed = new List<int>();
+        var pending = new List<TokenData>();
+        foreach (var head in output)
+            for (int i = 0; i < head.Length; i++)
+            {
+                if (i == head.Length - 1) pending.Add(new TokenData(head[i]));
+                else processed.Add(head[i]);
+            }
+        if (processed.Count > 0) _processedTokens.AddProcessedTokens(processed);
+        _processedTokens.AddPendingInputToken(pending);
+        _mtpPrimed = enableMtpDrafter;
+        return output;
+    }
+
+    /// <summary>The plain branch of Decode: DecodeLogitsImpl and SampleLogits, the tokens per output head.</summary>
+    private int[][] DecodeAndSample(RandomState? randomState, Components.ConstrainedDecoding.ConstrainedDecoder? constrainedDecoder)
+    {
         var logits = DecodeLogitsImpl(default, constrainedDecoder);
         var dims = logits.TensorType.Layout.Dimensions;
         if (dims.Length != 3) throw LiteRtLmException.Internal("Output logits must be (batch, seq, vocab)");
         var ids = new int[dims[0] * dims[1]];
         SampleLogits(logits, ids, randomState);
-        Stats.AccumulatePlainStep(Stopwatch.GetElapsedTime(start));
-        bool invalid = false;
-        for (int i = 0; i < ids.Length; i++)
-            if (ids[i] < 0) { invalid = true; ids[i] = 0; }
-        if (invalid && _settings.AdvancedSettings?.ErrorOnInvalidSampledTokenId == true)
-            throw LiteRtLmException.Internal("Invalid decode and sample result. The sampled token is negative. This is caused by invalid " +
-                "sampling or sampling from an invalid logits tensor, usually an overflowed logits tensor.");
         var output = new int[dims[0]][];
         for (int b = 0; b < dims[0]; b++) output[b] = ids.AsSpan(b * dims[1], dims[1]).ToArray();
-        _processedTokens.AddPendingInputToken([.. output.Select(row => new TokenData(row[^1]))]);
         return output;
+    }
+
+    /// <summary>
+    /// Port of <c>LlmLiteRtCompiledModelExecutorStatic::VerifyDraft</c>: verifies the caller's draft after the pending
+    /// token in verify passes, commits the accepted draft tokens and the token decoded after them (the new pending token).
+    /// The lenience comes from <paramref name="speculativeDecodingConfig"/>; <paramref name="cancellation"/> stops between
+    /// passes.
+    /// </summary>
+    public DraftVerificationResult VerifyDraft(ReadOnlySpan<int> draftTokenIds, RandomState? randomState = null,
+        Components.ConstrainedDecoding.ConstrainedDecoder? constrainedDecoder = null, SpeculativeDecodingConfig? speculativeDecodingConfig = null,
+        CancellationToken cancellation = default)
+    {
+        if (_signatures.InputMropePositions is not null || _prefillSignatures.InputMropePositions is not null)
+            throw LiteRtLmException.Unimplemented("Draft verification is not yet supported for 3D mRoPE models.");
+        var verifier = _draftVerifier ?? throw LiteRtLmException.Internal("Check failed: draft_verifier_ != nullptr");
+        verifier.CheckSupport();
+        if ((RuntimeConfig.OutputHeads ?? 1) != 1) throw LiteRtLmException.FailedPrecondition("Draft verification supports a single output candidate only.");
+        DraftVerification.ValidateDraftTokenIds(draftTokenIds, VocabSize);
+        float lenience = speculativeDecodingConfig?.Lenience ?? 0.0f;
+        verifier.SetLenience(lenience);
+        CheckRandomState(randomState, lenience);
+        // Applies a pending rewind, as a decode would.
+        RollBackProcessedTokens();
+        var pending = _processedTokens.GetNextUnprocessedToken();
+        if (pending.Token.Count != 1) throw LiteRtLmException.FailedPrecondition("Draft verification needs a pending token from a prefill or decode.");
+        int pendingId = pending.Token[0].Id;
+        bool isEndOfMultimodalToken = pendingId is MultiModalSpecialTokens.AudioEnd or MultiModalSpecialTokens.VisionEnd &&
+                                      _signatures.InputEmbeddings is not null;
+        if (pendingId < 0 && !isEndOfMultimodalToken) throw LiteRtLmException.FailedPrecondition("Draft verification can't follow multimodal input directly.");
+        int currentStep = RuntimeState.CurrentStep;
+        int maxNumTokens = _settings.MaxNumTokens;
+        if (currentStep + draftTokenIds.Length + 1 > maxNumTokens)
+            throw ExecutorUtils.ContextLimitReachedError($"The draft of {draftTokenIds.Length} tokens leaves no room for the token after it in the " +
+                $"context: {currentStep} of {maxNumTokens} tokens are used.");
+        int kvCacheSize = _state.NumEntries;
+        if (!verifier.PassFits(pending.Step, kvCacheSize))
+            throw ExecutorUtils.ContextLimitReachedError($"No verify pass fits into the KV cache of {kvCacheSize} entries at position {pending.Step}.");
+
+        long start = Stopwatch.GetTimestamp();
+        bool feedPendingToken = RuntimeState.RanDecode;
+        _mtpPrimed = false;
+        verifier.SetSamplerConfig(ResolveSamplerParams());
+        var tokens = new List<int>();
+        int numAccepted = 0, numPasses = 0, numVerifiedDrafts = draftTokenIds.Length, numLenientAccepted = 0;
+        var drafts = draftTokenIds;
+        while (true)
+        {
+            if (cancellation.IsCancellationRequested)
+            {
+                if (numPasses == 0) throw new LiteRtLmException(StatusCode.Cancelled, "Draft verification was cancelled.");
+                return new DraftVerificationResult(tokens, numAccepted);
+            }
+            var stepAndToken = _processedTokens.GetNextUnprocessedToken();
+            if (stepAndToken.Token.Count != 1) throw LiteRtLmException.Internal("Check failed: step_and_token.token.size() == 1");
+            if (numPasses > 0 && !verifier.PassFits(stepAndToken.Step, kvCacheSize))
+            {
+                numVerifiedDrafts -= drafts.Length;
+                break;
+            }
+            var outcome = verifier.VerifyPass(stepAndToken.Step, stepAndToken.Token[0].Id, drafts, _state, constrainedDecoder, feedPendingToken, randomState);
+            ++numPasses;
+            var newTokens = new List<int>(drafts[..outcome.NumAccepted].ToArray());
+            if (outcome.NextToken is int next) newTokens.Add(next);
+            if (newTokens.Count == 0) throw LiteRtLmException.Internal("Check failed: !new_tokens.empty()");
+            PrepareFirstDecode();
+            ConsumePendingOrAddProcessedToken(stepAndToken.Token);
+            if (newTokens.Count > 1) _processedTokens.AddProcessedTokens(newTokens.GetRange(0, newTokens.Count - 1));
+            _processedTokens.AddPendingInputToken([new TokenData(newTokens[^1])]);
+            RuntimeState.CurrentStep += newTokens.Count;
+            feedPendingToken = true;
+            tokens.AddRange(newTokens);
+            numAccepted += outcome.NumAccepted;
+            numLenientAccepted += outcome.NumLenientAccepted;
+            drafts = drafts[outcome.NumAccepted..];
+            if (outcome.NextToken.HasValue || drafts.IsEmpty) break;
+        }
+        Stats.AccumulateDraftVerification(numPasses, numVerifiedDrafts, numAccepted, tokens.Count, Stopwatch.GetElapsedTime(start));
+        Stats.AccumulateDraftVerifyLenientAccepted(numLenientAccepted);
+        return new DraftVerificationResult(tokens, numAccepted);
     }
 
     /// <summary>Port of <c>ResolveExecutorSamplerParams</c>: greedy unless the runtime config sets parameters.</summary>
@@ -814,6 +1318,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         {
             var n = SamplerParamsUtil.NormalizeSamplerParams(p);
             _sampler = TopPSampler.Create(n.K, n.P, n.Temperature, RuntimeConfig.OutputHeads ?? 1, 1, n.ComputeExactLogProbs);
+            MaybeUpdateVerifierSamplerConfig();
         }
         int heads = RuntimeConfig.OutputHeads ?? 1;
         if (_samplingUniforms.Length != heads) _samplingUniforms = new float[heads];
@@ -826,12 +1331,16 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     public void UpdateRuntimeConfig(RuntimeConfig config)
     {
         RuntimeConfig = config;
-        _sampler?.UpdateConfig(ResolveSamplerParams(), config.OutputHeads ?? 1);
+        if (_sampler is null) return;
+        _sampler.UpdateConfig(ResolveSamplerParams(), config.OutputHeads ?? 1);
+        MaybeUpdateVerifierSamplerConfig();
     }
 
     /// <summary>Port of <c>SetCurrentStep</c>.</summary>
     public void SetCurrentStep(int newStep)
     {
+        // Moving the step (e.g. rewinding) invalidates the MTP drafter state.
+        _mtpPrimed = false;
         int oldStep = RuntimeState.CurrentStep;
         if (oldStep == newStep) return;
         int maxStep = _processedTokens.TokenCount;
@@ -867,14 +1376,19 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         internal ProcessedTokens Tokens = new();
         internal bool RanDecode;
         internal RuntimeState Mrope = new();
+        /// <summary>CloneLocalOrRecurrentState: the recurrent state at the save.</summary>
+        internal Dictionary<string, byte[]>? LocalOrRecurrentState;
     }
 
-    /// <summary>Port of <c>SaveContext</c>.</summary>
-    /// <remarks>Port note: upstream also clones local (sliding-window) and recurrent state; the port's executor has
-    /// neither (global-attention KV caches keep entries before the step intact, so restoring the step is enough).</remarks>
+    /// <summary>Port of <c>SaveContext</c>: the processed tokens, the decode flag, the mRoPE state and the recurrent state
+    /// (CloneLocalOrRecurrentState; global-attention KV caches keep the entries before the step intact). Port note: the
+    /// port has no local (sliding-window) caches.</summary>
     public SavedContext SaveContext()
     {
-        var saved = new SavedContext { Tokens = _processedTokens.Clone(), RanDecode = RuntimeState.RanDecode };
+        var saved = new SavedContext
+        {
+            Tokens = _processedTokens.Clone(), RanDecode = RuntimeState.RanDecode, LocalOrRecurrentState = _state.CopyLocalOrRecurrentState(),
+        };
         saved.Mrope.CopyMropeFrom(RuntimeState);
         return saved;
     }
@@ -882,6 +1396,9 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
     /// <summary>Port of <c>RestoreContext(ProcessedContext)</c>.</summary>
     public void RestoreContext(SavedContext context)
     {
+        // RestoreLocalOrRecurrentState.
+        _mtpPrimed = false;
+        if (context.LocalOrRecurrentState is { } recurrent) _state.RestoreLocalOrRecurrentState(recurrent);
         _processedTokens = context.Tokens.Clone();
         RuntimeState.CurrentStep = _processedTokens.TokenCount;
         RuntimeState.RanDecode = context.RanDecode;
@@ -935,11 +1452,51 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         return copy;
     }
 
+    /// <summary>Port of <c>ProcessedContext</c> (LlmProcessedContext): the processed tokens and the KV state of a
+    /// context, which context handlers can share (SharedProcessedContext); null state for a fresh context.</summary>
+    public sealed class ProcessedContext
+    {
+        internal ProcessedTokens Tokens = new();
+        internal Dictionary<string, byte[]>? State;
+    }
+
+    /// <summary>CloneContext()->RetrieveProcessedContext(): a copy of the processed tokens and KV state.</summary>
+    public ProcessedContext CloneProcessedContext() => new() { Tokens = _processedTokens.Clone(), State = _state.CloneActive() };
+
+    /// <summary>Port of <c>GetRuntimeConfig</c>: a copy.</summary>
+    public RuntimeConfig GetRuntimeConfig() =>
+        new() { SamplerParams = RuntimeConfig.SamplerParams?.Clone(), OutputHeads = RuntimeConfig.OutputHeads };
+
+    /// <summary>Port of <c>GetRuntimeState</c>: a copy.</summary>
+    public RuntimeState GetRuntimeState() => RuntimeState.Clone();
+
+    /// <summary>Port of <c>UpdateRuntimeState</c>: switches to another runtime state (the step) on the same processed
+    /// context, as context handlers that share it do.</summary>
+    public void UpdateRuntimeState(RuntimeState runtimeState)
+    {
+        RuntimeState.CopyFrom(runtimeState);
+        OnContextSwitch();
+    }
+
+    /// <summary>RestoreContext of an LlmContext made of a processed context (null: a fresh one), a runtime config and a
+    /// runtime state.</summary>
+    public void RestoreContext(ProcessedContext? processedContext, RuntimeConfig runtimeConfig, RuntimeState runtimeState)
+    {
+        var context = new LlmContext
+        {
+            Tokens = processedContext?.Tokens ?? new ProcessedTokens(), State = processedContext?.State, Config = runtimeConfig,
+            CurrentStep = runtimeState.CurrentStep, RanDecode = runtimeState.RanDecode,
+        };
+        context.Mrope.CopyMropeFrom(runtimeState);
+        RestoreContext(context);
+    }
+
     /// <summary>Port of <c>RestoreContext(LlmContext)</c>: a context past step 0 brings its state back, otherwise
     /// the executor is reset.</summary>
     public void RestoreContext(LlmContext context)
     {
         UpdateRuntimeConfig(context.Config);
+        OnContextSwitch();
         if (context.CurrentStep > 0 && context.State is not null)
         {
             _processedTokens = context.Tokens.Clone();
@@ -952,15 +1509,31 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         _forcePrepareNeeded = true;
     }
 
+    /// <summary>Port of <c>OnContextSwitch</c>: the drafter's activations and the adaptive policy's content estimates
+    /// come from the previous context's decode steps.</summary>
+    private void OnContextSwitch()
+    {
+        _mtpPrimed = false;
+        _speculativeDecodingController.OnContextSwitch();
+    }
+
     /// <summary>Port of <c>Reset</c>.</summary>
     public void Reset()
     {
+        _mtpPrimed = false;
         RuntimeState.CurrentStep = 0;
         RuntimeState.RanDecode = false;
         RuntimeState.ClearMrope();
         _processedTokens = new ProcessedTokens();
         _forcePrepareNeeded = false;
-        _state.Reset();
+        if (_dynamic)
+        {
+            // LlmLiteRtCompiledModelExecutorDynamic::Reset: a new state, with one KV cache entry.
+            _state.Dispose();
+            _state = LitertState.Create(_compiled, _model, DynamicPrefillSignature, LitertState.AllocationPolicy.Inplace, batchSize: 1,
+                clearKvCacheBeforePrefill: true);
+        }
+        else _state.Reset();
     }
 
     public void Dispose()
@@ -969,6 +1542,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : IDisposable
         foreach (var b in _decodeOutputBuffers.Values) b.Dispose();
         foreach (var m in _prefillInputBuffers.Values) foreach (var b in m.Values) b.Dispose();
         foreach (var m in _prefillOutputBuffers.Values) foreach (var b in m.Values) b.Dispose();
+        _mtpDrafter?.Dispose();
         _state.Dispose();
         _compiled.Dispose();
         _embeddingLookup?.Dispose();

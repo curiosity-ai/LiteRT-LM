@@ -96,12 +96,14 @@ public sealed class Mt19937_64
         _i = N;
     }
 
-    public Mt19937_64 Clone()
+    private Mt19937_64(ulong[] mt, int i)
     {
-        var c = (Mt19937_64)MemberwiseClone();
-        Array.Copy(_mt, c._mt, N);
-        return c;
+        _mt = mt;
+        _i = i;
     }
+
+    /// <summary>A copy with its own state (MemberwiseClone would share the state array).</summary>
+    public Mt19937_64 Clone() => new((ulong[])_mt.Clone(), _i);
 
     public ulong Next()
     {

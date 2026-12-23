@@ -15,4 +15,7 @@ public sealed class DecodeConfig
     public IReadOnlyList<int> ThinkingStartTokenIds { get; set; } = [];
     public IReadOnlyList<int> ThinkingEndTokenIds { get; set; } = [];
     public IReadOnlyList<int> ThinkingEmptyBodyEndTokenIds { get; set; } = [];
+    /// <summary>The caller's draft tokens, verified by the first decode step (SetDraftTokenIds): the step emits the
+    /// accepted prefix and the token after it, like the decode steps it replaces would have.</summary>
+    public IReadOnlyList<int> DraftTokenIds { get; set; } = [];
 }

@@ -12,6 +12,8 @@ public sealed class AdvancedSettings
 {
     public bool ClearKvCacheBeforePrefill { get; set; } = true;
     public bool ErrorOnInvalidSampledTokenId { get; set; }
+    /// <summary>Diagnostic override of the adaptive speculative decoding policy configuration (null: the defaults).</summary>
+    public MtpGatingConfig? MtpGatingConfig { get; set; }
 }
 
 /// <summary>Port of <c>LlmExecutorSettings</c>.</summary>
@@ -24,6 +26,12 @@ public sealed class LlmExecutorSettings
     public int NumThreads { get; set; } = -1;
     /// <summary>The token prefill pads with (upstream <c>GetPadTokenId</c>; -1 pads with 0).</summary>
     public int PadTokenId { get; set; } = -1;
+    /// <summary>Upstream <c>CpuConfig::kv_increment_size</c>: the entries a decode adds to a full dynamic KV cache (the
+    /// dynamic-shape executor).</summary>
+    public int KvIncrementSize { get; set; } = 16;
+    /// <summary>Upstream <c>CpuConfig::prefill_chunk_size</c>: the longest prefill run of the dynamic-shape executor;
+    /// 0 or less prefills in one run.</summary>
+    public int PrefillChunkSize { get; set; } = -1;
     public IReadOnlyCollection<string> SelectedSignatures { get; set; } = [];
     /// <summary>
     /// Port option: run the C# LiteRT kernels in exact mode (TFLite's builtin kernels, bit for bit) instead of the
@@ -32,7 +40,17 @@ public sealed class LlmExecutorSettings
     /// </summary>
     public bool? ExactRequantization { get; set; }
     public AdvancedSettings? AdvancedSettings { get; set; }
+    /// <summary>The engine's default speculative decoding (MTP) configuration.</summary>
+    public SpeculativeDecodingConfig SpeculativeDecodingConfig { get; set; } = new();
+
+    /// <summary>Port of <c>GetEffectiveSpeculativeDecodingMode</c>: the configured mode, otherwise Off. Port note: the
+    /// deprecated <c>AdvancedSettings::enable_speculative_decoding</c> is not ported.</summary>
+    public SpeculativeDecodingMode EffectiveSpeculativeDecodingMode => SpeculativeDecodingConfig.Mode ?? SpeculativeDecodingMode.Off;
 }
+
+/// <summary>Port of <c>DraftVerificationResult</c>: the new context tokens (the accepted prefix of the draft, then the
+/// token decoded after it, if any; the last is the new pending token) and how many come from the draft.</summary>
+public sealed record DraftVerificationResult(List<int> Tokens, int NumAccepted);
 
 /// <summary>Port of <c>RuntimeConfig</c>.</summary>
 public sealed class RuntimeConfig
@@ -58,6 +76,22 @@ public sealed class RuntimeState
     public List<MropePosition> MropePosHistory { get; set; } = [];
     /// <summary>pending_mrope_pos: the 3D position of the pending input token.</summary>
     public MropePosition? PendingMropePos { get; set; }
+
+    /// <summary>A copy of this runtime state.</summary>
+    public RuntimeState Clone()
+    {
+        var copy = new RuntimeState { CurrentStep = CurrentStep, RanDecode = RanDecode };
+        copy.CopyMropeFrom(this);
+        return copy;
+    }
+
+    /// <summary>Takes every field of <paramref name="other"/> (llm_context_->runtime_state() = runtime_state).</summary>
+    internal void CopyFrom(RuntimeState other)
+    {
+        CurrentStep = other.CurrentStep;
+        RanDecode = other.RanDecode;
+        CopyMropeFrom(other);
+    }
 
     /// <summary>A copy of the mRoPE fields of <paramref name="other"/>.</summary>
     internal void CopyMropeFrom(RuntimeState other)

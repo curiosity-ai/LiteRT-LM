@@ -3,7 +3,8 @@
 // runtime/framework/resource_management/resource_manager.cc (AcquireVisionExecutor, AcquireAudioExecutor) and
 // SerialExecutionManager::ProcessAndCombineContents / EncodeAudio / ResetAudio / FlushAudio, and the audio contexts of
 // ResourceManager::CreateContextHandler / CloneContextHandler / AcquireExecutorWithContextHandler (each session with the
-// audio modality on a streaming encoder has its own streaming state, switched with the LLM context). Port note: upstream
+// audio modality on a streaming encoder has its own streaming state, switched with the LLM context), and the LLM context
+// handling of those (ContextHandler.cs: a clone shares its source's processed context). Port note: upstream
 // schedules prefill / decode tasks on an execution manager and switches executor contexts between sessions; this port
 // runs the tasks synchronously and switches contexts when a session runs.
 using Litert.Lm.Proto;
@@ -35,6 +36,9 @@ public sealed class EngineSettings
     public int? MaxVisionTokensPerImage { get; set; }
     /// <summary>The fewest vision tokens of the vision signatures to load (GetMinVisionTokensPerImage).</summary>
     public int? MinVisionTokensPerImage { get; set; }
+    /// <summary>The default speculative decoding (MTP) configuration of the engine's sessions
+    /// (SetSpeculativeDecodingConfig); a mode other than Off loads the MTP drafter with the engine.</summary>
+    public SpeculativeDecodingConfig SpeculativeDecodingConfig { get; set; } = new();
 
     /// <summary>A copy (upstream's engine keeps its EngineSettings by value).</summary>
     public EngineSettings Clone() => (EngineSettings)MemberwiseClone();
@@ -66,6 +70,12 @@ public sealed class Engine : IDisposable
         _audioExecutor = audioExecutor;
         _getModel = getModel;
     }
+
+    /// <summary>Test seam, like upstream's resource manager tests (ResourceManager::Create without model resources): an
+    /// engine over <paramref name="executor"/> without tokenizer or metadata, whose sessions are driven through
+    /// <see cref="EnsureActive"/> and <see cref="Locked"/>.</summary>
+    internal static Engine CreateForExecutorTesting(LlmLiteRtCompiledModelExecutor executor) =>
+        new(new EngineSettings(), null!, null, executor, null, null, _ => null);
 
     /// <summary>Creates an engine from a .litertlm file (port of <c>EngineFactory::CreateDefault</c> on the CPU).</summary>
     public static Engine Create(EngineSettings settings)
@@ -111,9 +121,14 @@ public sealed class Engine : IDisposable
         LlmLiteRtCompiledModelExecutor executor;
         try
         {
-            executor = LlmLiteRtCompiledModelExecutor.Create(
-                new LlmExecutorSettings { Backend = settings.Backend, MaxNumTokens = maxNumTokens, NumThreads = settings.NumThreads },
-                env, model, embeddingLookup, perLayerEmbeddingLookup);
+            SpeculativeDecodingConfig.Validate(settings.SpeculativeDecodingConfig);
+            executor = LlmLiteRtCompiledModelExecutor.CreateForModel(
+                new LlmExecutorSettings
+                {
+                    Backend = settings.Backend, MaxNumTokens = maxNumTokens, NumThreads = settings.NumThreads,
+                    SpeculativeDecodingConfig = settings.SpeculativeDecodingConfig,
+                },
+                env, model, embeddingLookup, perLayerEmbeddingLookup, GetModel);
         }
         catch
         {
@@ -273,16 +288,18 @@ public sealed class Engine : IDisposable
     public Session CreateSession(SessionConfig? config = null)
     {
         config ??= SessionConfig.CreateDefault();
-        config.MaybeUpdateAndValidate(LlmMetadata);
+        config.MaybeUpdateAndValidate(LlmMetadata, Settings);
         // The session's context handler starts with a fresh context; it is restored when the session first runs. The
         // audio context needs no executor state (CreateNewContext builds a fresh one).
-        var llmContext = LlmLiteRtCompiledModelExecutor.CreateContext(new RuntimeConfig { SamplerParams = config.SamplerParams, OutputHeads = config.NumOutputCandidates });
         // CreateContextHandler loads the audio executor first; RegisterNewSession then checks both modalities.
         if (config.AudioModalityEnabled) TryLoadingAudioExecutor();
         var audioContext = CreateAudioContext(config);
         if (config.VisionModalityEnabled) TryLoadingVisionExecutor();
         Session session = config.EnableAudioSessionAdvanced ? new AudioSessionAdvanced(this, config) : new Session(this, config);
-        session.SavedContext = llmContext;
+        // ContextHandler::Create(CreateNewContext(...)): a fresh processed context of its own, the session's runtime config
+        // and a new runtime state.
+        session.InitializeContextHandler(new SharedProcessedContext(new LlmLiteRtCompiledModelExecutor.ProcessedContext()),
+            new RuntimeConfig { SamplerParams = config.SamplerParams, OutputHeads = config.NumOutputCandidates }, new RuntimeState());
         session.AudioContext = audioContext;
         Register(session);
         return session;
@@ -355,23 +372,71 @@ public sealed class Engine : IDisposable
         }
     }
 
+    /// <summary>Port of <c>ResourceManager::AcquireExecutorWithContextHandler</c>: loads <paramref name="s"/>'s context in
+    /// the executor. Between sessions that share a processed context only the runtime config and state are switched;
+    /// otherwise the outgoing session's context is saved (unless it was closed and shares it with no other session) and
+    /// the incoming one's restored.</summary>
     internal void EnsureActive(Session s)
     {
         if (s.IsClosed) throw LiteRtLmException.FailedPrecondition("The session is closed.");
         if (ReferenceEquals(_activeSession, s)) return;
-        var previous = _activeSession is { IsClosed: false } p ? p : null;
-        if (previous is not null) previous.SavedContext = _executor.CloneContext();
-        _executor.RestoreContext(s.SavedContext!);
-        s.SavedContext = null;
-        // Save the outgoing audio context (the audio executor holds its live state), then restore the incoming one.
-        if (previous?.AudioContext is not null) previous.AudioContext = AcquireAudioExecutor().CloneContext();
+        var current = _activeSession;
+        // A released handler needs no snapshot once no other handler shares its processed context.
+        bool discardCurrentHandler = current is { IsClosed: true } && current.Shared.NumHandlers == 1;
+        if (current is not null && ReferenceEquals(s.Shared, current.Shared))
+        {
+            current.SavedConfig = _executor.GetRuntimeConfig();
+            current.SavedState = _executor.GetRuntimeState();
+            var (newConfig, newState) = s.RetrieveRuntimeConfigAndState();
+            _executor.UpdateRuntimeConfig(newConfig);
+            _executor.UpdateRuntimeState(newState);
+        }
+        else
+        {
+            // Save the outgoing context if it can still be used, then restore the incoming context.
+            if (current is not null && !discardCurrentHandler)
+            {
+                current.SavedConfig = _executor.GetRuntimeConfig();
+                current.SavedState = _executor.GetRuntimeState();
+                current.Shared.SetProcessedContext(_executor.CloneProcessedContext());
+            }
+            var (newConfig, newState) = s.RetrieveRuntimeConfigAndState();
+            _executor.RestoreContext(s.Shared.RetrieveProcessedContext(), newConfig, newState);
+        }
+        // Save the outgoing audio context (the audio executor holds its live state) if its handler is still needed, then
+        // restore the incoming one.
+        if (current is not null && !discardCurrentHandler && current.AudioContext is not null) current.AudioContext = AcquireAudioExecutor().CloneContext();
         if (s.AudioContext is { } audioContext) AcquireAudioExecutor().RestoreContext(audioContext.Clone());
+        // The engine drops its reference to a released handler, which leaves the sessions sharing its context.
+        if (current is { IsClosed: true }) current.Shared.RemoveHandler(current);
         _activeSession = s;
     }
 
-    /// <summary>ResourceManager::CloneContextHandler: the session's context, live from the executor when it has it.</summary>
-    internal LlmLiteRtCompiledModelExecutor.LlmContext CloneContextOf(Session s) =>
-        ReferenceEquals(_activeSession, s) ? _executor.CloneContext() : LlmLiteRtCompiledModelExecutor.CopyContext(s.SavedContext!);
+    /// <summary>Port of <c>ResourceManager::CloneContextHandler</c>: <paramref name="clone"/> shares
+    /// <paramref name="source"/>'s processed context, with copies of its runtime config and state (live from the executor
+    /// when the source is loaded).</summary>
+    internal void CloneContextHandler(Session source, Session clone)
+    {
+        RuntimeConfig runtimeConfig;
+        RuntimeState runtimeState;
+        if (source.SavedConfig is not null && source.SavedState is not null)
+        {
+            runtimeConfig = new RuntimeConfig { SamplerParams = source.SavedConfig.SamplerParams?.Clone(), OutputHeads = source.SavedConfig.OutputHeads };
+            runtimeState = source.SavedState.Clone();
+        }
+        else
+        {
+            if (!ReferenceEquals(_activeSession, source))
+                throw LiteRtLmException.Internal("The provided context handler does not have the runtime config and runtime state, assuming it is " +
+                                                 "loaded by the manager, but the manager does not have the same handler.");
+            runtimeConfig = _executor.GetRuntimeConfig();
+            runtimeState = _executor.GetRuntimeState();
+        }
+        clone.InitializeContextHandler(source.Shared, runtimeConfig, runtimeState);
+    }
+
+    /// <summary>The executor as <paramref name="s"/> uses it (the LockedLlmExecutor of its context handler).</summary>
+    internal LockedLlmExecutor Locked(Session s) => new(_executor, s);
 
     /// <summary>The audio context of ResourceManager::CloneContextHandler: live from the audio executor when the session
     /// is loaded, otherwise a copy of its stored one.</summary>
@@ -399,9 +464,16 @@ public sealed class Engine : IDisposable
             empty = _livingSessions.Count == 0;
         }
         if (resetAudio) _audioExecutor?.Reset();
-        if (ReferenceEquals(_activeSession, s) || empty) _activeSession = null;
-        s.SavedContext = null;
-        s.AudioContext = null;
+        // The session drops its context handler: unless the engine has it loaded (it keeps it until another session
+        // runs), it leaves the sessions sharing its processed context. ResetCurrentHandler: with no session left the
+        // executor is reset and holds no handler.
+        if (!ReferenceEquals(_activeSession, s)) s.Shared.RemoveHandler(s);
+        if (empty)
+        {
+            _executor.Reset();
+            _activeSession?.Shared.RemoveHandler(_activeSession);
+            _activeSession = null;
+        }
     }
 
     public void Dispose()
@@ -423,10 +495,46 @@ public class Session
     private SessionState _state = SessionState.Fresh;
     private int _lastPrefillTokenId = -1;
 
+    /// <summary>Whether the session's last task ended with TaskState kMaxNumTokensReached: the execution manager then
+    /// gives the tasks that follow it that state without running them (a full context stays full until the session
+    /// rewinds).</summary>
+    internal bool MaxNumTokensReached { get; private set; }
+
     public SessionConfig Config { get; }
 
-    /// <summary>The session's executor context while another session has the executor.</summary>
-    internal LlmLiteRtCompiledModelExecutor.LlmContext? SavedContext { get; set; }
+    /// <summary>The processed context the session shares (its context handler's shared_processed_context_).</summary>
+    internal SharedProcessedContext Shared { get; private set; } = null!;
+
+    /// <summary>The session's runtime config and state while the executor does not have them (null while it does).</summary>
+    internal RuntimeConfig? SavedConfig { get; set; }
+    internal RuntimeState? SavedState { get; set; }
+
+    internal void InitializeContextHandler(SharedProcessedContext shared, RuntimeConfig runtimeConfig, RuntimeState runtimeState)
+    {
+        Shared = shared;
+        shared.AddHandler(this);
+        SavedConfig = runtimeConfig;
+        SavedState = runtimeState;
+    }
+
+    /// <summary>Port of <c>ContextHandler::UpdateSharedProcessedContext</c>.</summary>
+    internal void UpdateSharedProcessedContext(SharedProcessedContext newShared)
+    {
+        if (ReferenceEquals(Shared, newShared)) return;
+        Shared.RemoveHandler(this);
+        Shared = newShared;
+        newShared.AddHandler(this);
+    }
+
+    /// <summary>RetrieveRuntimeConfig / RetrieveRuntimeState: the executor takes them.</summary>
+    internal (RuntimeConfig Config, RuntimeState State) RetrieveRuntimeConfigAndState()
+    {
+        var config = SavedConfig ?? throw LiteRtLmException.Internal("Runtime config not found.");
+        var state = SavedState ?? throw LiteRtLmException.Internal("Runtime state not found.");
+        SavedConfig = null;
+        SavedState = null;
+        return (config, state);
+    }
 
     /// <summary>The session's audio context (the context handler's): the streaming encoder's state while another session
     /// has the audio executor; null for sessions without the audio modality or with a static encoder.</summary>
@@ -436,18 +544,20 @@ public class Session
 
     public bool IsClosed { get; private set; }
 
-    /// <summary>Port of <c>SessionAdvanced::Clone</c> (AddCloneSessionTask): a new session on the same engine with a
-    /// copy of this session's context, config, session state, random state and last prefill token; checkpoints are not
-    /// copied.</summary>
+    /// <summary>Port of <c>SessionAdvanced::Clone</c> (AddCloneSessionTask): a new session on the same engine that shares
+    /// this session's processed context (CloneContextHandler) and has copies of its runtime config and state, config,
+    /// session state, random state and last prefill token; checkpoints are not copied.</summary>
     public Session Clone() => _engine.RunSerialized(() =>
     {
         if (IsClosed) throw LiteRtLmException.FailedPrecondition("The session is closed.");
         var clone = CreateClone();
-        clone.SavedContext = _engine.CloneContextOf(this);
+        _engine.CloneContextHandler(this, clone);
         clone.AudioContext = _engine.CloneAudioContextOf(this);
         clone._state = _state;
         clone._lastPrefillTokenId = _lastPrefillTokenId;
         clone._randomState = _randomState.Clone();
+        // Port note: upstream's clone task follows the session's last task, so it inherits its end state.
+        clone.MaxNumTokensReached = MaxNumTokensReached;
         _engine.Register(clone);
         return clone;
     });
@@ -569,6 +679,8 @@ public class Session
         // SessionAdvanced marks the session prefilled when it queues the task; the execution manager
         // (ProcessAndCombineContents) then encodes the media and fails a prefill without any token.
         _state = SessionState.Prefilled;
+        // A task that follows one that filled the context is not run (TaskState kMaxNumTokensReached).
+        if (MaxNumTokensReached) return;
         ExecutorInputs inputs;
         try
         {
@@ -581,7 +693,7 @@ public class Session
             // chunk; the empty prefill is skipped.
             return;
         }
-        Tasks.Prefill(_engine.Executor, inputs);
+        Tasks.Prefill(_engine.Locked(this), inputs);
         _lastPrefillTokenId = inputs.TokenIds[^1];
     }
 
@@ -600,15 +712,21 @@ public class Session
         int? maxOutputTokens = decodeConfig.MaxOutputTokens;
         _engine.EnsureActive(this);
         if (_state != SessionState.Prefilled) throw LiteRtLmException.Internal("Session is not prefilled yet.");
+        if (MaxNumTokensReached)
+        {
+            _state = SessionState.Decoded;
+            return new Responses(TaskState.MaxNumTokensReached) { Texts = [.. Enumerable.Repeat("", Config.NumOutputCandidates)] };
+        }
         if (Config.ApplyPromptTemplateInSession)
         {
             var suffix = PreprocessContents(ApplyPromptTemplates([new InputText("")], ContentType.Last, isFirstTurn: false));
-            if (suffix.Count > 0) Tasks.Prefill(_engine.Executor, _engine.ProcessAndCombineContents(suffix));
+            if (suffix.Count > 0) Tasks.Prefill(_engine.Locked(this), _engine.ProcessAndCombineContents(suffix));
         }
         _state = SessionState.Decoded;
         _stopTokenDetector.ResetBatch();
-        var r = Tasks.Decode(_engine.Executor, _engine.Tokenizer, _stopTokenDetector, Config.NumOutputCandidates, _randomState,
-            maxOutputTokens ?? Config.MaxOutputTokens, onStep, cancellation, decodeConfig);
+        var r = Tasks.Decode(_engine.Locked(this), _engine.Tokenizer, _stopTokenDetector, Config.NumOutputCandidates, _randomState,
+            maxOutputTokens ?? Config.MaxOutputTokens, onStep, cancellation, decodeConfig, Config.SpeculativeDecodingConfig);
+        MaxNumTokensReached = r.TaskState == TaskState.MaxNumTokensReached;
         return r;
     }
 
@@ -625,7 +743,7 @@ public class Session
                 throw LiteRtLmException.InvalidArgument("Target text size should be 1 unless every target text is a single token.");
         }
         // Upstream hardcodes the scoring temperature to 1 (TODO b/435040163).
-        var r = Tasks.Score(_engine.Executor, _engine.Tokenizer, targetTexts, 1.0f, _lastPrefillTokenId, storeTokenLengths);
+        var r = Tasks.Score(_engine.Locked(this), _engine.Tokenizer, targetTexts, 1.0f, _lastPrefillTokenId, storeTokenLengths);
         r.Texts.AddRange(targetTexts);
         return r;
     }
@@ -633,7 +751,8 @@ public class Session
     /// <summary>Port of <c>GetCurrentStep</c>.</summary>
     public int CurrentStep => _engine.Executor.CurrentStep;
 
-    private sealed record Checkpoint(int Step, SessionState State, int LastPrefillTokenId, LlmLiteRtCompiledModelExecutor.SavedContext? Context);
+    private sealed record Checkpoint(int Step, SessionState State, int LastPrefillTokenId, LlmLiteRtCompiledModelExecutor.SavedContext? Context,
+        bool MaxNumTokensReached);
 
     private readonly Dictionary<string, Checkpoint> _checkpoints = new(StringComparer.Ordinal);
 
@@ -646,7 +765,7 @@ public class Session
     public void SaveCheckpoint(string label)
     {
         _engine.EnsureActive(this);
-        _checkpoints[label] = new Checkpoint(CurrentStep, _state, _lastPrefillTokenId, null);
+        _checkpoints[label] = new Checkpoint(CurrentStep, _state, _lastPrefillTokenId, null, MaxNumTokensReached);
     }
 
     /// <summary>Port of <c>RewindToCheckpoint</c>.</summary>
@@ -656,15 +775,16 @@ public class Session
         if (!_checkpoints.TryGetValue(label, out var cp)) throw LiteRtLmException.NotFound($"Checkpoint not found: {label}");
         _state = cp.State;
         _lastPrefillTokenId = cp.LastPrefillTokenId;
+        MaxNumTokensReached = cp.MaxNumTokensReached;
         DropCheckpointsAfter(cp.Step);
-        _engine.Executor.SetCurrentStep(cp.Step);
+        _engine.Locked(this).SetCurrentStep(cp.Step);
     }
 
     /// <summary>Port of <c>SaveContext</c>: saves the executor context under <paramref name="label"/>.</summary>
     public void SaveContext(string label)
     {
         _engine.EnsureActive(this);
-        _checkpoints[label] = new Checkpoint(CurrentStep, _state, _lastPrefillTokenId, _engine.Executor.SaveContext());
+        _checkpoints[label] = new Checkpoint(CurrentStep, _state, _lastPrefillTokenId, _engine.Locked(this).SaveContext(), MaxNumTokensReached);
     }
 
     /// <summary>Port of <c>RestoreContext</c>.</summary>
@@ -675,10 +795,12 @@ public class Session
         if (cp.Context is null) throw LiteRtLmException.FailedPrecondition($"Checkpoint does not contain context: {label}");
         _state = cp.State;
         _lastPrefillTokenId = cp.LastPrefillTokenId;
+        MaxNumTokensReached = cp.MaxNumTokensReached;
         _checkpoints.Remove(label);
         DropCheckpointsAfter(cp.Step);
-        _engine.Executor.SetCurrentStep(cp.Step);
-        _engine.Executor.RestoreContext(cp.Context);
+        var executor = _engine.Locked(this);
+        executor.SetCurrentStep(cp.Step);
+        executor.RestoreContext(cp.Context);
     }
 }
 
