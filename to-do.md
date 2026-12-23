@@ -145,14 +145,14 @@ add discovered work. See `CLAUDE.md` for conventions.
       accelerator, whose XNNPACK / YNNPACK configuration may differ from `ai-edge-litert`'s interpreter, against
       which the executor goldens match to 1e-5): candidates are XNNPACK's float GEMM / RSQRT / softmax / GELU
       orders (see the LiteRT port's to-do, Phase 6)
-- [ ] Default mode on test_lm: the port's logits differ from the XNNPACK interpreter's (ai-edge-litert 2.5.0, AUTO)
-      by ~3e-3 at 2 tokens and up to 1.4e-2 at 90 tokens, while exact mode matches the builtin kernels at 2 and 9
-      tokens and fake_gemma4 matches XNNPACK to 1e-5. test_lm differs from fake_gemma4 by its 8 `odml.rms_norm`
-      STABLEHLO_COMPOSITE ops, which the wheel's XNNPACK leaves undelegated (this repo's delegate source lowers them
-      in `VisitRmsNormCompositeNode`); which op causes the difference is not found yet. With the port's fully connected
-      layers forced to the builtin hybrid kernel the result equals the builtin kernels, not XNNPACK, so the delegated
-      partitions compute something else differently (the Python binding only lists subgraph 0's nodes, which hides
-      the decode partitions). The conversation goldens allow near-ties up to 2e-2 for the test_lm models until it is
+- [x] Default mode on test_lm: the port's logits used to differ from the XNNPACK interpreter's (ai-edge-litert 2.5.0,
+      AUTO) by ~3e-3 at 2 tokens and up to 1.4e-2 at 90 tokens. With the LiteRT port's XNNPACK-order float kernels
+      (bias-first FMA GEMM, XNNPACK's SIN / COS / RSQRT / GELU / SOFTMAX micro-kernels) they now match to ~5e-7 on all
+      five executor prompts and 12 decode steps (`tests/golden/executor/test_lm.json`, `ExecutorGoldenTests`).
+      Upstream's engine itself still differs from that interpreter on test_lm by more than 5e-3 on some prompts (its
+      CPU path lowers the 8 `odml.rms_norm` composites, which the wheel leaves undelegated), so the conversation
+      goldens keep a 2e-2 near-tie allowance for the test_lm models. Exact mode: the builtin kernels without FMA drift
+      from the port's FMA chains by up to 1e-2 over 12 steps (allowed 2e-2)
 - [x] Prefill work groups: `SortedPrefillSignatureMap` is ordered longest first (`std::greater`); the port iterated
       shortest first and failed prompts that needed several signatures. Upstream's `GetOptimizedPrefillWorkGroups`
       tests are ported

@@ -119,8 +119,10 @@ public sealed class ConversationGoldenTests
     /// (see SessionGoldenTests).</summary>
     private const double NearTieTolerance = 5e-3;
 
-    /// <summary>On the test_lm models the port's default-mode logits differ from the XNNPACK interpreter's by up to
-    /// 1.4e-2 on a 90-token prompt, for a reason not found yet (to-do.md; fake_gemma4 matches to 1e-5).</summary>
+    /// <summary>On the test_lm models the port's default-mode logits match the XNNPACK interpreter's (ai-edge-litert,
+    /// AUTO) to ~5e-7 (ExecutorGoldenTests), but upstream's engine differs from that interpreter by more than
+    /// <see cref="NearTieTolerance"/> on some prompts: its CPU path lowers test_lm's odml.rms_norm composites, which
+    /// the interpreter wheel leaves undelegated, and runs its own kernel builds (to-do.md).</summary>
     private const double CompositeNearTieTolerance = 2e-2;
 
     /// <summary>Where a greedy reply differs, replays the decode from the same context with the executor and requires
