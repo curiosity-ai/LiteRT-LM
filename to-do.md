@@ -354,9 +354,13 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] Qwen3-0.6B (`litert-community/Qwen3-0.6B`, `Qwen3-0.6B.litertlm`, 614 MB) runs end to end through
       `litert_lm_main` and conversations (thinking channel, multi-turn): coherent replies; prefill 63 / decode 7 tok/s
       at 4 threads vs. upstream's engine (litert-lm-api 0.21.0, `Benchmark`) 65 / 7.5 tok/s.
-- [ ] Greedy replies match upstream's for 10-60 tokens, then diverge at non-near-tie choices (0.06-0.57 logits):
-      LiteRT's default (XNNPACK-order) float kernels do not yet match XNNPACK bit for bit on this model; exact mode
-      now matches the builtin kernels bit for bit. Tracked in the LiteRT port's to-do.md ("Real LLM check").
+- [x] Greedy multi-turn conversations (thinking channel included) are identical to upstream's engine, token counts
+      too (`RealModelGoldenTests`, opt-in: set LITERT_LM_REAL_MODELS_DIR to a directory with Qwen3-0.6B.litertlm;
+      goldens `tests/golden/real_models`, `tools/golden/make_real_model_golden.py`). Before, they diverged after 10-60
+      tokens: the LiteRT port lacked XNNPACK's reduce_mean(sqr(x)) -> reduce_mean_squared rewrite (rsum2) used by
+      the odml.rms_norm composites (LiteRT to-do.md, "Real LLM check").
+- [ ] Re-check the decoding goldens that pass through near-tie replays (fake_gemma4 seeded decodes): they may now
+      match exactly.
 - [ ] `litert_lm_main` prints decode tokens / speed from the conversation's token count, which leaves out tokens
       the history drops (Qwen3's thinking): report the session's benchmark info like upstream instead.
 - [ ] Not tried yet: a Gemma 3 / Gemma 3n model (gated on HuggingFace), multimodal models, models with
