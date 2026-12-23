@@ -109,6 +109,18 @@ VARIANTS = {
         template="models/gemma4/chat_template_e2b_e4b.jinja",
         patch=16, pool=3, signatures=[4, 16], merge=True,
         mel=640, audio_frames=32, audio_shrink=1, end_of_audio=True, skip_mel=True),
+    # The gemma4 variant with Gemma 4's tool call tokens (as single pieces) and its thought channel, for the LLGuidance
+    # tool call constraints (tools/golden/make_constrained_decoding_golden.py).
+    "gemma4_tools": dict(
+        seed=20261226,
+        special=["<|turn>", "<turn|>", "<|image>", "<image|>", "<|audio>", "<audio|>", "<|image|>", "<|audio|>",
+                 "<|think|>", "<|channel>", "<channel|>", "<|tool>", "<tool|>", "<|tool_call>", "<tool_call|>",
+                 "<|tool_response>", "<tool_response|>", '<|"|>'],
+        stop="<turn|>",
+        template="models/gemma4/chat_template_e2b_e4b.jinja",
+        patch=16, pool=3, signatures=[4, 16],
+        mel=128, audio_frames=128, audio_shrink=4, end_of_audio=True,
+        channels=[("thought", "<|channel>thought\n", "<channel|>")]),
     "generic": dict(
         seed=20261224,
         special=["<|user|>", "<|assistant|>", "<|system|>", "<|end|>", "<image_start>", "<image_end>",
@@ -631,7 +643,7 @@ max_num_tokens: {CTX}
     elif variant == "fastvlm":
         h, wd = v["image_hw"]
         model_type = f"llm_model_type {{ fast_vlm {{ image_tensor_height: {h} image_tensor_width: {wd} }} }}\n"
-    elif variant in ("gemma4", "gemma4_merged"):
+    elif variant in ("gemma4", "gemma4_merged", "gemma4_tools"):
         extra = "    merge_patches: true\n    skip_mel_spectrogram_extraction: true\n" if variant == "gemma4_merged" else ""
         model_type = f"""llm_model_type {{
   gemma4 {{
@@ -728,7 +740,9 @@ max_num_tokens: {CTX}
   }}
 }}
 """
-    return head + model_type + f'jinja_prompt_template: "{escape(template)}"\n'
+    channels = "".join(f'channels {{ channel_name: "{n}" start: "{escape(a)}" end: "{escape(e)}" }}\n'
+                       for n, a, e in v.get("channels", []))
+    return head + model_type + channels + f'jinja_prompt_template: "{escape(template)}"\n'
 
 
 def main():

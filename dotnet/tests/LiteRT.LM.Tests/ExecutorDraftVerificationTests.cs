@@ -352,7 +352,7 @@ public sealed class ExecutorDraftVerificationTests
                 {
                     using var f = new Fixture(c);
                     f.Prefill(3, 1, 4);
-                    IConstraint constraint = strict ? new StrictFakeConstraint(ForcedTokens) : new FakeConstraint(ForcedTokens);
+                    IConstraint constraint = strict ? new StrictFakeConstraint(ForcedTokens) : new LlmLiteRtVerifierTests.FakeConstraint(ForcedTokens);
                     var decoder = new ConstrainedDecoder(constraint, 1);
                     var randomState = new RandomState();
                     var config = new SpeculativeDecodingConfig { Lenience = lenience };

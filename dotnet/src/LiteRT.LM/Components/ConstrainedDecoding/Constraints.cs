@@ -2,9 +2,9 @@
 // constrained_decoder.{h,cc} (the host path of LiteRtLogitMaskRunner), repetition_penalty_{config.h,constraint.{h,cc}},
 // no_repeat_ngram_{config.h,constraint.{h,cc}} and suppress_tokens_{config.h,constraint.{h,cc}}.
 //
-// Port note: the LLGuidance constraints (grammars, JSON schemas, tool calls) and the accelerator graphs of
-// LiteRtLogitMaskRunner are not ported (the thinking budget constraint is in ThinkingBudgetConstraint.cs). On the CPU with host-memory logits upstream applies the
-// masks on the host, as here.
+// Port note: the accelerator graphs of LiteRtLogitMaskRunner are not ported. On the CPU with host-memory logits upstream
+// applies the masks on the host, as here. The LLGuidance constraints are in LlgConstraint.cs, the thinking budget
+// constraint in ThinkingBudgetConstraint.cs.
 
 namespace LiteRT.LM.Components.ConstrainedDecoding;
 
@@ -39,6 +39,18 @@ public sealed class BitmapLogitMask : LogitMask
 
     public static BitmapLogitMask CreateAllAllowed(int vocabSize) => new(vocabSize, AllAllowedWords(vocabSize));
 
+    public static BitmapLogitMask CreateAllDisallowed(int vocabSize) => new(vocabSize, new ulong[NumWords(vocabSize)]);
+
+    public static BitmapLogitMask CreateSingleAllowedToken(int vocabSize, int tokenId) => CreateFromAllowedTokens(vocabSize, [tokenId]);
+
+    public static BitmapLogitMask CreateFromAllowedTokens(int vocabSize, IEnumerable<int> allowed)
+    {
+        var words = new ulong[NumWords(vocabSize)];
+        foreach (int t in allowed)
+            if (t >= 0 && t < vocabSize) words[t / 64] |= 1UL << (t % 64);
+        return new BitmapLogitMask(vocabSize, words);
+    }
+
     public static BitmapLogitMask CreateFromDisallowedTokens(int vocabSize, IEnumerable<int> disallowed)
     {
         var words = AllAllowedWords(vocabSize);
@@ -56,22 +68,55 @@ public sealed class BitmapLogitMask : LogitMask
 
     public override void Apply(Span<float> logits) => ApplyWords(Words, VocabSize, logits);
 
-    /// <summary>ApplyBitmapImpl.</summary>
+    /// <summary>ApplyBitmapImpl: disallowed logits (and those past the vocabulary) become -inf.</summary>
+    /// <remarks>Port note: words without any allowed token are filled at once and only the zero bits of the others
+    /// are visited (upstream tests every bit); the result is the same.</remarks>
     internal static void ApplyWords(ReadOnlySpan<ulong> words, int vocabSize, Span<float> logits)
     {
         int limit = Math.Min(logits.Length, vocabSize);
-        for (int w = 0; w < words.Length; w++)
+        int fullWords = Math.Min(words.Length, limit / 64);
+        int w = 0;
+        while (w < fullWords)
         {
-            int baseToken = w * 64;
-            if (baseToken >= limit) break;
             ulong word = words[w];
-            if (word == ~0UL && baseToken + 64 <= limit) continue;
-            int count = Math.Min(64, limit - baseToken);
+            if (word == ~0UL)
+            {
+                w++;
+                continue;
+            }
+            if (word == 0)
+            {
+                // A run of words without any allowed token is filled at once.
+                int end = w + 1;
+                while (end < fullWords && words[end] == 0) end++;
+                logits.Slice(w * 64, (end - w) * 64).Fill(float.NegativeInfinity);
+                w = end;
+                continue;
+            }
             ulong disallowed = ~word;
-            for (int bit = 0; bit < count; bit++)
-                if (((disallowed >> bit) & 1) != 0) logits[baseToken + bit] = float.NegativeInfinity;
+            int baseToken = w * 64;
+            while (disallowed != 0)
+            {
+                logits[baseToken + System.Numerics.BitOperations.TrailingZeroCount(disallowed)] = float.NegativeInfinity;
+                disallowed &= disallowed - 1;
+            }
+            w++;
         }
-        for (int i = Math.Max(vocabSize, 0); i < logits.Length; i++) logits[i] = float.NegativeInfinity;
+        if (w < words.Length && w * 64 < limit)
+        {
+            // The last, partial word.
+            int baseToken = w * 64;
+            int count = limit - baseToken;
+            ulong disallowed = ~words[w] & ((1UL << count) - 1);
+            while (disallowed != 0)
+            {
+                logits[baseToken + System.Numerics.BitOperations.TrailingZeroCount(disallowed)] = float.NegativeInfinity;
+                disallowed &= disallowed - 1;
+            }
+        }
+        // Tokens past the words (a short bitmap) and past the vocabulary are disallowed.
+        int covered = Math.Min(limit, words.Length * 64);
+        if (covered < logits.Length) logits[covered..].Fill(float.NegativeInfinity);
     }
 }
 
@@ -111,43 +156,63 @@ public sealed class CompositeLogitMask : LogitMask
     /// <summary>The masks, in the order they were added.</summary>
     public IReadOnlyList<LogitMask> Masks => _masks;
 
-    /// <summary>ApplyCompositeImpl.</summary>
+    /// <summary>ApplyCompositeImpl: the bitmaps (fused upstream: a token is allowed when every bitmap allows it, up to the
+    /// smallest vocabulary), then the other masks, then the sparse masks.</summary>
+    /// <remarks>Port note: the bitmaps are applied one after the other instead of fused into a new bitmap (no
+    /// allocation per step); -inf is idempotent, so the logits are the same.</remarks>
     public override void Apply(Span<float> logits)
     {
         if (_masks.Count == 0) return;
-        var bitmaps = _masks.OfType<BitmapLogitMask>().ToList();
-        var sparse = _masks.OfType<SparseLogitMask>().ToList();
-        var others = _masks.Where(m => m is not BitmapLogitMask and not SparseLogitMask).ToList();
-        if (bitmaps.Count > 0)
-        {
-            int minVocab = bitmaps.Min(b => b.VocabSize);
-            int numWords = minVocab > 0 ? (minVocab + 63) / 64 : 0;
-            var fused = new ulong[numWords];
-            for (int w = 0; w < numWords; w++)
-            {
-                ulong word = ~0UL;
-                foreach (var b in bitmaps)
-                {
-                    word &= b.Words[w];
-                    if (word == 0) break;
-                }
-                fused[w] = word;
-            }
-            BitmapLogitMask.ApplyWords(fused, minVocab, logits);
-        }
-        foreach (var m in others) m.Apply(logits);
-        foreach (var m in sparse) m.Apply(logits);
+        foreach (var m in _masks)
+            if (m is BitmapLogitMask b) b.Apply(logits);
+        foreach (var m in _masks)
+            if (m is not BitmapLogitMask and not SparseLogitMask) m.Apply(logits);
+        foreach (var m in _masks)
+            if (m is SparseLogitMask sp) sp.Apply(logits);
     }
 }
 
-/// <summary>Constraint: a state machine over generated tokens that masks the next logits.</summary>
+/// <summary>Constraint (constraint.{h,cc}): a state machine over generated tokens that masks the next logits. Callers
+/// compute the mask of a state before they advance it, so implementations may rely on that (LLGuidance does).</summary>
 public interface IConstraint
 {
     object Start();
     bool IsEnded(object state);
     int VocabularySize { get; }
     object ComputeNext(object state, int token);
-    LogitMask? ComputeMask(object state);
+
+    /// <summary>ComputeMask: by default, wraps the result of <see cref="ComputeBitmap"/> into a BitmapLogitMask.</summary>
+    LogitMask? ComputeMask(object state)
+    {
+        var bitmap = ComputeBitmap(state);
+        int vocabSize = VocabularySize;
+        if (bitmap is null) return BitmapLogitMask.CreateAllAllowed(vocabSize);
+        var allowed = new List<int>();
+        for (int i = 0; i < vocabSize; i++)
+            if (bitmap.Get(i)) allowed.Add(i);
+        return BitmapLogitMask.CreateFromAllowedTokens(vocabSize, allowed);
+    }
+
+    /// <summary>ComputeBitmap (deprecated upstream: use ComputeMask): the allowed tokens.</summary>
+    IBitmap? ComputeBitmap(object state) => throw LiteRtLmException.Unimplemented("ComputeBitmap is not implemented. Use ComputeMask instead.");
+}
+
+/// <summary>Bitmap (bitmap.h, deprecated upstream in favor of BitmapLogitMask): whether each token is allowed.</summary>
+public interface IBitmap
+{
+    bool Get(int index);
+}
+
+/// <summary>AllAllowedBitmap.</summary>
+public sealed class AllAllowedBitmap : IBitmap
+{
+    public bool Get(int index) => true;
+}
+
+/// <summary>SingleAllowedTokenBitmap.</summary>
+public sealed class SingleAllowedTokenBitmap(int allowedTokenId) : IBitmap
+{
+    public bool Get(int index) => index == allowedTokenId;
 }
 
 /// <summary>RepetitionPenaltyConfig.</summary>

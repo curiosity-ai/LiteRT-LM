@@ -1,0 +1,5939 @@
+{
+ "cases": [
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "regex_yes_no",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "(yes|no)"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "no"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 5
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "regex_words_digits",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me a story."
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[a-z]+ [0-9]{2}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "altenaltenaltenorenorenorenorenorenorenorenorenorenorenorenorenorenorenorenorenorenconceconceconceconce"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 30
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "regex_sentence",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hi"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[A-Z][a-z]{1,5}( [a-z]{1,4}){0,3}\\."
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Cabin savk savk savk."
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 8
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "regex_phone",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Number?"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "\\d{3}-\\d{4}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "൯൯൯-༧༧༧༧"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 12
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "json_answer",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Is it raining?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"answer\": {\"type\": \"string\", \"enum\": [\"yes\", \"no\", \"maybe\"]}, \"score\": {\"type\": \"integer\"}}, \"required\": [\"answer\", \"score\"], \"additionalProperties\": false}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        "
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 29
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "json_answer_compact",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Is it raining?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"answer\": {\"type\": \"string\", \"enum\": [\"yes\", \"no\", \"maybe\"]}, \"score\": {\"type\": \"integer\"}}, \"required\": [\"answer\", \"score\"], \"additionalProperties\": false, \"x-guidance\": {\"whitespace_flexible\": false}}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"answer\":\"yes\",\"score\":3333333333333333"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 29
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "json_name_tags",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Name?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\", \"maxLength\": 6}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\", \"enum\": [\"a\", \"b\"]}, \"maxItems\": 2}}, \"required\": [\"name\", \"tags\"], \"additionalProperties\": false, \"x-guidance\": {\"whitespace_flexible\": false}}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"name\":\"\",\"tags\":[]}"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 14
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "json_string",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Word?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"string\", \"maxLength\": 5}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "\", ICC\""
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 7
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "regex_then_plain",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "(yes|no)"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "no"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 5
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Again"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "yes"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 8
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "plain_then_regex",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 26
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Again"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[0-9]{2}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "22"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 30
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "regex_seeded",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.95,
+    "temperature": 0.8,
+    "seed": 7
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[a-z]{2,8}( [a-z]{2,8}){1,3}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "uu electr souffle ansatzge"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 8
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "json_seeded",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.95,
+    "temperature": 0.8,
+    "seed": 7
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"answer\": {\"type\": \"string\", \"enum\": [\"yes\", \"no\", \"maybe\"]}, \"score\": {\"type\": \"integer\"}}, \"required\": [\"answer\", \"score\"], \"additionalProperties\": false, \"x-guidance\": {\"whitespace_flexible\": false}}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"answer\":\"yes\",\"score\":40964033}"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 19
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "error_bad_regex",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "("
+     },
+     "tool_choice": null,
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: at 1(8): invalid regex \"(\" (in regex): regex parse error:\n    (\n    ^\nerror: unclosed group\n   1 | start: /(/\n              ^\n"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "error_bad_schema",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"foo\"}"
+     },
+     "tool_choice": null,
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: Invalid type: foo"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "error_schema_not_json",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{not json"
+     },
+     "tool_choice": null,
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: key must be a string at line 1 column 2"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tools_choice_0",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "maßmaßmaßmaßmaß_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}- moieties ALPHA ALPHA ALPHA ALPHA ALPHA ALPHA"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 32
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tools_choice_1",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": "auto",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "maßmaßmaßmaßmaß_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}- moieties ALPHA ALPHA ALPHA ALPHA ALPHA ALPHA"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 32
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tools_choice_2",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": "none",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "maßmaßmaßmaßmaß_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}- moieties ALPHA ALPHA ALPHA ALPHA ALPHA ALPHA"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 32
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tools_choice_3",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": "required",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "maßmaßmaßmaßmaß_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}- moieties ALPHA ALPHA ALPHA ALPHA ALPHA ALPHA"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 32
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tools_choice_4",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "function",
+      "function": {
+       "name": "get_stock_price"
+      }
+     },
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "maßmaßmaßmaßmaß_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}- moieties ALPHA ALPHA ALPHA ALPHA ALPHA ALPHA"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 32
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tools_choice_5",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "allowed_tools",
+      "allowed_tools": {
+       "mode": "required",
+       "tools": [
+        {
+         "type": "function",
+         "function": {
+          "name": "get_weather"
+         }
+        }
+       ]
+      }
+     },
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "maßmaßmaßmaßmaß_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}- moieties ALPHA ALPHA ALPHA ALPHA ALPHA ALPHA"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 32
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tools_choice_6",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "allowed_tools",
+      "allowed_tools": {
+       "mode": "auto",
+       "tools": [
+        {
+         "type": "function",
+         "function": {
+          "name": "get_weather"
+         }
+        }
+       ]
+      }
+     },
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "maßmaßmaßmaßmaß_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}- moieties ALPHA ALPHA ALPHA ALPHA ALPHA ALPHA"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 32
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tools_choice_7",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "function",
+      "function": {
+       "name": "unknown_tool"
+      }
+     },
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "maßmaßmaßmaßmaß_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}- moieties ALPHA ALPHA ALPHA ALPHA ALPHA ALPHA"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 32
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tools_choice_then_default",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather?"
+     },
+     "response_format": null,
+     "tool_choice": "required",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "溲ledingledingFormFieldFormFieldFormFieldFormFieldFormFieldFormFieldFormFieldFormFieldFormFieldFormFieldFormFieldFormFieldFormFieldFormFieldFormFieldFormFieldFormFieldFormFieldFormFieldFormFieldFormField"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 27
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "And GOOG?"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " centrality centrality centrality centrality centrality centrality centrality centrality centrality centrality centrality centrality centrality centrality centrality centrality centrality centrality centrality centrality centrality centrality centrality centrality"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 55
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tools_unconstrained",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": false,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "maßmaßmaßmaßmaß_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}-_{+}- moieties ALPHA ALPHA ALPHA ALPHA ALPHA ALPHA"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 32
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm.litertlm",
+   "name": "tools_required_seeded",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.95,
+    "temperature": 0.8,
+    "seed": 7
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather?"
+     },
+     "response_format": null,
+     "tool_choice": "required",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "DUCTtochromeauctionদায়驅石头 emotes Clausани ファイル Jerseys詿 Masa实际上 dilatation Museo<unused5381> আত্মা mlsสื่อสื่อ acidified Jerseyskval"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 27
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "regex_yes_no",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "(yes|no)"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "yes"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 5
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "regex_words_digits",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me a story."
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[a-z]+ [0-9]{2}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "imreadperrorperrorinsuranceisionsgeldicheskijripsitainmentavioapseuleuxservedavioapseapseapseuleuxodtodtodtodtodtodt"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 30
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "regex_sentence",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hi"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[A-Z][a-z]{1,5}( [a-z]{1,4}){0,3}\\."
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Purple cp low lowc."
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 9
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "regex_phone",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Number?"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "\\d{3}-\\d{4}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "000-᱔੨᱗᱗"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 12
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "json_answer",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Is it raining?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"answer\": {\"type\": \"string\", \"enum\": [\"yes\", \"no\", \"maybe\"]}, \"score\": {\"type\": \"integer\"}}, \"required\": [\"answer\", \"score\"], \"additionalProperties\": false}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{                                                   \t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\"answer\":\"no\"            \t\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\t\t\t\t\t\t"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 29
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "json_answer_compact",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Is it raining?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"answer\": {\"type\": \"string\", \"enum\": [\"yes\", \"no\", \"maybe\"]}, \"score\": {\"type\": \"integer\"}}, \"required\": [\"answer\", \"score\"], \"additionalProperties\": false, \"x-guidance\": {\"whitespace_flexible\": false}}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"answer\":\"no\",\"score\":8804488444488888"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 29
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "json_name_tags",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Name?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\", \"maxLength\": 6}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\", \"enum\": [\"a\", \"b\"]}, \"maxItems\": 2}}, \"required\": [\"name\", \"tags\"], \"additionalProperties\": false, \"x-guidance\": {\"whitespace_flexible\": false}}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"name\":\"\",\"tags\":[\"a\"]}"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 13
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "json_string",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Word?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"string\", \"maxLength\": 5}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "\".$湡结算\""
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 8
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "regex_then_plain",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "(yes|no)"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "yes"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 5
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Again"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (155). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "plain_then_regex",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ど immediηνpreter expresiones물이 corroborate近日挡 dovr GLFWरहेчие positiveTwйд ७ അദ്ദേस्करण OrderedavimoредиCorrespondingibilität"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 26
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Again"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[0-9]{2}"
+     },
+     "tool_choice": null,
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (134). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "regex_seeded",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.95,
+    "temperature": 0.8,
+    "seed": 7
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[a-z]{2,8}( [a-z]{2,8}){1,3}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "aviobey bahasa abbhitth driveway"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 9
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "json_seeded",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.95,
+    "temperature": 0.8,
+    "seed": 7
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"answer\": {\"type\": \"string\", \"enum\": [\"yes\", \"no\", \"maybe\"]}, \"score\": {\"type\": \"integer\"}}, \"required\": [\"answer\", \"score\"], \"additionalProperties\": false, \"x-guidance\": {\"whitespace_flexible\": false}}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"answer\":\"no\",\"score\":248840}"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 17
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "error_bad_regex",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "("
+     },
+     "tool_choice": null,
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: at 1(8): invalid regex \"(\" (in regex): regex parse error:\n    (\n    ^\nerror: unclosed group\n   1 | start: /(/\n              ^\n"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "error_bad_schema",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"foo\"}"
+     },
+     "tool_choice": null,
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: Invalid type: foo"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "error_schema_not_json",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{not json"
+     },
+     "tool_choice": null,
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: key must be a string at line 1 column 2"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tools_choice_0",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: at 30(11): unknown special token: \"<|tool_call>\"; following special tokens are available: ⟦≺EOS≻‧<end_of_turn>⟧\n  28 | function_block_opt: function_block |\n  29 | function_block: (fc_start (\"call:\" \"get_weather\" get_weather-object | \"call:\" \"get_stock_price\" get_stock_price-object) fc_end)+ fc_resp\n  30 | fc_start: <|tool_call>\n                 ^\n  31 | fc_end: <tool_call|>\n  32 | fc_resp: <|tool_response>\n"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tools_choice_1",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": "auto",
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: at 30(11): unknown special token: \"<|tool_call>\"; following special tokens are available: ⟦≺EOS≻‧<end_of_turn>⟧\n  28 | function_block_opt: function_block |\n  29 | function_block: (fc_start (\"call:\" \"get_weather\" get_weather-object | \"call:\" \"get_stock_price\" get_stock_price-object) fc_end)+ fc_resp\n  30 | fc_start: <|tool_call>\n                 ^\n  31 | fc_end: <tool_call|>\n  32 | fc_resp: <|tool_response>\n"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tools_choice_2",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": "none",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " typo typo typo இரண்டு sinks第三 contpèce मुद्दा मुद्दा मुद्दा मुद्दा मुद्दाpècevasivevasive मुद्दा मुद्दा मुद्दा मुद्दा मुद्दाvasive मंजिल मंजिल"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 32
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tools_choice_3",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": "required",
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: at 27(11): unknown special token: \"<|tool_call>\"; following special tokens are available: ⟦≺EOS≻‧<end_of_turn>⟧\n  25 | NULL: \"null\"\n  26 | start: (fc_start (\"call:\" \"get_weather\" get_weather-object | \"call:\" \"get_stock_price\" get_stock_price-object) fc_end)+ fc_resp\n  27 | fc_start: <|tool_call>\n                 ^\n  28 | fc_end: <tool_call|>\n  29 | fc_resp: <|tool_response>\n"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tools_choice_4",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "function",
+      "function": {
+       "name": "get_stock_price"
+      }
+     },
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: at 27(11): unknown special token: \"<|tool_call>\"; following special tokens are available: ⟦≺EOS≻‧<end_of_turn>⟧\n  25 | NULL: \"null\"\n  26 | start: (fc_start (\"call:\" \"get_stock_price\" get_stock_price-object) fc_end)+ fc_resp\n  27 | fc_start: <|tool_call>\n                 ^\n  28 | fc_end: <tool_call|>\n  29 | fc_resp: <|tool_response>\n"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tools_choice_5",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "allowed_tools",
+      "allowed_tools": {
+       "mode": "required",
+       "tools": [
+        {
+         "type": "function",
+         "function": {
+          "name": "get_weather"
+         }
+        }
+       ]
+      }
+     },
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: at 27(11): unknown special token: \"<|tool_call>\"; following special tokens are available: ⟦≺EOS≻‧<end_of_turn>⟧\n  25 | NULL: \"null\"\n  26 | start: (fc_start (\"call:\" \"get_weather\" get_weather-object) fc_end)+ fc_resp\n  27 | fc_start: <|tool_call>\n                 ^\n  28 | fc_end: <tool_call|>\n  29 | fc_resp: <|tool_response>\n"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tools_choice_6",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "allowed_tools",
+      "allowed_tools": {
+       "mode": "auto",
+       "tools": [
+        {
+         "type": "function",
+         "function": {
+          "name": "get_weather"
+         }
+        }
+       ]
+      }
+     },
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: at 30(11): unknown special token: \"<|tool_call>\"; following special tokens are available: ⟦≺EOS≻‧<end_of_turn>⟧\n  28 | function_block_opt: function_block |\n  29 | function_block: (fc_start (\"call:\" \"get_weather\" get_weather-object) fc_end)+ fc_resp\n  30 | fc_start: <|tool_call>\n                 ^\n  31 | fc_end: <tool_call|>\n  32 | fc_resp: <|tool_response>\n"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tools_choice_7",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "function",
+      "function": {
+       "name": "unknown_tool"
+      }
+     },
+     "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Allowed function 'unknown_tool' not found in provided tools."
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tools_choice_then_default",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather?"
+     },
+     "response_format": null,
+     "tool_choice": "required",
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: at 27(11): unknown special token: \"<|tool_call>\"; following special tokens are available: ⟦≺EOS≻‧<end_of_turn>⟧\n  25 | NULL: \"null\"\n  26 | start: (fc_start (\"call:\" \"get_weather\" get_weather-object | \"call:\" \"get_stock_price\" get_stock_price-object) fc_end)+ fc_resp\n  27 | fc_start: <|tool_call>\n                 ^\n  28 | fc_end: <tool_call|>\n  29 | fc_resp: <|tool_response>\n"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tools_unconstrained",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": false,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " typo typo typo இரண்டு sinks第三 contpèce मुद्दा मुद्दा मुद्दा मुद्दा मुद्दाpècevasivevasive मुद्दा मुद्दा मुद्दा मुद्दा मुद्दाvasive मंजिल मंजिल"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 32
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/fake_gemma4.litertlm",
+   "name": "tools_required_seeded",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.95,
+    "temperature": 0.8,
+    "seed": 7
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather?"
+     },
+     "response_format": null,
+     "tool_choice": "required",
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: at 27(11): unknown special token: \"<|tool_call>\"; following special tokens are available: ⟦≺EOS≻‧<end_of_turn>⟧\n  25 | NULL: \"null\"\n  26 | start: (fc_start (\"call:\" \"get_weather\" get_weather-object | \"call:\" \"get_stock_price\" get_stock_price-object) fc_end)+ fc_resp\n  27 | fc_start: <|tool_call>\n                 ^\n  28 | fc_end: <tool_call|>\n  29 | fc_resp: <|tool_response>\n"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "regex_yes_no",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "(yes|no)"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "yes"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 9
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "regex_words_digits",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me a story."
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[a-z]+ [0-9]{2}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ocopcalesoricoricoricoricoricasestrtolowerstrtolowerriersenerampponesiariasberegowbereutiveoricoricstrtolowerriersener"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 34
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "regex_sentence",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hi"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[A-Z][a-z]{1,5}( [a-z]{1,4}){0,3}\\."
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Countc."
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 10
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "regex_phone",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Number?"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "\\d{3}-\\d{4}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "222-4444"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 16
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "json_answer",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Is it raining?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"answer\": {\"type\": \"string\", \"enum\": [\"yes\", \"no\", \"maybe\"]}, \"score\": {\"type\": \"integer\"}}, \"required\": [\"answer\", \"score\"], \"additionalProperties\": false}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"answer\":\"yes\",\"score\":-10555555555"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 33
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "json_answer_compact",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Is it raining?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"answer\": {\"type\": \"string\", \"enum\": [\"yes\", \"no\", \"maybe\"]}, \"score\": {\"type\": \"integer\"}}, \"required\": [\"answer\", \"score\"], \"additionalProperties\": false, \"x-guidance\": {\"whitespace_flexible\": false}}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"answer\":\"yes\",\"score\":-10555555555"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 33
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "json_name_tags",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Name?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\", \"maxLength\": 6}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\", \"enum\": [\"a\", \"b\"]}, \"maxItems\": 2}}, \"required\": [\"name\", \"tags\"], \"additionalProperties\": false, \"x-guidance\": {\"whitespace_flexible\": false}}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"name\":\"'oric�\",\"tags\":[]}"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 21
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "json_string",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Word?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"string\", \"maxLength\": 5}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "\">{{$�\""
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 11
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "regex_then_plain",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "(yes|no)"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "yes"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 9
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Again"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (151). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "plain_then_regex",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "PTH אותה queryset脱颖而出 prio prio🐢운동운동운동 prio운동.contentType市中心운동운동운동운동"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 30
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "Again"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[0-9]{2}"
+     },
+     "tool_choice": null,
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (130). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "regex_seeded",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.95,
+    "temperature": 0.8,
+    "seed": 7
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[a-z]{2,8}( [a-z]{2,8}){1,3}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ocopsqld"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 10
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "json_seeded",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.95,
+    "temperature": 0.8,
+    "seed": 7
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"answer\": {\"type\": \"string\", \"enum\": [\"yes\", \"no\", \"maybe\"]}, \"score\": {\"type\": \"integer\"}}, \"required\": [\"answer\", \"score\"], \"additionalProperties\": false, \"x-guidance\": {\"whitespace_flexible\": false}}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"answer\":\"no\",\"score\":5}"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 25
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "error_bad_regex",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "("
+     },
+     "tool_choice": null,
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: at 1(8): invalid regex \"(\" (in regex): regex parse error:\n    (\n    ^\nerror: unclosed group\n   1 | start: /(/\n              ^\n"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "error_bad_schema",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"foo\"}"
+     },
+     "tool_choice": null,
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: Invalid type: foo"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_deepseek_metadata_tokenizer.litertlm",
+   "name": "error_schema_not_json",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{not json"
+     },
+     "tool_choice": null,
+     "error": "litert_lm_conversation_send_message failed with status INTERNAL (13): INTERNAL: Failed to create LLGuidance constraint: key must be a string at line 1 column 2"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "regex_yes_no",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "(yes|no)"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "yes"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 12
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "regex_words_digits",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me a story."
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[a-z]+ [0-9]{2}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ythythgfgfgfgflessisrindechedulerchedulerchedulerchedulerchedulerelltinicioinicioinicioinicioeryeryeryeryhaviorellt"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 38
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "regex_sentence",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hi"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[A-Z][a-z]{1,5}( [a-z]{1,4}){0,3}\\."
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Sell low low lowc."
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 17
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "regex_phone",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Number?"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "\\d{3}-\\d{4}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "᱗᱗᱗-៤᱗᱗᱗"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 20
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "json_answer",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Is it raining?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"answer\": {\"type\": \"string\", \"enum\": [\"yes\", \"no\", \"maybe\"]}, \"score\": {\"type\": \"integer\"}}, \"required\": [\"answer\", \"score\"], \"additionalProperties\": false}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"answer\"\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\t\t\t\t\t\t\t:\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\r\r\r\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\t\t\t\t\t\t\t\t\t\t\t\t\t\n"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 37
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "json_answer_compact",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Is it raining?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"answer\": {\"type\": \"string\", \"enum\": [\"yes\", \"no\", \"maybe\"]}, \"score\": {\"type\": \"integer\"}}, \"required\": [\"answer\", \"score\"], \"additionalProperties\": false, \"x-guidance\": {\"whitespace_flexible\": false}}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"answer\":\"yes\",\"score\":0}"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 24
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tools_choice_0",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " कों했했 stagn marbles marblesകൾ betaয়োজনীয়驰驰驰 Gatherകൾлку пой Listo hizo hizoăлку пойлкулку"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 40
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tools_choice_1",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": "auto",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " कों했했 stagn marbles marblesകൾ betaয়োজনীয়驰驰驰 Gatherകൾлку пой Listo hizo hizoăлку пойлкулку"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 40
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tools_choice_2",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": "none",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " कों했했 stagn marbles marblesകൾ betaয়োজনীয়驰驰驰 Gatherകൾлку пой Listo hizo hizoăлку пойлкулку"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 40
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tools_choice_3",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": "required",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "```tool_code\nget_stock_price(                                                                                                                                                                                                                                                             "
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 40
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tools_choice_4",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "function",
+      "function": {
+       "name": "get_stock_price"
+      }
+     },
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "```tool_code\nget_stock_price(                                                                                                                           \t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t                                              "
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 40
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tools_choice_5",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "allowed_tools",
+      "allowed_tools": {
+       "mode": "required",
+       "tools": [
+        {
+         "type": "function",
+         "function": {
+          "name": "get_weather"
+         }
+        }
+       ]
+      }
+     },
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "```tool_code\nget_weather\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t(\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t                                                                                                                                                                                                                                                             "
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 40
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tools_choice_6",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "allowed_tools",
+      "allowed_tools": {
+       "mode": "auto",
+       "tools": [
+        {
+         "type": "function",
+         "function": {
+          "name": "get_weather"
+         }
+        }
+       ]
+      }
+     },
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " कों했했 stagn marbles marblesകൾ betaয়োজনীয়驰驰驰 Gatherകൾлку пой Listo hizo hizoăлку пойлкулку"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 40
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tools_choice_7",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "function",
+      "function": {
+       "name": "unknown_tool"
+      }
+     },
+     "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Allowed function 'unknown_tool' not found in provided tools."
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tools_choice_then_default",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather?"
+     },
+     "response_format": null,
+     "tool_choice": "required",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "```tool_code\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t                                   "
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 35
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "And GOOG?"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "error": "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): RESOURCE_EXHAUSTED: Chosen prefill work group size exceeds available state entries (125). [type.googleapis.com/odml.litert_lm.ContextLimitReached='']"
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tools_unconstrained",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": false,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": " कों했했 stagn marbles marblesകൾ betaয়োজনীয়驰驰驰 Gatherകൾлку пой Listo hizo hizoăлку пойлкулку"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 40
+    }
+   ]
+  },
+  {
+   "model": "runtime/testdata/test_lm_no_model_type.litertlm",
+   "name": "tools_required_seeded",
+   "max_num_tokens": 512,
+   "max_output_tokens": 24,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.95,
+    "temperature": 0.8,
+    "seed": 7
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather?"
+     },
+     "response_format": null,
+     "tool_choice": "required",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "```tool_code\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t get_weather\t\t\t\t\t\t\t\t\t \t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t          \t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t                      \t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t          \t\t\t\t\t\t"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 35
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "regex_yes_no",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hello"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "(yes|no)"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "yes"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 19
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "regex_words_digits",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Tell me a story."
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[a-z]+ [0-9]{2}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ondxexrpnchleqleatrpnchqlxqlromomeathourpithhourpberxkeexrpnchqleatondhatrpnchjndqleattenwitromazrpnchearndqrpnchlesgheatrpnchqlouith"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 86
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "regex_sentence",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Hi"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "[A-Z][a-z]{1,5}( [a-z]{1,4}){0,3}\\."
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Plrp fo kmor crpq."
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 25
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "regex_phone",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Number?"
+     },
+     "response_format": {
+      "type": "regex",
+      "value": "\\d{3}-\\d{4}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "000-2200"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 25
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "json_answer",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Is it raining?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"answer\": {\"type\": \"string\", \"enum\": [\"yes\", \"no\", \"maybe\"]}, \"score\": {\"type\": \"integer\"}}, \"required\": [\"answer\", \"score\"], \"additionalProperties\": false}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{                                                               "
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 86
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "json_answer_compact",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": null,
+   "constrained": true,
+   "provider": true,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Is it raining?"
+     },
+     "response_format": {
+      "type": "json",
+      "value": "{\"type\": \"object\", \"properties\": {\"answer\": {\"type\": \"string\", \"enum\": [\"yes\", \"no\", \"maybe\"]}, \"score\": {\"type\": \"integer\"}}, \"required\": [\"answer\", \"score\"], \"additionalProperties\": false, \"x-guidance\": {\"whitespace_flexible\": false}}"
+     },
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"answer\":\"no\",\"score\":62262262626626226262626226262626262622626626"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 86
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "tools_choice_0",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "fegh fColrpql green greengheatrpnchearrpql green y green green green onedayhat the greeneatfebjwfebjw reIghing yabearfebjwbjcriColenads green greeneatrpIond greenghingColwitmagfebj"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 405
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "tools_choice_1",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": "auto",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "fegh fColrpql green greengheatrpnchearrpql green y green green green onedayhat the greeneatfebjwfebjw reIghing yabearfebjwbjcriColenads green greeneatrpIond greenghingColwitmagfebj"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 405
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "tools_choice_2",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": "none",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "fegh fColrpql green greengheatrpnchearrpql green y green green green onedayhat the greeneatfebjwfebjw reIghing yabearfebjwbjcriColenads green greeneatrpIond greenghingColwitmagfebj"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 405
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "tools_choice_3",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": "required",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "<|tool_call>call:get_stock_price{symbol:<|\"|>AAPL<|\"|>"
+       }
+      ],
+      "tool_calls": [
+       {
+        "type": "function",
+        "function": {
+         "name": "get_stock_price",
+         "arguments": {
+          "symbol": "AAPL"
+         }
+        }
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 405
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "tools_choice_4",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "function",
+      "function": {
+       "name": "get_stock_price"
+      }
+     },
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "<|tool_call>call:get_stock_price{symbol:<|\"|>AAPL<|\"|>"
+       }
+      ],
+      "tool_calls": [
+       {
+        "type": "function",
+        "function": {
+         "name": "get_stock_price",
+         "arguments": {
+          "symbol": "AAPL"
+         }
+        }
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 405
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "tools_choice_5",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "allowed_tools",
+      "allowed_tools": {
+       "mode": "required",
+       "tools": [
+        {
+         "type": "function",
+         "function": {
+          "name": "get_weather"
+         }
+        }
+       ]
+      }
+     },
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "<|tool_call>call:get_weather{days:4,location:<|\"|>adsColenfebjwbjwghk greenghPkerpqFColdens greenads green greeneatrpIond greenghingColenfebjwF"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 405
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "tools_choice_6",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "allowed_tools",
+      "allowed_tools": {
+       "mode": "auto",
+       "tools": [
+        {
+         "type": "function",
+         "function": {
+          "name": "get_weather"
+         }
+        }
+       ]
+      }
+     },
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "fegh fColrpql green greengheatrpnchearrpql green y green green green onedayhat the greeneatfebjwfebjw reIghing yabearfebjwbjcriColenads green greeneatrpIond greenghingColwitmagfebj"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 405
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "tools_choice_7",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": {
+      "type": "function",
+      "function": {
+       "name": "unknown_tool"
+      }
+     },
+     "error": "litert_lm_conversation_send_message failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Allowed function 'unknown_tool' not found in provided tools."
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "tools_choice_then_default",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather?"
+     },
+     "response_format": null,
+     "tool_choice": "required",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "<|tool_response>"
+       }
+      ],
+      "tool_calls": [
+       {
+        "type": "function",
+        "function": {
+         "name": "get_stock_price",
+         "arguments": {
+          "symbol": "AAPL"
+         }
+        }
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 367
+    },
+    {
+     "message": {
+      "role": "user",
+      "content": "And GOOG?"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "rpql greengh greeneatrpIond greenghingColenfebjwFColwitrpnchearbjw isrp textghw fColenturpnch,IGcrieatrpearfeturpnchearbjearfebjw isrpnchearbjs green greengh"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 450
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "tools_unconstrained",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": false,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "What is the weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": null,
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "fegh fColrpql green greengheatrpnchearrpql green y green green green onedayhat the greeneatfebjwfebjw reIghing yabearfebjwbjcriColenads green greeneatrpIond greenghingColwitmagfebj"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 405
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "tools_required_seeded",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 40,
+    "top_p": 0.95,
+    "temperature": 0.8,
+    "seed": 7
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather?"
+     },
+     "response_format": null,
+     "tool_choice": "required",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "<|tool_response>"
+       }
+      ],
+      "tool_calls": [
+       {
+        "type": "function",
+        "function": {
+         "name": "get_stock_price",
+         "arguments": {
+          "symbol": "AAPL"
+         }
+        }
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 367
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "tools_thinking_required",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": {
+    "enable_thinking": true
+   },
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": "required",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "<|tool_call>call:get_stock_price{symbol:<|\"|>AAPL<|\"|>"
+       }
+      ],
+      "tool_calls": [
+       {
+        "type": "function",
+        "function": {
+         "name": "get_stock_price",
+         "arguments": {
+          "symbol": "AAPL"
+         }
+        }
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 403
+    }
+   ]
+  },
+  {
+   "model": "dotnet/tests/golden/constrained_decoding/gemma4_tools_test.litertlm",
+   "name": "tools_call_then_response",
+   "max_num_tokens": 512,
+   "max_output_tokens": 64,
+   "extra_context": null,
+   "sampler": {
+    "top_k": 1
+   },
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "description": "Gets weather information.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "location": {
+         "type": "string",
+         "description": "Weather location."
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "location"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "get_stock_price",
+      "description": "Gets stock price.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "symbol": {
+         "type": "string",
+         "enum": [
+          "GOOG",
+          "AAPL"
+         ]
+        }
+       },
+       "required": [
+        "symbol"
+       ]
+      }
+     }
+    }
+   ],
+   "constrained": true,
+   "provider": false,
+   "turns": [
+    {
+     "message": {
+      "role": "user",
+      "content": "Weather in Paris?"
+     },
+     "response_format": null,
+     "tool_choice": "required",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "<|tool_call>call:get_stock_price{symbol:<|\"|>AAPL<|\"|>"
+       }
+      ],
+      "tool_calls": [
+       {
+        "type": "function",
+        "function": {
+         "name": "get_stock_price",
+         "arguments": {
+          "symbol": "AAPL"
+         }
+        }
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 401
+    },
+    {
+     "message": {
+      "role": "tool",
+      "content": [
+       {
+        "type": "tool_response",
+        "tool_response": {
+         "name": "get_weather",
+         "response": {
+          "temperature": 20
+         }
+        }
+       }
+      ]
+     },
+     "response_format": null,
+     "tool_choice": "none",
+     "reply": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "ghbjw isrpearfebjwl green greenghPkerpIond sentencerpnchearfebjwitrpIondql greengh fColwitrpnchearfebjwitrpgh fColwCcriadsingads greeneateaf andbjwads greenornbj"
+       }
+      ],
+      "finish_reason": "stop"
+     },
+     "token_count": 487
+    }
+   ]
+  }
+ ]
+}

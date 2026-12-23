@@ -3,9 +3,11 @@
 // with the image / audio prompts of Gemma 3 / 3n and Gemma 4 (ProcessMultimodalPrompt with StbImagePreprocessor and
 // AudioPreprocessorMiniAudio).
 //
-// Port note: the LLGuidance tool-call constraints (CreateConstraint, constraint_mode) are not ported yet.
+// With constrained decoding, both create the LLGuidance tool call constraints (CreateConstraint): Python calls for Gemma
+// 3, FC calls (with the thought channel) for Gemma 4.
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using LiteRT.LM.Components.ConstrainedDecoding;
 using LiteRT.LM.Components.Preprocessor;
 using LiteRT.LM.Components.ToolUse;
 using Litert.Lm.Proto;
@@ -69,6 +71,22 @@ public sealed class Gemma4DataProcessorConfig : DataProcessorConfig
     public string SyntaxType { get; set; } = "fc";
     public bool EscapeFenceStrings { get; set; } = true;
     public string ToolCodeRegex { get; set; } = "";
+
+    /// <summary>The constraint mode when constrained decoding is enabled (ConstraintMode).</summary>
+    public enum ConstraintModeType
+    {
+        Unspecified,
+        /// <summary>Both function call and text output are allowed.</summary>
+        TextAndOr,
+        /// <summary>Only function call is allowed.</summary>
+        FunctionCallOnly,
+    }
+
+    /// <summary>The constraint mode when constrained decoding is enabled. Default is TextAndOr.</summary>
+    public ConstraintModeType ConstraintMode { get; set; } = ConstraintModeType.TextAndOr;
+
+    /// <summary>If non-empty, restricts tool calling strictly to these function names.</summary>
+    public List<string> AllowedFunctionNames { get; set; } = [];
 }
 
 /// <summary>Shared text paths of the Gemma processors.</summary>
@@ -121,11 +139,45 @@ public sealed class Gemma3DataProcessor : ModelDataProcessor
     /// <summary>CloneStateImpl: copies the other processor's audio preprocessor.</summary>
     protected override void CloneStateImpl(ModelDataProcessor other) => _audioPreprocessor.CopyFrom(((Gemma3DataProcessor)other)._audioPreprocessor);
 
-    public Gemma3DataProcessor(Gemma3DataProcessorConfig config, JsonPreface? preface)
+    private readonly IConstraintProvider? _constraintProvider;
+
+    public Gemma3DataProcessor(Gemma3DataProcessorConfig config, JsonPreface? preface, IConstraintProvider? constraintProvider = null)
     {
         _config = config;
         _preface = preface;
+        _constraintProvider = constraintProvider;
     }
+
+    /// <summary>Create: with constrained decoding, the LLGuidance tool call constraint provider (the code fences are
+    /// special tokens).</summary>
+    public static Gemma3DataProcessor Create(Gemma3DataProcessorConfig config, JsonPreface? preface, Tokenizer.Tokenizer? tokenizer,
+        IReadOnlyList<int[]> stopTokenIds, bool enableConstrainedDecoding)
+    {
+        IConstraintProvider? provider = null;
+        if (enableConstrainedDecoding)
+            provider = LlgConstraintProvider.CreateLlgToolCallConstraintProvider(tokenizer, stopTokenIds, "<eos>",
+                [config.CodeFenceStart, config.CodeFenceEnd]);
+        return new Gemma3DataProcessor(config, preface, provider);
+    }
+
+    /// <summary>CreateConstraint: the Python tool call grammar of the tools.</summary>
+    public override IConstraint? CreateConstraint(JsonNode? tools, ToolChoice? toolChoice)
+    {
+        if (_constraintProvider is null) return null;
+        var functions = ToolFunctions(tools);
+        var options = new LlgConstraintsOptions
+        {
+            FuncallFormat = FuncallFormat.Python,
+            CodeFenceStart = _config.CodeFenceStart,
+            CodeFenceEnd = _config.CodeFenceEnd,
+            ConstraintMode = LlgConstraintMode.TextAndOrFunctionCalls,
+        };
+        if (toolChoice is not null) LlguidanceSchemaUtils.ApplyToolChoiceToOptions(toolChoice, options);
+        string larkGrammar = LlgPythonToolCalls.CreateLarkGrammarForPythonToolCalls(functions, options);
+        return _constraintProvider.CreateConstraint(new LlGuidanceConstraintArg(LlgConstraintType.Lark, larkGrammar));
+    }
+
+    public override IConstraint? CreateConstraint(JsonNode? tools) => CreateConstraint(tools, null);
 
     public override string CodeFenceStart => _config.CodeFenceStart;
     public override string CodeFenceEnd => _config.CodeFenceEnd;
@@ -240,10 +292,18 @@ public sealed class Gemma4DataProcessor : ModelDataProcessor
     private readonly StbImagePreprocessor _imagePreprocessor = new();
     private readonly AudioPreprocessorMiniAudio _audioPreprocessor;
 
-    public Gemma4DataProcessor(Gemma4DataProcessorConfig config, JsonPreface? preface)
+    private readonly IConstraintProvider? _constraintProvider;
+    private readonly string _channelStartToken;
+    private readonly string _channelEndToken;
+
+    public Gemma4DataProcessor(Gemma4DataProcessorConfig config, JsonPreface? preface, IConstraintProvider? constraintProvider = null,
+        string channelStartToken = "", string channelEndToken = "")
     {
         _config = config;
         _preface = preface;
+        _constraintProvider = constraintProvider;
+        _channelStartToken = channelStartToken;
+        _channelEndToken = channelEndToken;
         // For Gemma4 models without mel-spectrogram extraction, 640 PCM samples make one audio token.
         _audioPreprocessor = AudioPreprocessorMiniAudio.Create(
             Components.Preprocessor.AudioPreprocessorConfig.CreateDefaultGemma4Config(config.SkipMelSpectrogramExtraction));
@@ -251,6 +311,131 @@ public sealed class Gemma4DataProcessor : ModelDataProcessor
 
     public override string CodeFenceStart => _config.CodeFenceStart;
     public override string CodeFenceEnd => _config.CodeFenceEnd;
+
+    /// <summary>GetFirstSpecialToken: the first token of <paramref name="text"/> if Lark grammars can refer to it as a
+    /// special token, e.g. "&lt;|channel&gt;" for "&lt;|channel&gt;thought\n", but not "\n" for "\n&lt;/think&gt;".</summary>
+    internal static string GetFirstSpecialToken(Tokenizer.Tokenizer tokenizer, string text)
+    {
+        int[] ids = tokenizer.TextToTokenIds(text);
+        if (ids.Length == 0) throw LiteRtLmException.InvalidArgument($"\"{text}\" has no tokens.");
+        for (int length = 1; length <= text.Length; length++)
+        {
+            string token = text[..length];
+            int id;
+            try
+            {
+                id = tokenizer.TokenToId(token);
+            }
+            catch (LiteRtLmException)
+            {
+                continue;
+            }
+            if (id == ids[0])
+            {
+                if (!LlgToolCallUtils.IsNamedLarkSpecialToken(token))
+                    throw LiteRtLmException.InvalidArgument($"The first token of \"{CEscape(text)}\" isn't a special token like \"<|channel>\".");
+                return token;
+            }
+        }
+        throw LiteRtLmException.InvalidArgument($"The first token of \"{text}\" is not a prefix of it.");
+    }
+
+    /// <summary>absl::CEscape.</summary>
+    private static string CEscape(string text)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (byte b in System.Text.Encoding.UTF8.GetBytes(text))
+        {
+            switch (b)
+            {
+                case (byte)'\n': sb.Append("\\n"); break;
+                case (byte)'\r': sb.Append("\\r"); break;
+                case (byte)'\t': sb.Append("\\t"); break;
+                case (byte)'\"': sb.Append("\\\""); break;
+                case (byte)'\'': sb.Append("\\'"); break;
+                case (byte)'\\': sb.Append("\\\\"); break;
+                default:
+                    if (b < 0x20 || b >= 0x7F) sb.Append('\\').Append(Convert.ToString(b, 8).PadLeft(3, '0'));
+                    else sb.Append((char)b);
+                    break;
+            }
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Create: with constrained decoding, the LLGuidance tool call constraint provider. The code fences,
+    /// quotes and function response start are special tokens, and so are the first tokens of the channel start and end
+    /// when they are named special tokens (else the constraints won't accept channels).</summary>
+    public static Gemma4DataProcessor Create(Gemma4DataProcessorConfig config, JsonPreface? preface, Tokenizer.Tokenizer? tokenizer,
+        IReadOnlyList<int[]> stopTokenIds, bool enableConstrainedDecoding)
+    {
+        string channelStartToken = "";
+        string channelEndToken = "";
+        IConstraintProvider? provider = null;
+        if (enableConstrainedDecoding)
+        {
+            if (tokenizer is null) throw LiteRtLmException.InvalidArgument("Tokenizer must not be null when constrained decoding is enabled.");
+            var specialTokens = new List<string>
+            {
+                config.CodeFenceStart, config.CodeFenceEnd, config.FunctionResponseStart, config.OpenQuote, config.CloseQuote,
+            };
+            // As special tokens, the channel markup can't be matched as text, only through the grammar's channel rules (so
+            // TextOnly can still require a visible answer after any channels).
+            if (config.ChannelStart.Length > 0 && config.ChannelEnd.Length > 0)
+            {
+                try
+                {
+                    string startToken = GetFirstSpecialToken(tokenizer, config.ChannelStart);
+                    string endToken = GetFirstSpecialToken(tokenizer, config.ChannelEnd);
+                    channelStartToken = startToken;
+                    channelEndToken = endToken;
+                    specialTokens.Add(channelStartToken);
+                    specialTokens.Add(channelEndToken);
+                }
+                catch (LiteRtLmException e)
+                {
+                    Console.Error.WriteLine($"WARNING: The tool call constraints won't accept channels: {e.Code}: {e.Message}");
+                }
+            }
+            provider = LlgConstraintProvider.CreateLlgToolCallConstraintProvider(tokenizer, stopTokenIds, "<eos>", specialTokens);
+        }
+        return new Gemma4DataProcessor(config, preface, provider, channelStartToken, channelEndToken);
+    }
+
+    /// <summary>CreateConstraint: the FC tool call grammar of the tools. Without a constraint provider, FunctionCallOnly
+    /// fails unless the tool choice is "auto".</summary>
+    public override IConstraint? CreateConstraint(JsonNode? tools, ToolChoice? toolChoice)
+    {
+        if (tools is not JsonArray) throw LiteRtLmException.InvalidArgument("Tools must be an array.");
+        bool isAutoToolChoice = toolChoice is ToolChoice.Auto;
+        if (_constraintProvider is null)
+        {
+            if (_config.ConstraintMode == Gemma4DataProcessorConfig.ConstraintModeType.FunctionCallOnly && !isAutoToolChoice)
+                throw LiteRtLmException.FailedPrecondition("kFunctionCallOnly requires an active constraint provider.");
+            return null;
+        }
+        var functions = ToolFunctions(tools);
+        var options = new LlgConstraintsOptions
+        {
+            FuncallFormat = FuncallFormat.Fc,
+            CodeFenceStart = _config.CodeFenceStart,
+            CodeFenceEnd = _config.CodeFenceEnd,
+            OpenQuote = _config.OpenQuote,
+            CloseQuote = _config.CloseQuote,
+            FunctionResponseStart = _config.FunctionResponseStart,
+            ChannelStart = _channelStartToken,
+            ChannelEnd = _channelEndToken,
+            AllowedFunctionNames = [.. _config.AllowedFunctionNames],
+            ConstraintMode = _config.ConstraintMode == Gemma4DataProcessorConfig.ConstraintModeType.FunctionCallOnly
+                ? LlgConstraintMode.FunctionCallsOnly
+                : LlgConstraintMode.TextAndOrFunctionCalls,
+        };
+        if (toolChoice is not null) LlguidanceSchemaUtils.ApplyToolChoiceToOptions(toolChoice, options);
+        string larkGrammar = LlgFcToolCalls.CreateLarkGrammarForFcToolCalls(functions, options);
+        return _constraintProvider.CreateConstraint(new LlGuidanceConstraintArg(LlgConstraintType.Lark, larkGrammar));
+    }
+
+    public override IConstraint? CreateConstraint(JsonNode? tools) => CreateConstraint(tools, null);
 
     /// <summary>ToInputDataVectorImpl: the prompt split at its image / audio placeholders; images are patchified (at most
     /// max_num_patches patches, or the visual token budget times pooling_kernel_size^2) and end with an image end, audio

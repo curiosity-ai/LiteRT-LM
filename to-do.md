@@ -85,7 +85,7 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [ ] Noop prompt template (`prompt_template_noop.cc`, builds without Rust)
 - [ ] `ModelResources` (litert_lm, task, hf_dir, streaming)
 - [ ] `EmbeddingLookup` (text embeddings from a TFLite embedder section)
-- [ ] Constrained decoding (llguidance) — later
+- [x] Constrained decoding (llguidance): see "LLGuidance (pure C#)" stage 3
 - [ ] LoRA manager — later
 
 ## Phase 4 — executor (runtime/executor)
@@ -203,7 +203,8 @@ add discovered work. See `CLAUDE.md` for conventions.
       from the first channel like `CreateDecodeConfig`; goldens in `tests/golden/thinking`). The engine's Python API
       cannot set channels and fake_gemma4 defines none, so the forced end is checked against the unit tests and a
       port-only conversation test, not against the engine
-- [ ] External samplers, LLGuidance constraints
+- [x] LLGuidance constraints (`DecodeConfig.Constraint`, wrapped by the thinking budget constraint like Tasks::Decode)
+- [ ] External samplers
 - [ ] Ported `stop_token_detector_test.cc`, `buffered_streaming_detokenizer_test.cc`, `tasks_test.cc`, `session_advanced_test.cc`
 - [x] `Conversation` core (`Conversation/`): `ConversationConfig` (prompt template, channels and data processor
   config from the metadata), single-turn and full-history prompt rendering (`prompt_utils`), the streaming callback
@@ -244,8 +245,9 @@ add discovered work. See `CLAUDE.md` for conventions.
   `MessageToTemplateInput`, `FormatTools`). 221 parser inputs match upstream's parsers built from `cmake/rust`
   (`tools/golden/tool_call_golden`); `parser_utils_test.cc` and the processors' tool tests are ported; conversation
   goldens with tools, tool-call history and tool-response turns (also under the Gemma 3n and Gemma 4 templates) match.
-- [ ] LLGuidance tool-call constraints (constrained decoding) and `CreateConstraint` per processor
-- [ ] Conversation leftovers: LLGuidance constrained decoding, benchmark info, executor
+- [x] LLGuidance tool-call constraints (constrained decoding) and `CreateConstraint` per processor (Gemma 3: Python, Gemma 4 /
+  FunctionGemma: FC; the others inherit Unimplemented and decode unconstrained)
+- [ ] Conversation leftovers: benchmark info, executor
   stats in end-of-turn messages, `conversation_test.cc` port
 - [x] Benchmark (`tools/benchmark/benchmark.cs`, measured like upstream's `litert_lm.Benchmark`): on fake_gemma4
   with 4 threads (upstream's CPU default), runs interleaved with upstream's engine on this shared 4-core machine give
@@ -409,6 +411,56 @@ Stage 2 — llguidance 1.9.1 itself (done):
 - [ ] Perf: per-node cost of the trie walk with the Earley recognizer (~18 ns/node in string lexemes) and
       derivative computation on cold lexer states are the remaining gaps to upstream
 
-Stage 3 — integration (todo):
-- [ ] `LlGuidanceConstraint` / `LlGuidanceConstraintProvider` (runtime/components/constrained_decoding), tool-call
-      constraints in the conversation layer, `CreateConstraint` per model data processor
+Stage 3 — integration (done):
+- [x] `Components/ConstrainedDecoding/ConstraintProvider.cs`: constraint_provider{,_config}.h, llg_constraint_config.h
+      (LlGuidanceConfig, AddStopTokensAsEosIds, LlgConstraintType, LlGuidanceConstraintArg), external_constraint_{config.h,
+      provider}, constraint_provider_factory, tool_choice.h (+ the C API's ParseToolChoice as `ToolChoice.Parse`),
+      tool_utils; `IConstraint` gains constraint.cc's default ComputeMask-from-ComputeBitmap; `FakeConstraint.cs`
+- [x] `LlgConstraint.cs`: llg_constraint.{h,cc} (states own clones, mask_computed mirroring, sticky errors, EOS-only
+      mask once stopped, ComputeBitmap) and llg_constraint_provider.cc (SentencePiece / GPT-2 byte-level token decoding,
+      special tokens as 0xFF-prefixed, tokenization probes, TokenizesVerbatim fallback to approximate greedy,
+      CreateLlgToolCallConstraintProvider)
+- [x] `LlgToolCalls.cs`: llg_tool_call_utils, llg_fc_tool_calls, llg_python_tool_calls, llguidance_schema_utils (grammar
+      strings byte-identical to upstream's; ported tests compare them / accept-reject the same texts)
+- [x] Integration: `DecodeConfig.Constraint`, Tasks (user constraint wrapped by the thinking budget constraint),
+      `ConversationConfig.EnableConstrainedDecoding` / `ConstraintProviderConfig`, `OptionalArgs.DecodingConstraint` /
+      `ToolChoice`, CreateDecodeConfig (message constraint > tool choice constraint > preface tools' default
+      constraint; prompt-opened channels hold the constraint back), Clone; `CreateConstraint` and
+      `Create(..., tokenizer, stop tokens, enable_constrained_decoding)` for Gemma 3, Gemma 4 (GetFirstSpecialToken
+      for the channel tokens, constraint_mode, allowed_function_names) and FunctionGemma (constraint_mode from the
+      metadata)
+- [x] Ported tests (`tests/ConstrainedDecoding/`): llg_constraint_test, llg_constraint_provider_test (incl. the Gemma 3
+      SentencePiece, dummy-prefix SentencePiece and HuggingFace cases), llg_tool_call_utils_test,
+      llguidance_schema_utils_test, llg_python_tool_calls_test (49 tests), llg_fc_tool_calls_test (55 tests),
+      tool_utils_test, constraint_provider_factory_test, external_constraint_provider_test, constraint_test, the
+      processors' CreateConstraint tests (gemma3 / lfm2 / factory); test bodies of the two big tool call tests were
+      translated mechanically from upstream (expected strings identical)
+- [x] Engine goldens (`tests/golden/constrained_decoding`, `tools/golden/make_constrained_decoding_golden.py`, 103 cases):
+      response formats (regex, JSON schema, errors with llguidance's grammar excerpts) and tool choices on test_lm,
+      fake_gemma4 (no tool call tokens: the engine's "unknown special token" errors), the DeepSeek and no-model-type
+      test models and `gemma4_tools_test.litertlm` (new `gemma4_tools` variant of make_multimodal_gemma4_test_model.py:
+      Gemma 4's tool tokens and thought channel; FC calls parsed into tool_calls, thinking, tool response turns),
+      greedy and seeded; all match (two seeded test_lm replies via the near-tie replay with the constrained logits)
+- [x] Perf (`ConstrainedDecodingPerformanceTests`, 128000-token vocabulary, JSON schema, host path): 134-470 us/token in
+      the xUnit host on this shared machine (llguidance's compute_mask 90-300 us of it, the mask application ~45-57 us),
+      ~149 KB allocated per token, nearly all llg_clone_constraint's state copy (upstream clones per token too) plus the
+      new state's 16 KB mask buffer; the mask buffer is reused across ComputeMask calls of a state, stopped / all-allowed
+      masks are shared, and runs of disallowed words are filled at once
+- Deviations (`// Port note:`): upstream's gemma4_sentencepiece.model is not in this checkout, so llg_fc_tool_calls_test
+  uses a small Gemma 4-like SentencePiece model (`tests/golden/constrained_decoding/gemma4_like_sentencepiece.model`,
+  `tools/golden/make_gemma4_like_tokenizer.py`) with Gemma 4's control tokens at the ids the test needs; the
+  litert-lm-api 0.21.0 wheel predates the byte-level BPE decoding of the provider (issue #3510: on byte-level
+  vocabularies it can't emit spaces / newlines under a constraint), so the goldens run with the internal
+  `LlgConstraintProvider.EmulateWithoutByteLevelBpe` hook and port tests check the fixed behavior; vocabularies with
+  invalid UTF-8 pieces come through `ITokenBytesVocabulary` (the port's `GetTokens` returns .NET strings); tool
+  descriptions are System.Text.Json nodes (nlohmann's `contains` / auto-vivification emulated)
+- [ ] Not ported: litert_logit_mask_runner (accelerator graphs; the host path applies masks like upstream on CPU),
+      constraint_provider_factory_noop_test / llg_constraint_provider_noop (builds without llguidance), the mock-engine
+      cases of conversation_test.cc (SendMessageWithConstraint / ToolChoice: covered by the engine goldens)
+- [x] Also ported (`DecodingConstraintUnitTests.cs`): suppress_tokens_{config,constraint}_test,
+      no_repeat_ngram_{config,constraint}_test (without the hash-collision cases: the port keys prefixes by their
+      tokens), repetition_penalty_{config,constraint}_test (float logits; the masks have no tflite::half path); a
+      randomized check of the optimized BitmapLogitMask.Apply against the per-bit reference
+- [ ] Unit tests of the earlier constraints not ported yet: logit_mask_test, composite_constraint_test,
+      constrained_decoder_test (covered by the 72 decoding engine goldens and the 103 constrained decoding goldens)
+- [ ] Perf: avoid the per-token llg clone (a state pool or in-place commit when the old state is dropped)

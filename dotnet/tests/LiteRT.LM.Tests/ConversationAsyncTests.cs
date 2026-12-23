@@ -106,6 +106,16 @@ public sealed class ConversationAsyncTests
     }
 
     [Fact]
+    public async Task StoppingAStreamAtTheEndOfTurnKeepsTheTurn()
+    {
+        using var engine = CreateEngine();
+        var c = Create(engine);
+        await foreach (var m in c.SendMessageStreamAsync(User("Hello"), Args()))
+            if (EndOfTurn.IsEndOfTurnMessage(m)) break;
+        Assert.Equal(2, c.History.Count);
+    }
+
+    [Fact]
     public async Task CancellingQueuedWorkFailsItBeforeItStarts()
     {
         using var engine = CreateEngine();

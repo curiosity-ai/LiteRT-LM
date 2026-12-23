@@ -5,12 +5,12 @@
 // Port notes:
 // - The engine runs one session at a time on the calling thread, so SendMessageAsync's prefill / decode tasks run
 //   synchronously: SendMessage returns when the turn is done and SendMessageStream calls back on the calling thread.
-// - Not ported yet: constrained decoding and constraint providers, repetition penalty / no-repeat n-gram / suppress
-//   tokens per message, positive thinking budgets, tool choice, benchmark info, cloning, task groups and cancellation,
-//   multimodal inputs and the fallback for templates that fail with Unimplemented (only the noop template does).
+// - Not ported yet: benchmark info and the fallback for templates that fail with Unimplemented (only the noop template
+//   does).
 using System.Text.Json.Nodes;
 using Litert.Lm.Proto;
 using LiteRT.LM.Components;
+using LiteRT.LM.Components.ConstrainedDecoding;
 using LiteRT.LM.Engine;
 
 namespace LiteRT.LM.Conversation;
@@ -34,6 +34,14 @@ public sealed class OptionalArgs
     public Components.ConstrainedDecoding.RepetitionPenaltyConfig? RepetitionPenaltyConfig { get; set; }
     public Components.ConstrainedDecoding.NoRepeatNgramConfig? NoRepeatNgramConfig { get; set; }
     public Components.ConstrainedDecoding.SuppressTokensConfig? SuppressTokensConfig { get; set; }
+    /// <summary>The constraint to be used for constrained decoding (e.g. a regex or JSON schema for the conversation's
+    /// constraint provider, see <see cref="ConversationConfig.ConstraintProviderConfig"/>).</summary>
+    public ConstraintArg? DecodingConstraint { get; set; }
+    /// <summary>Whether the model may, must, or must not call the tools for this message, and which of them it may call.
+    /// It only applies to this message, and only when constrained decoding is enabled and the preface has tools.
+    /// Without it, the model's default tool call constraint is used. <see cref="DecodingConstraint"/> takes precedence
+    /// over it.</summary>
+    public ToolChoice? ToolChoice { get; set; }
 }
 
 /// <summary>Configuration of a conversation (ConversationConfig). Set the properties, then call <see cref="Build"/>.</summary>
@@ -52,6 +60,12 @@ public sealed class ConversationConfig
     public bool StreamToolCalls { get; set; }
     public string StreamToolCallsChannelName { get; set; } = "tool_call";
     public bool? EnableRewinding { get; set; }
+    /// <summary>Whether to enable constrained decoding: the model data processor's tool call constraints (LLGuidance)
+    /// for the tools in the preface.</summary>
+    public bool EnableConstrainedDecoding { get; set; }
+    /// <summary>The constraint provider for <see cref="OptionalArgs.DecodingConstraint"/> (LlGuidanceConfig or
+    /// ExternalConstraintConfig); null: decoding constraints are ignored.</summary>
+    public ConstraintProviderConfig? ConstraintProviderConfig { get; set; }
 
     // Resolved by Build.
     internal SessionConfig ResolvedSessionConfig { get; private set; } = SessionConfig.CreateDefault();
@@ -143,11 +157,19 @@ public sealed class Conversation
     private int? _checkpointMessageIndex;
     private bool _checkpointAfterUserPrefill;
 
-    private Conversation(Engine.Engine engine, Session session, ModelDataProcessor processor, ConversationConfig config)
+    private readonly IConstraintProvider? _constraintProvider;
+    /// <summary>The default tool call constraint (from the preface's tools) or the last decoding constraint.</summary>
+    private IConstraint? _constraint;
+    /// <summary>The tool choice constraint of the current message.</summary>
+    private IConstraint? _toolChoiceConstraint;
+
+    private Conversation(Engine.Engine engine, Session session, ModelDataProcessor processor, ConversationConfig config,
+        IConstraintProvider? constraintProvider = null)
     {
         _engine = engine;
         _session = session;
         _processor = processor;
+        _constraintProvider = constraintProvider;
         _preface = config.ResolvedPreface;
         _promptTemplate = config.ResolvedPromptTemplate;
         _config = config;
@@ -168,9 +190,13 @@ public sealed class Conversation
         if (!config.Built) config.Build(engine);
         PromptUtils.ValidatePreface(config.ResolvedPreface);
         var session = engine.CreateSession(config.ResolvedSessionConfig);
-        var processor = ModelDataProcessorFactory.CreateModelDataProcessor(config.ResolvedProcessorConfig, config.ResolvedPreface);
+        var processor = ModelDataProcessorFactory.CreateModelDataProcessor(config.ResolvedProcessorConfig, config.ResolvedPreface, engine.Tokenizer,
+            session.Config.StopTokenIds, config.EnableConstrainedDecoding);
         processor.ReturnErrorOnParseFailure = config.ReturnErrorOnParseFailure;
-        var conversation = new Conversation(engine, session, processor, config);
+        IConstraintProvider? constraintProvider = config.ConstraintProviderConfig is { } cpc
+            ? ConstraintProviderFactory.CreateConstraintProvider(cpc, engine.Tokenizer, session.Config.StopTokenIds)
+            : null;
+        var conversation = new Conversation(engine, session, processor, config, constraintProvider);
         if (config.PrefillPrefaceOnInit && !IsEmptyPreface(config.ResolvedPreface))
         {
             string text;
@@ -198,7 +224,8 @@ public sealed class Conversation
     public Conversation Clone()
     {
         var session = _session.Clone();
-        var processor = ModelDataProcessorFactory.CreateModelDataProcessor(_config.ResolvedProcessorConfig, _config.ResolvedPreface);
+        var processor = ModelDataProcessorFactory.CreateModelDataProcessor(_config.ResolvedProcessorConfig, _config.ResolvedPreface, _engine.Tokenizer,
+            session.Config.StopTokenIds, _config.EnableConstrainedDecoding);
         processor.ReturnErrorOnParseFailure = _config.ReturnErrorOnParseFailure;
         try
         {
@@ -207,7 +234,10 @@ public sealed class Conversation
         catch (LiteRtLmException e) when (e.Code == StatusCode.Unimplemented)
         {
         }
-        var clone = new Conversation(_engine, session, processor, _config) { _isAppendingMessage = _isAppendingMessage };
+        IConstraintProvider? constraintProvider = _config.ConstraintProviderConfig is { } cpc
+            ? ConstraintProviderFactory.CreateConstraintProvider(cpc, _engine.Tokenizer, session.Config.StopTokenIds)
+            : null;
+        var clone = new Conversation(_engine, session, processor, _config, constraintProvider) { _isAppendingMessage = _isAppendingMessage };
         foreach (var m in _history) clone._history.Add((JsonObject)m.DeepClone());
         return clone;
     }
@@ -359,16 +389,29 @@ public sealed class Conversation
         bool finished = false;
         try
         {
-            await foreach (var m in channel.Reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false)) yield return m;
+            await foreach (var m in channel.Reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
+            {
+                // A consumer that stops at the end-of-turn message has seen the whole turn: let it finish.
+                if (EndOfTurn.IsEndOfTurnMessage(m)) finished = true;
+                yield return m;
+            }
             finished = true;
         }
         finally
         {
-            if (!finished && !run.IsCompleted)
+            if (!run.IsCompleted)
             {
-                // The consumer stopped reading early: cancel the turn so the engine thread is not left waiting.
-                try { linked.Cancel(); } catch (ObjectDisposedException) { }
-                try { await run.ConfigureAwait(false); } catch (LiteRtLmException) { }
+                if (finished)
+                {
+                    // Stopped at the end-of-turn message: wait for the turn to be committed to the history.
+                    try { await run.ConfigureAwait(false); } catch (LiteRtLmException) { }
+                }
+                else
+                {
+                    // The consumer stopped reading early: cancel the turn so the engine thread is not left waiting.
+                    try { linked.Cancel(); } catch (ObjectDisposedException) { }
+                    try { await run.ConfigureAwait(false); } catch (LiteRtLmException) { }
+                }
             }
         }
         await run.ConfigureAwait(false);
@@ -499,6 +542,7 @@ public sealed class Conversation
 
         int? maxOutputTokens = args.MaxOutputTokens;
         var thinking = ResolveThinkingConfig(args);
+        var decodeConfig = CreateDecodeConfig(args, maxOutputTokens, thinking, openChannelName);
 
         void CompleteMessage(JsonObject complete)
         {
@@ -542,7 +586,26 @@ public sealed class Conversation
                 _checkpointAfterUserPrefill = true;
             }
         }
-        // CreateDecodeConfig.
+        Responses final;
+        try
+        {
+            final = _session.RunDecode(decodeConfig, internalCallback.OnResponses, cancellation);
+        }
+        catch (LiteRtLmException e) when (e.Code == StatusCode.Cancelled)
+        {
+            // The internal callback's cancel callback: a cancelled turn is not part of the conversation.
+            RemoveTurnFromHistory();
+            throw;
+        }
+        internalCallback.OnResponses(new Responses(final.TaskState));
+    }
+
+    /// <summary>CreateDecodeConfig: the decoding constraints of the message, the thinking budget (or, for a channel the
+    /// prompt already opened while thinking is off, an unlimited budget that holds the constraint back until the model
+    /// closes the channel), and the decoding constraint: the message's, else the tool choice constraint of the message,
+    /// else the default tool call constraint of the preface's tools.</summary>
+    private DecodeConfig CreateDecodeConfig(OptionalArgs args, int? maxOutputTokens, ThinkingConfig? thinking, string? openChannelName)
+    {
         var decodeConfig = new DecodeConfig
         {
             MaxOutputTokens = maxOutputTokens,
@@ -566,22 +629,56 @@ public sealed class Conversation
         }
         else
         {
-            // Port note: upstream holds a decoding constraint back while a prompt-opened channel is open; decoding
-            // constraints (LLGuidance) are not ported, so that branch is not either.
-            decodeConfig.ThinkingTokenBudget = 0;
+            // If the prompt already opened a channel (e.g. Gemma 4's thought channel after a tool response when only the
+            // extra context enables thinking), hold the constraint back until the model closes it, as for thinking. The
+            // tool call constraints only accept channels that the model opens itself.
+            Channel? openChannel = null;
+            if (openChannelName is not null && (args.DecodingConstraint is not null || _config.EnableConstrainedDecoding))
+                openChannel = Channels.FirstOrDefault(c => c.ChannelName == openChannelName);
+            if (openChannel is not null)
+            {
+                decodeConfig.ThinkingTokenBudget = -1; // Unlimited.
+                decodeConfig.ThinkingStartTokenIds = [];
+                decodeConfig.ThinkingEndTokenIds = _engine.Tokenizer.TextToTokenIds(openChannel.End);
+                string emptyBodyEnd = ChannelUtil.GetEmptyBodyChannelEnd(openChannel);
+                if (emptyBodyEnd.Length > 0) decodeConfig.ThinkingEmptyBodyEndTokenIds = _engine.Tokenizer.TextToTokenIds(emptyBodyEnd);
+            }
+            else decodeConfig.ThinkingTokenBudget = 0;
         }
-        Responses final;
-        try
+        if (args.DecodingConstraint is not null && _constraintProvider is not null)
         {
-            final = _session.RunDecode(decodeConfig, internalCallback.OnResponses, cancellation);
+            _constraint = _constraintProvider.CreateConstraint(args.DecodingConstraint);
         }
-        catch (LiteRtLmException e) when (e.Code == StatusCode.Cancelled)
+        else if (_config.EnableConstrainedDecoding)
         {
-            // The internal callback's cancel callback: a cancelled turn is not part of the conversation.
-            RemoveTurnFromHistory();
-            throw;
+            // A constraint from the tools defined in the preface, if any.
+            var tools = _preface.Tools;
+            if (tools is not null && args.ToolChoice is not null)
+            {
+                // The tool choice only applies to this message, so its constraint doesn't replace the default one.
+                try
+                {
+                    _toolChoiceConstraint = _processor.CreateConstraint(tools, args.ToolChoice);
+                    decodeConfig.Constraint = _toolChoiceConstraint;
+                    return decodeConfig;
+                }
+                catch (LiteRtLmException e) when (e.Code == StatusCode.Unimplemented)
+                {
+                }
+            }
+            else if (tools is not null && _constraint is null)
+            {
+                try
+                {
+                    _constraint = _processor.CreateConstraint(tools);
+                }
+                catch (LiteRtLmException e) when (e.Code == StatusCode.Unimplemented)
+                {
+                }
+            }
         }
-        internalCallback.OnResponses(new Responses(final.TaskState));
+        decodeConfig.Constraint = _constraint;
+        return decodeConfig;
     }
 
     /// <summary>The session's prefill; a prefill that follows a decode that filled the context is not run and reports

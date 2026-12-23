@@ -72,6 +72,26 @@ public abstract class ModelDataProcessor
     /// <summary>FormatTools: the tools as the chat template sees them.</summary>
     public virtual JsonNode? FormatTools(JsonNode? tools) => tools?.DeepClone();
 
+    /// <summary>CreateConstraint: the tool call constraint for <paramref name="tools"/> and the tool choice (null: the
+    /// model's default tool call mode); null when the processor has no constraint provider. Processors without tool
+    /// call constraints throw Unimplemented.</summary>
+    public virtual Components.ConstrainedDecoding.IConstraint? CreateConstraint(JsonNode? tools, Components.ConstrainedDecoding.ToolChoice? toolChoice) =>
+        CreateConstraint(tools);
+
+    /// <summary>CreateConstraint without a tool choice.</summary>
+    public virtual Components.ConstrainedDecoding.IConstraint? CreateConstraint(JsonNode? tools) =>
+        throw LiteRtLmException.Unimplemented("CreateConstraint is not implemented.");
+
+    /// <summary>The functions of a tools array: each tool's "function" if it has one, else the tool itself.</summary>
+    internal static JsonArray ToolFunctions(JsonNode? tools)
+    {
+        if (tools is not JsonArray array) throw LiteRtLmException.InvalidArgument("Tools must be an array.");
+        var functions = new JsonArray();
+        foreach (var tool in array)
+            functions.Add(tool is JsonObject o && o.ContainsKey("function") ? o["function"]?.DeepClone() : tool?.DeepClone());
+        return functions;
+    }
+
     public virtual string CodeFenceStart => "";
     public virtual string CodeFenceEnd => "";
     public virtual string TextContentStart => "";
@@ -484,13 +504,16 @@ public static class ModelDataProcessorFactory
                 $"Visual token budget ({budget}) cannot be larger than the engine's max vision tokens per image ({maxVisionTokensPerImage}).");
     }
 
-    /// <summary>CreateModelDataProcessor.</summary>
-    public static ModelDataProcessor CreateModelDataProcessor(DataProcessorConfig config, JsonPreface? preface) => config switch
+    /// <summary>CreateModelDataProcessor. With <paramref name="enableConstrainedDecoding"/>, the Gemma 3, Gemma 4 and
+    /// FunctionGemma processors create their LLGuidance tool call constraint provider from the tokenizer and the
+    /// session's stop tokens.</summary>
+    public static ModelDataProcessor CreateModelDataProcessor(DataProcessorConfig config, JsonPreface? preface, Tokenizer.Tokenizer? tokenizer = null,
+        IReadOnlyList<int[]>? stopTokenIds = null, bool enableConstrainedDecoding = false) => config switch
     {
         GenericDataProcessorConfig g => GenericDataProcessor.Create(g, preface),
-        Gemma3DataProcessorConfig g3 => new Gemma3DataProcessor(g3, preface),
-        Gemma4DataProcessorConfig g4 => new Gemma4DataProcessor(g4, preface),
-        FunctionGemmaDataProcessorConfig fg => new FunctionGemmaDataProcessor(fg, preface),
+        Gemma3DataProcessorConfig g3 => Gemma3DataProcessor.Create(g3, preface, tokenizer, stopTokenIds ?? [], enableConstrainedDecoding),
+        Gemma4DataProcessorConfig g4 => Gemma4DataProcessor.Create(g4, preface, tokenizer, stopTokenIds ?? [], enableConstrainedDecoding),
+        FunctionGemmaDataProcessorConfig fg => FunctionGemmaDataProcessor.Create(fg, preface, tokenizer, stopTokenIds ?? [], enableConstrainedDecoding),
         Qwen3DataProcessorConfig q3 => new Qwen3DataProcessor(q3, preface),
         Qwen4DataProcessorConfig q4 => Qwen4DataProcessor.Create(q4, preface),
         Lfm2DataProcessorConfig l => new Lfm2DataProcessor(l, preface),

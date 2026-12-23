@@ -18,4 +18,7 @@ public sealed class DecodeConfig
     /// <summary>The caller's draft tokens, verified by the first decode step (SetDraftTokenIds): the step emits the
     /// accepted prefix and the token after it, like the decode steps it replaces would have.</summary>
     public IReadOnlyList<int> DraftTokenIds { get; set; } = [];
+    /// <summary>The optional constraint used to guide the generation (SetConstraint), e.g. an LLGuidance grammar. With
+    /// thinking enabled it applies after the thinking phase.</summary>
+    public IConstraint? Constraint { get; set; }
 }

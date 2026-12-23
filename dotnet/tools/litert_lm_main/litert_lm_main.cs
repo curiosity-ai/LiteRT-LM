@@ -65,7 +65,10 @@ try
             break;
         }
         if (double.IsNaN(firstChunk)) firstChunk = Stopwatch.GetElapsedTime(start).TotalSeconds;
-        foreach (var c in (JsonArray)m["content"]!) Console.Write((string?)c!["text"]);
+        // Port note: upstream iterates (*message)["content"] with nlohmann::json, where a missing key is an empty
+        // null, so chunks without content (e.g. a thinking channel) print nothing.
+        if (m["content"] is JsonArray content)
+            foreach (var c in content) Console.Write((string?)c!["text"]);
         Console.Out.Flush();
     }
     double total = Stopwatch.GetElapsedTime(start).TotalSeconds;

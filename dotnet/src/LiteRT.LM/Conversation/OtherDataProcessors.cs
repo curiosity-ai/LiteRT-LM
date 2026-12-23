@@ -3,7 +3,7 @@
 // model_data_processor_factory_common.cc) (Qwen 4: Qwen4DataProcessor.cs). LFM2 prompts carry images (patchified with
 // fixed target dimensions and the configured normalization, without patch positions).
 //
-// Port note: the LLGuidance tool-call constraints are not ported.
+// FunctionGemma's LLGuidance tool call constraints (CreateConstraint) are ported; the other processors have none.
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Litert.Lm.Proto;
@@ -25,11 +25,62 @@ public sealed class FunctionGemmaDataProcessorConfig : DataProcessorConfig
     public bool EscapeFenceStrings { get; set; } = true;
     public string ToolCodeRegex { get; set; } = "";
     public bool UseTemplateForFcFormat { get; set; }
+
+    /// <summary>The constraint mode when constrained decoding is enabled (ConstraintMode).</summary>
+    public enum ConstraintModeType
+    {
+        Unspecified,
+        /// <summary>Both function call and text output are allowed.</summary>
+        TextAndOr,
+        /// <summary>Only function call is allowed.</summary>
+        FunctionCallOnly,
+    }
+
+    /// <summary>The constraint mode when constrained decoding is enabled. Default is TextAndOr.</summary>
+    public ConstraintModeType ConstraintMode { get; set; } = ConstraintModeType.TextAndOr;
 }
 
 /// <summary>FunctionGemmaDataProcessor: FC-formatted tool declarations, calls and responses.</summary>
-public sealed class FunctionGemmaDataProcessor(FunctionGemmaDataProcessorConfig config, JsonPreface? preface) : ModelDataProcessor
+public sealed class FunctionGemmaDataProcessor(FunctionGemmaDataProcessorConfig config, JsonPreface? preface,
+    Components.ConstrainedDecoding.IConstraintProvider? constraintProvider = null) : ModelDataProcessor
 {
+    /// <summary>Create: with constrained decoding, the LLGuidance tool call constraint provider (the code fences,
+    /// quotes and the function response start are special tokens).</summary>
+    public static FunctionGemmaDataProcessor Create(FunctionGemmaDataProcessorConfig config, JsonPreface? preface, Tokenizer.Tokenizer? tokenizer,
+        IReadOnlyList<int[]> stopTokenIds, bool enableConstrainedDecoding)
+    {
+        Components.ConstrainedDecoding.IConstraintProvider? provider = null;
+        if (enableConstrainedDecoding)
+            provider = Components.ConstrainedDecoding.LlgConstraintProvider.CreateLlgToolCallConstraintProvider(tokenizer, stopTokenIds, "<eos>",
+                [config.CodeFenceStart, config.CodeFenceEnd, config.OpenQuote, config.CloseQuote, config.FunctionResponseStart]);
+        return new FunctionGemmaDataProcessor(config, preface, provider);
+    }
+
+    /// <summary>CreateConstraint: the FC tool call grammar of the tools.</summary>
+    public override Components.ConstrainedDecoding.IConstraint? CreateConstraint(JsonNode? tools, Components.ConstrainedDecoding.ToolChoice? toolChoice)
+    {
+        if (constraintProvider is null) return null;
+        var functions = ToolFunctions(tools);
+        var options = new Components.ConstrainedDecoding.LlgConstraintsOptions
+        {
+            FuncallFormat = Components.ConstrainedDecoding.FuncallFormat.Fc,
+            CodeFenceStart = config.CodeFenceStart,
+            CodeFenceEnd = config.CodeFenceEnd,
+            OpenQuote = config.OpenQuote,
+            CloseQuote = config.CloseQuote,
+            FunctionResponseStart = config.FunctionResponseStart,
+            ConstraintMode = config.ConstraintMode == FunctionGemmaDataProcessorConfig.ConstraintModeType.FunctionCallOnly
+                ? Components.ConstrainedDecoding.LlgConstraintMode.FunctionCallsOnly
+                : Components.ConstrainedDecoding.LlgConstraintMode.TextAndOrFunctionCalls,
+        };
+        if (toolChoice is not null) Components.ConstrainedDecoding.LlguidanceSchemaUtils.ApplyToolChoiceToOptions(toolChoice, options);
+        string larkGrammar = Components.ConstrainedDecoding.LlgFcToolCalls.CreateLarkGrammarForFcToolCalls(functions, options);
+        return constraintProvider.CreateConstraint(
+            new Components.ConstrainedDecoding.LlGuidanceConstraintArg(Components.ConstrainedDecoding.LlgConstraintType.Lark, larkGrammar));
+    }
+
+    public override Components.ConstrainedDecoding.IConstraint? CreateConstraint(JsonNode? tools) => CreateConstraint(tools, null);
+
     public override string CodeFenceStart => config.CodeFenceStart;
     public override string CodeFenceEnd => config.CodeFenceEnd;
 
@@ -107,6 +158,10 @@ public sealed class FunctionGemmaDataProcessor(FunctionGemmaDataProcessorConfig 
         if (f.OpenQuote.Length > 0) c.OpenQuote = f.OpenQuote;
         if (f.CloseQuote.Length > 0) c.CloseQuote = f.CloseQuote;
         if (f.FunctionResponseStart.Length > 0) c.FunctionResponseStart = f.FunctionResponseStart;
+        if (f.ConstraintMode != ConstraintMode.Unspecified)
+            c.ConstraintMode = f.ConstraintMode == ConstraintMode.FunctionCallOnly
+                ? FunctionGemmaDataProcessorConfig.ConstraintModeType.FunctionCallOnly
+                : FunctionGemmaDataProcessorConfig.ConstraintModeType.TextAndOr;
         return c;
     }
 }
