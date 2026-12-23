@@ -133,8 +133,14 @@ public sealed class Lexer
         trie.AddBias(ref pre, toks, []);
     }
 
-    public StateID TransitionStartState(StateID s, byte? firstByte, CancellationHandle? cancellation) =>
-        firstByte is { } b ? Dfa.TransitionWithCancellation(s, b, cancellation) : s;
+    public StateID TransitionStartState(StateID s, byte? firstByte, CancellationHandle? cancellation)
+    {
+        if (firstByte is not { } b) return s;
+        if (CancellationCheckpoints.Enabled) CancellationCheckpoints.InStartTransition = true;
+        var state = Dfa.TransitionWithCancellation(s, b, cancellation);
+        if (CancellationCheckpoints.Enabled) CancellationCheckpoints.InStartTransition = false;
+        return state;
+    }
 
     public StateID ADeadState() => StateID.DEAD;
 

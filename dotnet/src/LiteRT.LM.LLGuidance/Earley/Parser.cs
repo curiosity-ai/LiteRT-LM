@@ -1148,6 +1148,7 @@ public sealed class ParserState
             }
 
             var (ok2, bt2) = TryPushByteDefinitive(b);
+            if (CancellationCheckpoints.Enabled) CancellationCheckpoints.Checkpoint("forced");
             if (bt2 != 0) throw new InvalidOperationException("assertion failed: bt == 0");
             if (!ok2) break; // shouldn't happen?
         }
@@ -1409,6 +1410,7 @@ public sealed class ParserState
         {
             if (IsCancelled()) return false;
             Scratch.JustAddIdx(Scratch.Items[i], i);
+            if (CancellationCheckpoints.Enabled) CancellationCheckpoints.Checkpoint("skip");
         }
 
         var (grammarId, maxTokenPtr) = MaybePopGrammarStack(lexeme.Idx);
@@ -1563,6 +1565,7 @@ public sealed class ParserState
                         if (IsCancelled()) return;
                         var item2 = scratch.Items[i];
                         if (grammar.SymIdxDot(item2.RhsPtr) == lhs) scratch.AddUnique(item2.AdvanceDot(), i);
+                        if (CancellationCheckpoints.Enabled) CancellationCheckpoints.Checkpoint("agenda");
                     }
                 }
             }
@@ -1611,6 +1614,7 @@ public sealed class ParserState
                         {
                             if (IsCancelled()) return;
                             scratch.AddUnique(new Item(rules[ri], currIdx), itemIdx);
+                            if (CancellationCheckpoints.Enabled) CancellationCheckpoints.Checkpoint("agenda");
                         }
                     }
                 }
@@ -1924,6 +1928,7 @@ public sealed class ParserState
             {
                 var b = hiddenBytes[idx];
                 var result = Lexer().Advance(lexerState, b, traceHere, Cancellation);
+                if (CancellationCheckpoints.Enabled) CancellationCheckpoints.Checkpoint("hidden");
                 if (IsCancelled())
                 {
                     _lexerStack.Truncate(restoreFrom);
@@ -1947,6 +1952,7 @@ public sealed class ParserState
 
                         // save current state, we'll need to pop it later
                         _lexerStack.Push(new LexerState { RowIdx = noHidden.RowIdx, LexerStateId = lexerState });
+                        if (CancellationCheckpoints.Enabled) CancellationCheckpoints.Checkpoint("hidden_recursive");
                         var r = AdvanceParser(secondLexeme);
                         if (r)
                         {
@@ -2126,7 +2132,9 @@ public struct ParserRecognizer : IRecognizer
         var state = State;
         var curr = state.CurrLexerState();
         var res = state.Lexer().Advance(curr.LexerStateId, b, false, state.Cancellation);
-        return state.AdvanceLexerOrParser(res, curr);
+        var r = state.AdvanceLexerOrParser(res, curr);
+        if (CancellationCheckpoints.Enabled) CancellationCheckpoints.Checkpoint("trie");
+        return r;
     }
 
     public readonly void SaveStats(int nodesWalked) => State.Stats.TrieNodesWalked += nodesWalked;

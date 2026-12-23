@@ -609,6 +609,7 @@ public sealed class RegexVec
             }
             if (cancellation is { IsCancelled: true }) return StateID.DEAD;
             if (!nonEmpty) d = ExprRef.NO_MATCH;
+            if (CancellationCheckpoints.Enabled) CancellationCheckpoints.Checkpoint("lexer");
             if (d != ExprRef.NO_MATCH) PushRx(vecDesc, lidx, d);
         }
 

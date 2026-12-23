@@ -588,7 +588,10 @@ Stage 2 — llguidance 1.9.1 itself (done):
       `tools/golden/make_llguidance_crate_test_data.py`). Port note: test_raw_parser's Llama-3.1 factory runs over the
       Phi-3.5 env (no assertion depends on Llama's ids). Added for them: `Matcher.TestTriggerLexerError`
       (test_trigger_lexer_error)
-- [ ] Not ported: cancellation.rs tests
+- [x] cancellation.rs tests (`LlgCrateCancellationTests`, all 21): the crate's test-only checkpoints (trie, forced,
+      agenda, skip, lexer / start_transition, hidden, hidden_recursive, slice, publication) are in the port behind
+      `CancellationCheckpoints` (on only while a test has hooks installed); interrupted operations run on worker
+      threads like the Rust tests
 - [ ] Perf: per-node cost of the trie walk with the Earley recognizer (~18 ns/node in string lexemes) and
       derivative computation on cold lexer states are the remaining gaps to upstream
 

@@ -89,14 +89,17 @@ internal sealed class TokenizerSlice
         // set to at least 500
         const ulong budget = 1000;
         var lexerState = rec.LexerState();
+        bool res;
         try
         {
-            return rec.CheckSubsume(lexerState, Idx, budget);
+            res = rec.CheckSubsume(lexerState, Idx, budget);
         }
         catch (LLGuidanceException)
         {
-            return false;
+            res = false;
         }
+        if (CancellationCheckpoints.Enabled) CancellationCheckpoints.Checkpoint("slice");
+        return res;
     }
 
     public void TrieApply(ref ParserRecognizer rec, SimpleVob trg)

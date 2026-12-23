@@ -90,6 +90,7 @@ public sealed class Matcher
                 {
                     err = e;
                 }
+                if (CancellationCheckpoints.Enabled) CancellationCheckpoints.Checkpoint("publication");
                 if (_cancellation is { IsCancelled: true } || err is CancelledException)
                 {
                     _state = State.Cancelled;
