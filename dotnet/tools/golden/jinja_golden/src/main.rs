@@ -497,7 +497,37 @@ fn edit_template(s: &str) -> String {
 }
 
 #[derive(Deserialize)]
-struct Case { source: String, inputs: Value, #[serde(default)] raw: bool }
+struct Case {
+    source: String,
+    inputs: Value,
+    #[serde(default)]
+    raw: bool,
+    // Engine cases (minijinja's own test inputs): the main template's name (default "template") and further templates
+    // added to the environment under their names, rendered with upstream's environment (create_env).
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    templates: Option<serde_json::Map<String, Value>>,
+}
+
+fn render_engine_case(c: &Case) -> Value {
+    let name = c.name.clone().unwrap_or_else(|| "template".to_string());
+    let result = (|| -> Result<String, minijinja::Error> {
+        let mut env = create_env()?;
+        if let Some(t) = &c.templates {
+            for (k, v) in t {
+                env.add_template_owned(k.clone(), v.as_str().unwrap().to_string())?;
+            }
+        }
+        env.add_template_owned(name.clone(), c.source.clone())?;
+        let tmpl = env.get_template(&name)?;
+        tmpl.render(Serde(c.inputs.clone()))
+    })();
+    match result {
+        Ok(s) => json!({"ok": true, "content": s, "error": ""}),
+        Err(e) => json!({"ok": false, "content": "", "error": e.to_string()}),
+    }
+}
 
 fn main() {
     let mut input = String::new();
@@ -505,6 +535,10 @@ fn main() {
     let cases: Vec<Case> = serde_json::from_str(&input).unwrap();
     let mut results = Vec::new();
     for c in cases {
+        if c.name.is_some() || c.templates.is_some() {
+            results.push(render_engine_case(&c));
+            continue;
+        }
         let source = if c.raw { c.source.clone() } else { edit_template(&c.source) };
         let t = new_minijinja_template(source.clone());
         let r = t.apply(c.inputs.to_string());

@@ -1,0 +1,2599 @@
+{
+ "source": "https://github.com/mitsuhiko/minijinja/archive/refs/tags/3.1.0.tar.gz",
+ "skipped": [
+  "calls-and-literals.txt",
+  "err_bad_args_unpack.txt",
+  "err_bad_kwargs_unpack.txt",
+  "err_repeat_true_iterator.txt",
+  "err_strict_undefined_for.txt",
+  "err_strict_undefined_for_filter.txt",
+  "err_strict_undefined_format.txt",
+  "err_strict_undefined_if.txt",
+  "err_strict_undefined_int_default.txt",
+  "err_strict_undefined_last.txt",
+  "err_strict_undefined_print.txt",
+  "loop_break_one_shot_iter.txt",
+  "loop_break_one_shot_iter_peek.txt",
+  "lstrip_blocks_unicode.txt",
+  "strict_undefined_format.txt",
+  "strict_undefined_silent_sequence_filters.txt"
+ ],
+ "cases": [
+  {
+   "name": "adding.txt",
+   "source": "Strings:\n{{ 'to' + name + 'you' }}!\n{{ 'to' + 'you' }}!\n\nSequences:\n{{ [1] + [2] }}\n{{ [1, 2, 3][:2] + [4, 5] }}\n\nAdding:\n{{ 1 + 2 }}\n\nMinus:\n{{ 2 - 1 }}\n\nDivide:\n{{ 100 / 2 }}",
+   "inputs": {
+    "name": "World"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "Strings:\ntoWorldyou!\ntoyou!\n\nSequences:\n[1, 2]\n[1, 2, 4, 5]\n\nAdding:\n3\n\nMinus:\n1\n\nDivide:\n50.0",
+   "error": ""
+  },
+  {
+   "name": "autoescape.html",
+   "source": "{{ unsafe }}\n{% autoescape true %}{{ unsafe }}{% endautoescape %}\n{% autoescape false %}{{ unsafe }}{% endautoescape %}\n{% autoescape \"html\" %}{{ unsafe }}{% endautoescape %}\n{% autoescape \"none\" %}{{ unsafe }}{% endautoescape %}\n",
+   "inputs": {
+    "unsafe": "<foo>"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "&lt;foo&gt;\n&lt;foo&gt;<foo>&lt;foo&gt;<foo>",
+   "error": ""
+  },
+  {
+   "name": "autoescape.txt",
+   "source": "{{ unsafe }}\n{% autoescape true %}{{ unsafe }}{% endautoescape %}\n{% autoescape false %}{{ unsafe }}{% endautoescape %}\n{% autoescape \"html\" %}{{ unsafe }}{% endautoescape %}\n{% autoescape \"none\" %}{{ unsafe }}{% endautoescape %}\n",
+   "inputs": {
+    "unsafe": "<foo>"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "<foo>\n&lt;foo&gt;<foo>&lt;foo&gt;<foo>",
+   "error": ""
+  },
+  {
+   "name": "block.txt",
+   "source": "<title>{% block title %}{% endblock %}</title>\n{% block body %}{{ var }}{% endblock body %}\n",
+   "inputs": {
+    "var": "foo"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "<title></title>\nfoo",
+   "error": ""
+  },
+  {
+   "name": "block_scope.txt",
+   "source": "{{ var }}\n{% block test %}{% set var = \"bar\" %}{{ var }}{% endblock %}\n{{ var }}\n",
+   "inputs": {
+    "var": "foo"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "foo\nbarfoo\n",
+   "error": ""
+  },
+  {
+   "name": "block_scope_extends.txt",
+   "source": "{% extends template %}\n{% block item_block %}[{{ item }}]{% endblock %}\n",
+   "inputs": {
+    "template": "var_referencing_layout.txt"
+   },
+   "templates": {
+    "var_referencing_layout.txt": "{% for item in [1, 2, 3] %}\n  {% block item_block %}{{ item }}{% endblock %}\n{% endfor %}"
+   },
+   "ok": true,
+   "content": "[1][2][3]",
+   "error": ""
+  },
+  {
+   "name": "block_scope_super.txt",
+   "source": "{% extends \"var_setting_layout.txt\" %}\n{% block test %}before: {% set var = \"from self\" %}{{ var }}\n{{ super() }}\nafter: {{ var }}{% endblock %}\n",
+   "inputs": {
+    "var": "foo"
+   },
+   "templates": {
+    "var_setting_layout.txt": "{% block test %}{% set var = \"from super\" %}inside: {{ var }}{% endblock %}"
+   },
+   "ok": true,
+   "content": "before: from self\ninside: from super\nafter: from self",
+   "error": ""
+  },
+  {
+   "name": "block_super.html",
+   "source": "{% extends \"super_with_html.html\" %}\n{% block body %}\n  <p>New Content</p>\n  {{ super() }}\n  {{ super()|upper }}\n{% endblock %}\n",
+   "inputs": {
+    "var": "foo"
+   },
+   "templates": {
+    "super_with_html.html": "{% block body %}\n  <p>Default Content</p>\n{% endblock %}\n"
+   },
+   "ok": true,
+   "content": "  <p>New Content</p>\n    <p>Default Content</p>\n\n    <P>DEFAULT CONTENT</P>\n\n",
+   "error": ""
+  },
+  {
+   "name": "block_super.txt",
+   "source": "{% extends template %}\n{% block title %}[{{ super() }}]{% endblock %}\n{% block body %}{{ super()|upper }}{% endblock %}\n",
+   "inputs": {
+    "template": "simple_layout.txt"
+   },
+   "templates": {
+    "simple_layout.txt": "<title>{% block title %}default title{% endblock %}</title>\n{% block body %}default body{% endblock %}\n"
+   },
+   "ok": true,
+   "content": "<title>[default title]</title>\nDEFAULT BODY",
+   "error": ""
+  },
+  {
+   "name": "block_super_err.txt",
+   "source": "{{ super() }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: cannot super outside of block (in block_super_err.txt:1)"
+  },
+  {
+   "name": "block_super_super.txt",
+   "source": "{% extends \"simple2_layout.txt\" %}\n{% block title %}[{{ super() }}]{% endblock %}\n",
+   "inputs": {},
+   "templates": {
+    "simple2_layout.txt": "{% extends \"simple_layout.txt\" %}\n{% block title %}({{ super() }}){% endblock %}",
+    "simple_layout.txt": "<title>{% block title %}default title{% endblock %}</title>\n{% block body %}default body{% endblock %}\n"
+   },
+   "ok": true,
+   "content": "<title>[(default title)]</title>\ndefault body",
+   "error": ""
+  },
+  {
+   "name": "bool_arithmetic.txt",
+   "source": "arithmetic: {{ true + 1 }}, {{ true - 1 }}, {{ 1 - true }}, {{ true * 3 }}, {{ true * 2.5 }}, {{ true / 2 }}, {{ true // 2 }}, {{ true % 2 }}, {{ 5 // true }}, {{ false - true }}\nrepeat: {{ \"ab\" * true }}, {{ false * \"x\" }}, {{ [1] * true }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "arithmetic: 2, 0, 0, 3, 2.5, 0.5, 0, 1, 5, -1\nrepeat: ab, , [1]\n",
+   "error": ""
+  },
+  {
+   "name": "call.txt",
+   "source": "{% with f = range %}{% for x in f(upper) %}[{{ x }}]{% endfor %}{% endwith %}\n{% for k, v in dict(a=1, b=2, c=3)|dictsort %}[{{ k }}:{{ v }}]{% endfor %}\n",
+   "inputs": {
+    "upper": 10
+   },
+   "templates": {},
+   "ok": true,
+   "content": "[0][1][2][3][4][5][6][7][8][9][a:1][b:2][c:3]",
+   "error": ""
+  },
+  {
+   "name": "cmp.txt",
+   "source": "{% if two > one and two < three %}\n  test\n{% endif %}\n",
+   "inputs": {
+    "one": 1,
+    "two": 2,
+    "three": 3
+   },
+   "templates": {},
+   "ok": true,
+   "content": "  test\n",
+   "error": ""
+  },
+  {
+   "name": "coerce.txt",
+   "source": "{{ \"World\"[0] == \"W\" }}\n{{ \"W\" == \"W\" }}\n{{ 1.0 == 1 }}\n{{ 1 != 2 }}\n{{ none == none }}\n{{ none != undefined }}\n{{ undefined == undefined }}\n{{ true == true }}\n{{ 1 == true }}\n{{ 0 == false }}\n{{ 1 != 0 }}\n{{ \"a\" < \"b\" }}\n{{ \"a\"[0] < \"b\" }}\n{{ false < true }}\n{{ 0 < true }}\n{{ [0, 0] == [0, 0] }}\n{{ [\"a\"] == [\"a\"[0]] }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "True\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\n",
+   "error": ""
+  },
+  {
+   "name": "concat.txt",
+   "source": "{{ a ~ b }}\n{{ a + b }}\n{{ a[0] + a[1:] }}\n",
+   "inputs": {
+    "a": "foo",
+    "b": "bar"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "foobar\nfoobar\nfoo\n",
+   "error": ""
+  },
+  {
+   "name": "concat_safe.html",
+   "source": "{%- set s = \"<s>\"|safe -%}\n{%- macro m() %}<m>{% endmacro -%}\ntilde: {{ a ~ s }}|{{ s ~ a }}|{{ s ~ s }}|{{ a ~ a }}\nplus: {{ a + s }}|{{ s + a }}|{{ s + s }}|{{ a + a }}\nchained: {{ a ~ s ~ a }}|{{ s + a + s }}\nother types: {{ s ~ n }}|{{ n ~ s }}|{{ s ~ none }}|{{ s ~ undefined }}|{{ s ~ seq }}\nmacro: {{ m() ~ a }}|{{ a ~ m() }}\nset: {% set x = s ~ a %}{{ x }}|{{ x ~ a }}|{{ (s ~ a)|length }}\nno autoescape: {% autoescape false %}{{ a ~ s }}|{{ s + a }}|{{ (a ~ s)|escape }}|{{ (s ~ s)|escape }}{% endautoescape %}\n",
+   "inputs": {
+    "a": "<a>",
+    "n": 42,
+    "seq": [
+     "<x>"
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "tilde: &lt;a&gt;<s>|<s>&lt;a&gt;|<s><s>|&lt;a&gt;&lt;a&gt;\nplus: &lt;a&gt;<s>|<s>&lt;a&gt;|<s><s>|&lt;a&gt;&lt;a&gt;\nchained: &lt;a&gt;<s>&lt;a&gt;|<s>&lt;a&gt;<s>\nother types: <s>42|42<s>|<s>None|<s>|<s>[&#x27;&lt;x&gt;&#x27;]\nmacro: <m>&lt;a&gt;|&lt;a&gt;<m>\nset: <s>&lt;a&gt;|<s>&lt;a&gt;&lt;a&gt;|12\nno autoescape: <a><s>|<s><a>|&lt;a&gt;&lt;s&gt;|<s><s>",
+   "error": ""
+  },
+  {
+   "name": "concat_safe_no_autoescape.txt",
+   "source": "{%- set s = \"<s>\"|safe -%}\n{{ a ~ s }}|{{ s ~ a }}|{{ a + s }}|{{ s + a }}\n{{ (a ~ s)|escape }}|{{ (s + a)|escape }}|{{ (s ~ s)|escape }}|{{ (s + s)|escape }}\n",
+   "inputs": {
+    "a": "<a>"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "<a><s>|<s><a>|<a><s>|<s><a>\n&lt;a&gt;&lt;s&gt;|&lt;s&gt;&lt;a&gt;|<s><s>|<s><s>\n",
+   "error": ""
+  },
+  {
+   "name": "context_number_types.txt",
+   "source": "integer: {{ integer }} {{ integer is integer }} {{ integer is float }}\nfloat: {{ float }} {{ float is integer }} {{ float is float }}\nexponent: {{ exponent }} {{ exponent is integer }} {{ exponent is float }}\narithmetic: {{ float + 1 }}\n",
+   "inputs": {
+    "integer": 4,
+    "float": 4.0,
+    "exponent": 4.0
+   },
+   "templates": {},
+   "ok": true,
+   "content": "integer: 4 True False\nfloat: 4.0 False True\nexponent: 4.0 False True\narithmetic: 5.0\n",
+   "error": ""
+  },
+  {
+   "name": "debug.txt",
+   "source": "{% with f = range %}{% for x in f(upper) %}{{ debug() }}{% endfor %}{% endwith %}\n---\n{{ debug(none) }}\n---\n{{ debug(true, false, 42) }}\n---\n{{ debug([debug, 42]) }}\n",
+   "inputs": {
+    "upper": 1
+   },
+   "templates": {},
+   "ok": true,
+   "content": "State {\n    name: \"debug.txt\",\n    current_block: None,\n    auto_escape: None,\n    ctx: {\n        \"f\": minijinja::functions::builtins::range,\n        \"loop\": <loop 0/1>,\n        \"upper\": 1,\n        \"x\": 0,\n    },\n    env: Environment {\n        globals: {\n            \"debug\": minijinja::functions::builtins::debug,\n            \"dict\": minijinja::functions::builtins::dict,\n            \"namespace\": minijinja::functions::builtins::namespace,\n            \"raise_exception\": minijinja_template::raise_exception,\n            \"range\": minijinja::functions::builtins::range,\n            \"strftime_now\": minijinja_template::strftime_now,\n        },\n        tests: [\n            \"!=\",\n            \"<\",\n            \"<=\",\n            \"==\",\n            \">\",\n            \">=\",\n            \"boolean\",\n            \"defined\",\n            \"divisibleby\",\n            \"endingwith\",\n            \"eq\",\n            \"equalto\",\n            \"escaped\",\n            \"even\",\n            \"false\",\n            \"filter\",\n            \"float\",\n            \"ge\",\n            \"greaterthan\",\n            \"gt\",\n            \"in\",\n            \"int\",\n            \"integer\",\n            \"iterable\",\n            \"le\",\n            \"lessthan\",\n            \"lower\",\n            \"lt\",\n            \"mapping\",\n            \"ne\",\n            \"none\",\n            \"number\",\n            \"odd\",\n            \"safe\",\n            \"sameas\",\n            \"sequence\",\n            \"startingwith\",\n            \"string\",\n            \"test\",\n            \"true\",\n            \"undefined\",\n            \"upper\",\n        ],\n        filters: [\n            \"abs\",\n            \"attr\",\n            \"batch\",\n            \"bool\",\n            \"capitalize\",\n            \"chain\",\n            \"count\",\n            \"d\",\n            \"default\",\n            \"dictsort\",\n            \"e\",\n            \"escape\",\n            \"first\",\n            \"float\",\n            \"format\",\n            \"groupby\",\n            \"indent\",\n            \"int\",\n            \"items\",\n            \"join\",\n            \"last\",\n            \"length\",\n            \"lines\",\n            \"list\",\n            \"lower\",\n            \"lstrip\",\n            \"map\",\n            \"max\",\n            \"min\",\n            \"pprint\",\n            \"reject\",\n            \"rejectattr\",\n            \"replace\",\n            \"reverse\",\n            \"round\",\n            \"rstrip\",\n            \"safe\",\n            \"select\",\n            \"selectattr\",\n            \"slice\",\n            \"sort\",\n            \"split\",\n            \"string\",\n            \"sum\",\n            \"title\",\n            \"tojson\",\n            \"trim\",\n            \"unique\",\n            \"upper\",\n            \"zip\",\n        ],\n        templates: [\n            \"debug.txt\",\n        ],\n    },\n}---\nNone\n---\n[\n    True,\n    False,\n    42,\n]\n---\n[\n    minijinja::functions::builtins::debug,\n    42,\n]\n",
+   "error": ""
+  },
+  {
+   "name": "dict.txt",
+   "source": "{{ dict(d) }}\n{{ dict(x=1, y=2) }}\n{{ dict(d, c=3)}}\n{% for _ in [1] %}{{ dict(loop, extra=2)|dictsort }}{% endfor %}",
+   "inputs": {
+    "d": {
+     "a": 1,
+     "b": 2
+    }
+   },
+   "templates": {},
+   "ok": true,
+   "content": "{'a': 1, 'b': 2}\n{'x': 1, 'y': 2}\n{'a': 1, 'b': 2, 'c': 3}\n[('depth', 1), ('depth0', 0), ('extra', 2), ('first', True), ('index', 1), ('index0', 0), ('last', True), ('length', 1), ('nextitem', undefined), ('previtem', undefined), ('revindex', 1), ('revindex0', 0)]",
+   "error": ""
+  },
+  {
+   "name": "do_closure.txt",
+   "source": "{% macro other_macro() %}23{% endmacro %}\n{% macro foo() %}[{% do other_macro() %}]{% endmacro %}\nShould not show output of other_macro: {{ foo() }}",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "Should not show output of other_macro: []",
+   "error": ""
+  },
+  {
+   "name": "do_macro.txt",
+   "source": "{% macro dialog(title) %}Dialog is {{ title }}{% endmacro %}\n\nShould be empty: {% do dialog(title=\"Hello World\") %}\nShould show: {{ dialog(title=\"Hello World\") }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "\nShould be empty: Should show: Dialog is Hello World\n",
+   "error": ""
+  },
+  {
+   "name": "do_macro_calling_macro.txt",
+   "source": "{%- from \"call_macro.txt\" import call %}\n{%- macro my_macro(value) %}[{{ value }}]{% endmacro %}\nnothing should show: {% do call(my_macro, 42) %}\n",
+   "inputs": {},
+   "templates": {
+    "call_macro.txt": "{% macro call(other, arg) %}{{ other(arg) }}{% endmacro %}"
+   },
+   "ok": true,
+   "content": "nothing should show: ",
+   "error": ""
+  },
+  {
+   "name": "dotted_integer_chain.txt",
+   "source": "one-zero: {{ grid.1.0 }}\nzero-one: {{ grid.0.1 }}\nthree levels: {{ cube.1.0.1 }}\nmixed with brackets: {{ grid[1].0 }}|{{ grid.1[0] }}\nthrough attribute: {{ rows.0.cells.1 }}\nin expression: {{ grid.1.1 + grid.0.1 }}\nfloat literal: {{ 1.5 + grid.1.0 }}\n",
+   "inputs": {
+    "grid": [
+     [
+      0,
+      1
+     ],
+     [
+      2,
+      3
+     ]
+    ],
+    "cube": [
+     [
+      [
+       0,
+       1
+      ],
+      [
+       2,
+       3
+      ]
+     ],
+     [
+      [
+       4,
+       5
+      ],
+      [
+       6,
+       7
+      ]
+     ]
+    ],
+    "rows": [
+     {
+      "cells": [
+       "a",
+       "b"
+      ]
+     }
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "one-zero: 2\nzero-one: 1\nthree levels: 5\nmixed with brackets: 2|2\nthrough attribute: b\nin expression: 4\nfloat literal: 3.5\n",
+   "error": ""
+  },
+  {
+   "name": "err_bad_addition.txt",
+   "source": "{{ [1, 2] + 23 }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: tried to use + operator on unsupported types sequence and number (in err_bad_addition.txt:1)"
+  },
+  {
+   "name": "err_bad_basic_block.txt",
+   "source": "{% extends \"bad_basic_block.txt\" %}\n{% block title %}My Title{% endblock %}\n",
+   "inputs": {},
+   "templates": {
+    "bad_basic_block.txt": "<title>{% block title %}default title{% endblock %}</title>\n{% block body %}\n  {{ missing_function() }}\n{% endblock %}\n"
+   },
+   "ok": false,
+   "content": "",
+   "error": "unknown function: missing_function is unknown (in bad_basic_block.txt:3)"
+  },
+  {
+   "name": "err_bad_block.txt",
+   "source": "{% extends \"simple_layout.txt\" %}\n{% block title %}{{ missing_function() }}{% endblock %}\n",
+   "inputs": {},
+   "templates": {
+    "simple_layout.txt": "<title>{% block title %}default title{% endblock %}</title>\n{% block body %}default body{% endblock %}\n"
+   },
+   "ok": false,
+   "content": "",
+   "error": "unknown function: missing_function is unknown (in err_bad_block.txt:2)"
+  },
+  {
+   "name": "err_bad_call.txt",
+   "source": "This is {{ an_unknown_function() }}!\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "unknown function: an_unknown_function is unknown (in err_bad_call.txt:1)"
+  },
+  {
+   "name": "err_bad_call_block_call.txt",
+   "source": "{% call 42 %}...{% endcall %}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: expected call expression in call block, got constant (in err_bad_call_block_call.txt:1)"
+  },
+  {
+   "name": "err_bad_call_block_list_call.txt",
+   "source": "{% call [1, 2, 3] %}...{% endcall %}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: expected call expression in call block, got list literal (in err_bad_call_block_list_call.txt:1)"
+  },
+  {
+   "name": "err_bad_dotted_assign_forloop.txt",
+   "source": "{% for foo.baz in [] %}\n  ...\n{% endfor %}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: unexpected `.`, expected in (in err_bad_dotted_assign_forloop.txt:1)"
+  },
+  {
+   "name": "err_bad_dotted_assign_macro.txt",
+   "source": "{% macro foo(bar.baz) %}\n  ...\n{% endmacro %}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: unexpected `.`, expected `,` (in err_bad_dotted_assign_macro.txt:1)"
+  },
+  {
+   "name": "err_bad_dotted_assign_with.txt",
+   "source": "{% with foo.bar = 42 %}\n  ...\n{% endwith %}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: unexpected `.`, expected assignment operator (in err_bad_dotted_assign_with.txt:1)"
+  },
+  {
+   "name": "err_bad_fast_recurse.txt",
+   "source": "{{ loop([1, 2, 3]) }}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "unknown function: loop is unknown (in err_bad_fast_recurse.txt:1)"
+  },
+  {
+   "name": "err_bad_filter.txt",
+   "source": "{% for item in 42|slice(4) %}\n  - {{ item }}\n{% endfor %}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: number is not iterable (in err_bad_filter.txt:1)"
+  },
+  {
+   "name": "err_bad_nested_subtraction.txt",
+   "source": "{% for item in seq %}\n  {{ ((item + 4) * (3 - [])) + 4 - 2 }}\n{% endfor %}",
+   "inputs": {
+    "seq": [
+     1,
+     2,
+     3
+    ]
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: tried to use - operator on unsupported types number and sequence (in err_bad_nested_subtraction.txt:2)"
+  },
+  {
+   "name": "err_bad_range.txt",
+   "source": "{{ range(100001) }}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: range has too many elements (in err_bad_range.txt:1)"
+  },
+  {
+   "name": "err_bad_recursion.txt",
+   "source": "{% for x in [1, 2, 3] recursive %}\n  {{ loop(x) }}\n{% endfor %}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: cannot recurse because of non-iterable value (in err_bad_recursion.txt:2)"
+  },
+  {
+   "name": "err_bad_super.txt",
+   "source": "{% extends \"bad_basic_block.txt\" %}\n{% block title %}My Title{% endblock %}\n{% block body %}\n  Changed stuff goes here. {{ super() }}\n{% endblock %}\n",
+   "inputs": {},
+   "templates": {
+    "bad_basic_block.txt": "<title>{% block title %}default title{% endblock %}</title>\n{% block body %}\n  {{ missing_function() }}\n{% endblock %}\n"
+   },
+   "ok": false,
+   "content": "",
+   "error": "could not render block: error in super block (in err_bad_super.txt:4)"
+  },
+  {
+   "name": "err_bad_test.txt",
+   "source": "{% for item in seq %}\n  {% if item is reallyEven %}\n    {{ item }}\n  {% endif %}\n{% endfor %}\n",
+   "inputs": {
+    "seq": [
+     1,
+     2,
+     3
+    ]
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "unknown test: test reallyEven is unknown (in err_bad_test.txt:2)"
+  },
+  {
+   "name": "err_bad_test_arguments.txt",
+   "source": "{% for item in seq %}\n  {% if item is even(42) %}\n    {{ item }}\n  {% endif %}\n{% endfor %}\n",
+   "inputs": {
+    "seq": [
+     1,
+     2,
+     3
+    ]
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "too many arguments (in err_bad_test_arguments.txt:2)"
+  },
+  {
+   "name": "err_bad_trailing_underscore.txt",
+   "source": "{{ 10_ }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: '_' may not occur at end of number (in err_bad_trailing_underscore.txt:1)"
+  },
+  {
+   "name": "err_bad_unary.txt",
+   "source": "{{ foo(-[1, 2]) }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation (in err_bad_unary.txt:1)"
+  },
+  {
+   "name": "err_block_in_macro.txt",
+   "source": "{% macro two_args(a, b) %}\n  {% block foo %}{% endblock %}\n{% endmacro %}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: block tags in macros are not allowed (in err_block_in_macro.txt:2)"
+  },
+  {
+   "name": "err_block_twice.txt",
+   "source": "{% block foo %}{% endblock %}\n{% block foo %}{% endblock %}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: block 'foo' defined twice (in err_block_twice.txt:2)"
+  },
+  {
+   "name": "err_debug_info_closed_scopes.txt",
+   "source": "{%- macro helper(arg) %}{{ arg ~ unrelated }}{% endmacro %}\n{%- for item in items %}{{ item }}{% endfor %}\n{%- with other = user %}{{ other.name }}{% endwith %}\n{{ user.name.missing.attr }}\n",
+   "inputs": {
+    "items": [
+     1,
+     2
+    ],
+    "user": {
+     "name": "x"
+    },
+    "unrelated": 42
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "undefined value (in err_debug_info_closed_scopes.txt:4)"
+  },
+  {
+   "name": "err_debug_info_in_loop.txt",
+   "source": "{%- for item in items if item > 0 %}\n  {{ item * factor + item.missing.attr }}\n{%- endfor %}\n",
+   "inputs": {
+    "items": [
+     1,
+     2
+    ],
+    "factor": 2
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "undefined value (in err_debug_info_in_loop.txt:2)"
+  },
+  {
+   "name": "err_debug_info_in_macro.txt",
+   "source": "{%- set before = unrelated %}\n{%- macro helper(arg) %}{% for x in arg %}{{ x ~ items }}{% endfor %}{{ arg.missing.attr }}{% endmacro %}\n{{ helper(items) }}\n",
+   "inputs": {
+    "items": [
+     1,
+     2
+    ],
+    "unrelated": 42
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "undefined value (in err_debug_info_in_macro.txt:2)"
+  },
+  {
+   "name": "err_debug_info_limits.txt",
+   "source": "{{ text|length }} {{ nested.a }} {{ env.A }}\n{{ seq.missing.x }}",
+   "inputs": {
+    "seq": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     13,
+     14,
+     15,
+     16,
+     17,
+     18,
+     19,
+     20,
+     21,
+     22,
+     23,
+     24
+    ],
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "nested": {
+     "a": {
+      "b": {
+       "c": {
+        "d": {
+         "e": 1
+        }
+       }
+      }
+     }
+    },
+    "env": {
+     "A": "a",
+     "B": "b",
+     "C": "c",
+     "D": "d",
+     "E": "e",
+     "F": "f",
+     "G": "g",
+     "H": "h",
+     "I": "i",
+     "J": "j",
+     "K": "k",
+     "L": "l"
+    }
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "undefined value (in err_debug_info_limits.txt:2)"
+  },
+  {
+   "name": "err_debug_info_multiline_span.txt",
+   "source": "<ul>\n\t<li>{% include\n\t\t\"missing.txt\" %}</li>\n</ul>\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "template not found: tried to include non-existing template 'missing.txt' (in err_debug_info_multiline_span.txt:2)"
+  },
+  {
+   "name": "err_debug_info_tabs.txt",
+   "source": "<ul>\n\t\t<li>{{ items.missing.attr }}</li>\n</ul>\n",
+   "inputs": {
+    "items": [
+     1,
+     2
+    ]
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "undefined value (in err_debug_info_tabs.txt:2)"
+  },
+  {
+   "name": "err_divisibleby_zero.txt",
+   "source": "{{ 10 is divisibleby 0 }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: unable to calculate 10 % 0 (in err_divisibleby_zero.txt:1)"
+  },
+  {
+   "name": "err_duplicate_macro_arg.txt",
+   "source": "{% macro two_args(a, b) %}\n  {{ a }} and {{ b }}\n{% endmacro %}\n{{ two_args(1, a=2) }}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "too many arguments: duplicate argument `a` (in err_duplicate_macro_arg.txt:4)"
+  },
+  {
+   "name": "err_extends_actually_not.txt",
+   "source": "before\n{% if not_true %}\n  {% extends \"something.html\" %}\n{% endif %}\nand after\n",
+   "inputs": {
+    "not_true": false
+   },
+   "templates": {},
+   "ok": true,
+   "content": "before\nand after\n",
+   "error": ""
+  },
+  {
+   "name": "err_extends_twice.txt",
+   "source": "{% extends template %}\n{% extends template %}\n",
+   "inputs": {
+    "template": "simple_layout.txt"
+   },
+   "templates": {
+    "simple_layout.txt": "<title>{% block title %}default title{% endblock %}</title>\n{% block body %}default body{% endblock %}\n"
+   },
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: tried to extend a second time in a template (in err_extends_twice.txt:2)"
+  },
+  {
+   "name": "err_import_private.txt",
+   "source": "{% from 'private_exports.txt' import pub, _priv %}\n",
+   "inputs": {},
+   "templates": {
+    "private_exports.txt": "{%- set _x = 1 %}\n{%- set y = 2 %}\n{%- set __z = 3 %}\n{%- macro _priv() %}P{% endmacro %}\n{%- macro pub() %}[{{ _priv() }}{{ _x }}]{% endmacro %}\n"
+   },
+   "ok": false,
+   "content": "",
+   "error": "syntax error: names starting with an underline can not be imported (in err_import_private.txt:1)"
+  },
+  {
+   "name": "err_in_include.txt",
+   "source": "{% for a in seq %}\n  This fails in the include: {% include \"a_plus_b.txt\" %}\n{% endfor %}",
+   "inputs": {
+    "seq": [
+     1,
+     2,
+     3
+    ],
+    "b": []
+   },
+   "templates": {
+    "a_plus_b.txt": "This template adds b to a: {{ a + b }}"
+   },
+   "ok": false,
+   "content": "",
+   "error": "could not render include: error in \"a_plus_b.txt\" (in err_in_include.txt:2)"
+  },
+  {
+   "name": "err_int_add_overflow.txt",
+   "source": "{{ 340282366920938463463374607431768211455 + 1 }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: unable to calculate 340282366920938463463374607431768211455 + 1 (in err_int_add_overflow.txt:1)"
+  },
+  {
+   "name": "err_int_unknown_kwarg.txt",
+   "source": "{{ \"42\"|int(nonsense=1) }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "too many arguments: unknown keyword argument 'nonsense' (in err_int_unknown_kwarg.txt:1)"
+  },
+  {
+   "name": "err_join_unknown_kwarg.txt",
+   "source": "{{ [1, 2]|join(sep=\",\") }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "too many arguments: unknown keyword argument 'sep' (in err_join_unknown_kwarg.txt:1)"
+  },
+  {
+   "name": "err_missing_nested_filter.txt",
+   "source": "{{ \"foo\"|upper|missingFilter|lower }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "unknown filter: filter missingFilter is unknown (in err_missing_nested_filter.txt:1)"
+  },
+  {
+   "name": "err_neg_overflow.txt",
+   "source": "{{ -340282366920938463463374607431768211455 }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: unable to calculate -340282366920938463463374607431768211455 (in err_neg_overflow.txt:1)"
+  },
+  {
+   "name": "err_no_super_block.txt",
+   "source": "{% block body %}\n  There is no super block.\n  {{ super() }}\n{% endblock %}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: no parent block exists (in err_no_super_block.txt:3)"
+  },
+  {
+   "name": "err_partial_float.txt",
+   "source": "{{ 42e+ }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: invalid float (in err_partial_float.txt:1)"
+  },
+  {
+   "name": "err_pow_overflow.txt",
+   "source": "{{ 2 ** 128 }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: unable to calculate 2 ** 128 (in err_pow_overflow.txt:1)"
+  },
+  {
+   "name": "err_pow_zero_negative_float.txt",
+   "source": "{{ 0.0 ** -1 }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: unable to calculate 0.0 ** -1 (in err_pow_zero_negative_float.txt:1)"
+  },
+  {
+   "name": "err_pow_zero_negative_int.txt",
+   "source": "{{ 0 ** -1 }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: unable to calculate 0 ** -1 (in err_pow_zero_negative_int.txt:1)"
+  },
+  {
+   "name": "err_raw_block_missing_end.txt",
+   "source": "{% raw %}this raw block is missing an end tag\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: unexpected end of raw block (in err_raw_block_missing_end.txt:2)"
+  },
+  {
+   "name": "err_repeat_iterator_with_object.txt",
+   "source": "{{ [1, 2, 3] * {} }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: sequences and iterables can only be multiplied with integers (in err_repeat_iterator_with_object.txt:1)"
+  },
+  {
+   "name": "err_repeat_iterator_with_string.txt",
+   "source": "{{ [1, 2, 3] * \"3\" }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: strings can only be multiplied with integers (in err_repeat_iterator_with_string.txt:1)"
+  },
+  {
+   "name": "err_repeat_string_too_large.txt",
+   "source": "{{ \"x\" * count }}\n",
+   "inputs": {
+    "count": 100000001
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: repeated string is too large (in err_repeat_string_too_large.txt:1)"
+  },
+  {
+   "name": "err_required_block.txt",
+   "source": "before[{% block body required %}{% endblock %}]after\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: Required block 'body' not found (in err_required_block.txt:1)"
+  },
+  {
+   "name": "err_required_block_missing_override.txt",
+   "source": "{% extends \"required_layout.txt\" %}\n",
+   "inputs": {},
+   "templates": {
+    "required_layout.txt": "before[{% block body required %}{% endblock %}]after"
+   },
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: Required block 'body' not found (in required_layout.txt:1)"
+  },
+  {
+   "name": "err_reverse_none.txt",
+   "source": "{{ none|reverse }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: cannot reverse values of type none (in err_reverse_none.txt:1)"
+  },
+  {
+   "name": "err_round_unknown_kwarg.txt",
+   "source": "{{ 2.5|round(digits=1) }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "too many arguments: unknown keyword argument 'digits' (in err_round_unknown_kwarg.txt:1)"
+  },
+  {
+   "name": "err_round_unknown_method.txt",
+   "source": "{{ 2.5|round(method=\"up\") }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: method must be common, ceil or floor (in err_round_unknown_method.txt:1)"
+  },
+  {
+   "name": "err_self_extends.txt",
+   "source": "{% extends \"self-extends.txt\" %}",
+   "inputs": {},
+   "templates": {
+    "self-extends.txt": "{% extends \"self-extends.txt\" %}\n{% block wat %}{% endblock %}"
+   },
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: cycle in template inheritance. \"self-extends.txt\" was referenced more than once (in self-extends.txt:1)"
+  },
+  {
+   "name": "err_self_include.txt",
+   "source": "{% include \"self-include.txt\" %}",
+   "inputs": {},
+   "templates": {
+    "self-include.txt": "{% include \"self-include.txt\" %}"
+   },
+   "ok": false,
+   "content": "",
+   "error": "could not render include: error in \"self-include.txt\" (in err_self_include.txt:1)"
+  },
+  {
+   "name": "err_self_macro_call.txt",
+   "source": "{% macro x() %}{{ x() }}{% endmacro %}\n{{ x() }}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: recursion limit exceeded (in err_self_macro_call.txt:1)"
+  },
+  {
+   "name": "err_sum_unknown_kwarg.txt",
+   "source": "{{ [1, 2]|sum(begin=1) }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "too many arguments: unknown keyword argument 'begin' (in err_sum_unknown_kwarg.txt:1)"
+  },
+  {
+   "name": "err_too_large_integer.txt",
+   "source": "{{ 10234237582375823572357238572385723582375827582375238572385723857238572385723523758 }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: invalid integer (too large) (in err_too_large_integer.txt:1)"
+  },
+  {
+   "name": "err_too_many_macro_args.txt",
+   "source": "{% macro two_args(a, b) %}\n  {{ a }} and {{ b }}\n{% endmacro %}\n{{ two_args(1, 2, 3) }}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "too many arguments (in err_too_many_macro_args.txt:4)"
+  },
+  {
+   "name": "err_too_many_macro_kwargs.txt",
+   "source": "{% macro two_args(a, b) %}\n  {{ a }} and {{ b }}\n{% endmacro %}\n{{ two_args(c=42) }}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "too many arguments: unknown keyword argument `c` (in err_too_many_macro_kwargs.txt:4)"
+  },
+  {
+   "name": "err_too_many_macro_kwargs2.txt",
+   "source": "{% macro two_args(a, b) %}\n  {{ a }} and {{ b }}\n{% endmacro %}\n{{ two_args(c=42, d=23) }}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "too many arguments: unknown keyword argument `c` (in err_too_many_macro_kwargs2.txt:4)"
+  },
+  {
+   "name": "err_toplevel_break.txt",
+   "source": "{% break %}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: unknown statement break (in err_toplevel_break.txt:1)"
+  },
+  {
+   "name": "err_toplevel_continue.txt",
+   "source": "{% continue %}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: unknown statement continue (in err_toplevel_continue.txt:1)"
+  },
+  {
+   "name": "err_trailing_underscore_eol.txt",
+   "source": "{{ 10_\n+ 42 }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: '_' may not occur at end of number (in err_trailing_underscore_eol.txt:1)"
+  },
+  {
+   "name": "err_undefined_attr.txt",
+   "source": "{{ undefined_value.attr }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "undefined value (in err_undefined_attr.txt:1)"
+  },
+  {
+   "name": "err_undefined_item.txt",
+   "source": "{{ seq[42][23] }}",
+   "inputs": {
+    "seq": [
+     1,
+     2,
+     3
+    ]
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "undefined value (in err_undefined_item.txt:1)"
+  },
+  {
+   "name": "err_undefined_nested_attr.txt",
+   "source": "{{ seq.whatever }}\n{{ seq.whatever.else }}",
+   "inputs": {
+    "seq": [
+     1,
+     2,
+     3
+    ]
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "undefined value (in err_undefined_nested_attr.txt:2)"
+  },
+  {
+   "name": "err_unexpected_caller_macro.txt",
+   "source": "{% macro no_caller() %}{% endmacro %}\n{% call no_caller() %}...{% endcall %}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "too many arguments: unknown keyword argument `caller` (in err_unexpected_caller_macro.txt:2)"
+  },
+  {
+   "name": "err_unexpected_character.txt",
+   "source": "{{ foo @ }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: unexpected character (in err_unexpected_character.txt:1)"
+  },
+  {
+   "name": "err_unterminated_string.txt",
+   "source": "{{ \"this string is missing a closing quote\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: unexpected end of string (in err_unterminated_string.txt:2)"
+  },
+  {
+   "name": "err_variable_end_with_trailing_input.txt",
+   "source": "{{ }} x }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: unexpected end of variable block (in err_variable_end_with_trailing_input.txt:1)"
+  },
+  {
+   "name": "escape.txt",
+   "source": "{{'\\'' ~ 'foo'}}\n{{'\\'' ~ x ~ '\\''}}\n{{\"\\'\" ~ x ~ '\\''}}\n{{\"\\'\" ~ x ~ '\\''}}\n{{\"\nhello world\"}}\n{{\"hello\nworld\"}}",
+   "inputs": {
+    "x": "hello"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "'foo\n'hello'\n'hello'\n'hello'\n\nhello world\nhello\nworld",
+   "error": ""
+  },
+  {
+   "name": "escaping.html",
+   "source": "<h1>{{ unsafe }}</h1>\n",
+   "inputs": {
+    "unsafe": "<foo>"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "<h1>&lt;foo&gt;</h1>\n",
+   "error": ""
+  },
+  {
+   "name": "extends.txt",
+   "source": "{% extends template %}\n{% block title %}new title{% endblock %}\n{% block body %}new body{% endblock %}\n",
+   "inputs": {
+    "template": "simple_layout.txt"
+   },
+   "templates": {
+    "simple_layout.txt": "<title>{% block title %}default title{% endblock %}</title>\n{% block body %}default body{% endblock %}\n"
+   },
+   "ok": true,
+   "content": "<title>new title</title>\nnew body",
+   "error": ""
+  },
+  {
+   "name": "extends_set.txt",
+   "source": "{% extends template %}\n{% set var = \"the value from the child\" %}\n",
+   "inputs": {
+    "template": "layout_with_var.txt"
+   },
+   "templates": {
+    "layout_with_var.txt": "{% block body %}{{ var }}{% endblock %}\n"
+   },
+   "ok": true,
+   "content": "the value from the child",
+   "error": ""
+  },
+  {
+   "name": "filter-ties.txt",
+   "source": "max-bool-int: {{ [true, 1]|max }}\nmax-int-float: {{ [1, 1.0]|max }}\nmax-case-insensitive: {{ [\"a\", \"A\"]|max }}\nmax-case-sensitive: {{ [\"a\", \"A\"]|max(case_sensitive=true) }}\nmax-attribute: {{ [{\"k\": 1, \"n\": \"x\"}, {\"k\": 1, \"n\": \"y\"}]|max(attribute=\"k\") }}\nmax-attribute-case-insensitive: {{ [{\"k\": \"a\", \"n\": \"x\"}, {\"k\": \"A\", \"n\": \"y\"}]|max(attribute=\"k\") }}\nmin-bool-int: {{ [true, 1]|min }}\nmin-int-float: {{ [1, 1.0]|min }}\nmin-case-insensitive: {{ [\"a\", \"A\"]|min }}\nmin-attribute: {{ [{\"k\": 1, \"n\": \"x\"}, {\"k\": 1, \"n\": \"y\"}]|min(attribute=\"k\") }}\ngroupby-bool-int: {% for g, l in [{\"a\": true}, {\"a\": 1}]|groupby(\"a\") %}{{ g }}: {{ l }}; {% endfor %}\ngroupby-int-float: {% for g, l in [{\"a\": 1}, {\"a\": 1.0}]|groupby(\"a\") %}{{ g }}: {{ l }}; {% endfor %}\ngroupby-case-insensitive: {% for g, l in items|groupby(\"key\") %}{{ g }}: {{ l|map(attribute=\"id\")|list }}; {% endfor %}\ngroupby-case-sensitive: {% for g, l in items|groupby(\"key\", case_sensitive=true) %}{{ g }}: {{ l|map(attribute=\"id\")|list }}; {% endfor %}\nunique-bool-int: {{ [true, 1]|unique|list }}\nunique-int-float: {{ [1, 1.0, true]|unique|list }}\nunique-case-insensitive: {{ [\"a\", \"A\"]|unique|list }}\nunique-attribute: {{ items|unique(attribute=\"key\")|map(attribute=\"id\")|list }}\n",
+   "inputs": {
+    "items": [
+     {
+      "key": "b",
+      "id": 1
+     },
+     {
+      "key": "x",
+      "id": 2
+     },
+     {
+      "key": "B",
+      "id": 3
+     },
+     {
+      "key": "X",
+      "id": 4
+     },
+     {
+      "key": "x",
+      "id": 5
+     }
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "max-bool-int: True\nmax-int-float: 1\nmax-case-insensitive: a\nmax-case-sensitive: a\nmax-attribute: {'k': 1, 'n': 'x'}\nmax-attribute-case-insensitive: {'k': 'a', 'n': 'x'}\nmin-bool-int: True\nmin-int-float: 1\nmin-case-insensitive: a\nmin-attribute: {'k': 1, 'n': 'x'}\ngroupby-bool-int: True: [{'a': True}, {'a': 1}]; groupby-int-float: 1: [{'a': 1}, {'a': 1.0}]; groupby-case-insensitive: b: [1, 3]; x: [2, 4, 5]; groupby-case-sensitive: B: [3]; X: [4]; b: [1]; x: [2, 5]; unique-bool-int: [True]\nunique-int-float: [1]\nunique-case-insensitive: ['a']\nunique-attribute: [1, 2]\n",
+   "error": ""
+  },
+  {
+   "name": "filter.txt",
+   "source": "{{ value|upper }}\n",
+   "inputs": {
+    "value": "foo bar baz"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "FOO BAR BAZ\n",
+   "error": ""
+  },
+  {
+   "name": "filter_block.html",
+   "source": "{% filter escape %}<p>{{ value }}</p>{% endfilter %}\n",
+   "inputs": {
+    "value": "foo < bar"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "<p>foo &lt; bar</p>",
+   "error": ""
+  },
+  {
+   "name": "filter_block.txt",
+   "source": "{% filter upper %}{{ egg }}{% endfilter %}\n",
+   "inputs": {
+    "egg": "Humpty Dumpty sat on a wall"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "HUMPTY DUMPTY SAT ON A WALL",
+   "error": ""
+  },
+  {
+   "name": "filters.txt",
+   "source": "lower: {{ word|lower }}\nupper: {{ word|upper }}\ntitle: {{ word|title }}\ntitle-sentence: {{ \"the bIrd, is The:word\"|title }}\ntitle-three-words: {{ three_words|title }}\ntitle-apostrophe: {{ \"don't stop believing\"|title }}\ntitle-underscore: {{ \"foo_bar.baz\"|title }}\ntitle-brackets: {{ \"foo (bar) [baz] {qux} <quux>\"|title }}\ntitle-unicode: {{ \"éCOLE straße ǆungla ΣΊΣΥΦΟΣ\"|title }}\ncapitalize: {{ word|capitalize }}\ncapitalize-three-words: {{ three_words|capitalize }}\nreplace: {{ word|replace(\"B\", \"th\") }}\nreplace-count: {{ \"aaa\"|replace(\"a\", \"b\", 2) }}|{{ \"abc\"|replace(\"\", \"-\", 2) }}|{{ \"aaa\"|replace(\"a\", \"b\", -1) }}|{{ \"aaa\"|replace(\"a\", \"b\", 0) }}|{{ \"aaa\"|replace(\"a\", \"b\", count=1) }}|{{ \"aaa\"|replace(\"a\", \"b\", true) }}\nescape: {{ \"<\"|escape }}\ne: {{ \"<\"|e }}\ndouble-escape: {{ \"<\"|escape|escape }}\nsafe: {{ \"<\"|safe|escape }}\nlist-length: {{ list|length }}\nlist-from-list: {{ list|list }}\nlist-from-map: {{ map|list }}\nlist-from-word: {{ word|list }}\nlist-from-undefined: {{ undefined|list }}\nbool-empty-string: {{ \"\"|bool }}\nbool-non-empty-string: {{ \"hello\"|bool }}\nbool-empty-list: {{ []|bool }}\nbool-non-empty-list: {{ [42]|bool }}\nbool-undefined: {{ undefined|bool }}\nmap-length: {{ map|length }}\nstring-length: {{ word|length }}\nstring-count: {{ word|count }}\nreverse-list: {{ list|reverse }}\nreverse-string: {{ word|reverse }}\nreverse-map: {{ map|reverse|list }}\nreverse-map-twice: {% set r = map|reverse %}{{ r|list }}{{ r|list }}\ntrim: |{{ word_with_spaces|trim }}|\ntrim-bird: {{ word|trim(\"Bd\") }}\njoin-default: {{ list|join }}\njoin-pipe: {{ list|join(\"|\") }}\njoin_string: {{ word|join('-') }}\njoin-empty-strings: {{ [undefined, \"\", \"blub\", \"\", undefined, 42]|join('|') }}\ndefault: {{ undefined|default == \"\" }}\ndefault-value: {{ undefined|default(42) }}\ndefault-value-falsy: {{ \"\"|default(\"b\", true) }}\nd: {{ undefined|d == \"\" }}\nd-value: {{ undefined|d(42) }}\nfirst-list: {{ list|first }}\nfirst-word: {{ word|first }}\nfirst-undefined: {{ []|first is undefined }}\nlast-list: {{ list|last }}\nlast-word: {{ word|last }}\nlast-map: {{ {\"a\": 1, \"b\": 2}|last }}\nlast-undefined: {{ []|first is undefined }}\nmin: {{ other_list|min }}\nmax: {{ other_list|max }}\nmin-case-insensitive: {{ [\"b\", \"P\", \"n\"]|min }}\nmax-case-insensitive: {{ [\"b\", \"P\", \"n\"]|max }}\nmin-case-sensitive: {{ [\"b\", \"P\", \"n\"]|min(case_sensitive=true) }}\nmax-case-sensitive: {{ [\"b\", \"P\", \"n\"]|max(case_sensitive=true) }}\nmin-attribute: {{ objects|min(attribute=\"name\") }}\nmax-attribute: {{ objects|max(attribute=\"name\") }}\nsort: {{ other_list|sort }}\nsort-reverse: {{ other_list|sort(reverse=true) }}\nsort-case-insensitive: {{ [\"B\", \"a\", \"C\", \"z\"]|sort }}\nsort-case-sensitive: {{ [\"B\", \"a\", \"C\", \"z\"]|sort(case_sensitive=true) }}\nsort-case-insensitive-mixed: {{ [0, 1, \"true\", \"false\", \"True\", \"False\", true, false]|sort }}\nsort-case-sensitive-mixed: {{ [0, 1, \"true\", \"false\", \"True\", \"False\", true, false]|sort(case_sensitive=true) }}\nsort-attribute {{ objects|sort(attribute=\"name\") }}\nd: {{ undefined|d == \"\" }}\njson: {{ map|tojson }}\njson-pretty: {{ map|tojson(true) }}\njson-scary-html: {{ scary_html|tojson }}\nurlencode: {{ \"hello world/foo-bar_baz.txt\"|urlencode }}\nurlencode-kv: {{ dict(a=\"x y\", b=2, c=3, d=None)|urlencode }}\nbatch: {{ range(10)|batch(3) }}\nbatch-fill: {{ range(10)|batch(3, '-') }}\nslice: {{ range(10)|slice(3) }}\nslice-fill: {{ range(10)|slice(3, '-') }}\nitems: {{ dict(a=1)|items }}\nindent: {{ \"foo\\nbar\\nbaz\"|indent(2)|tojson }}\nindent-first-line: {{ \"foo\\nbar\\nbaz\"|indent(2, true)|tojson }}\nindent-kwargs-width: {{ \"foo\\nbar\\nbaz\"|indent(width=4)|tojson }}\nindent-kwargs-first: {{ \"foo\\nbar\\nbaz\"|indent(4, first=true)|tojson }}\nindent-kwargs-blank: {{ \"foo\\nbar\\n\\nbaz\"|indent(4, first=false, blank=true)|tojson }}\nindent-kwargs-all: {{ \"foo\\nbar\\n\\nbaz\"|indent(width=2, first=true, blank=true)|tojson }}\nindent-default: {{ \"foo\\nbar\\nbaz\"|indent|tojson }}\nindent-crlf: {{ \"foo\\r\\n\\r\\nbar\"|indent(2)|tojson }}\nindent-crlf-blank: {{ \"foo\\r\\n\\r\\nbar\"|indent(2, blank=true)|tojson }}\nint-abs: {{ -42|abs }}\nfloat-abs: {{ -42.5|abs }}\nint-round: {{ 42|round }}\nfloat-round: {{ 42.5|round }}\nfloat-round-prec2: {{ 42.512345|round(2) }}\nselect-odd: {{ [1, 2, 3, 4, 5, 6]|select(\"odd\") }}\nselect-truthy: {{ [undefined, null, 0, 42, 23, \"\", \"aha\"]|select }}\nreject-truthy: {{ [undefined, null, 0, 42, 23, \"\", \"aha\"]|reject }}\nreject-odd: {{ [1, 2, 3, 4, 5, 6]|reject(\"odd\") }}\nselect-attr: {{ [dict(active=true, key=1), dict(active=false, key=2)]|selectattr(\"active\") }}\nreject-attr: {{ [dict(active=true, key=1), dict(active=false, key=2)]|rejectattr(\"active\") }}\nselect-attr: {{ [dict(active=true, key=1), dict(active=false, key=2)]|selectattr(\"key\", \"even\") }}\nreject-attr: {{ [dict(active=true, key=1), dict(active=false, key=2)]|rejectattr(\"key\", \"even\") }}\nmap-maps: {{ [-1, -2, 3, 4, -5]|map(\"abs\") }}\nmap-attr: {{ [dict(a=1), dict(a=2), {}]|map(attribute='a', default=None) }}\nmap-attr-undefined: {{ [dict(a=1), dict(a=2), {}]|map(attribute='a', default=definitely_undefined) }}\nmap-attr-deep: {{ [dict(a=[1]), dict(a=[2]), dict(a=[])]|map(attribute='a.0', default=None) }}\nmap-attr-int: {{ [[1], [1, 2]]|map(attribute=1, default=999) }}\nattr-filter: {{ map|attr(\"a\") }}\nunique-filter: {{ [1, 1, 1, 4, 3, 0, 0, 5]|unique }}\nunique-filter-ci: {{ [\"a\", \"A\", \"b\", \"c\", \"b\", \"D\", \"d\"]|unique }}\nunique-filter-cs: {{ [\"a\", \"A\", \"b\", \"c\", \"b\", \"D\", \"d\"]|unique(case_sensitive=true) }}\nunique-attr-filter: {{ [{'x': 1}, {'x': 1, 'y': 2}, {'x': 2}]|unique }}\npprint-filter: {{ objects|pprint }}\nint-filter: {{ true|int }}, {{ \"42\"|int }}, {{ \"-23\"|int }}, {{ 42.0|int }}, {{ 42.42|int }}, {{ \"42.42\"|int }}\nfloat-filter: {{ true|float }}, {{ \"42\"|float }}, {{ \"-23.5\"|float }}, {{ 42.5|float }}\nsplit: {{ three_words|split|list }}\nsplit-at-and: {{ three_words|split(\" and \")|list }}\nsplit-n-ws: {{ three_words|split(none, 1)|list }}\nsplit-n-d: {{ three_words|split(\"d\", 1)|list }}\nsplit-n-ws-filter-empty: {{ \"  foo    bar baz  \"|split(none, 1)|list }}\nsplit-neg-index: {{ (\"1.2.3\"|split(\".\"))[-1] }}\nsplit-neg-2: {{ (\"1.2.3\"|split(\".\"))[-2] }}\nsplit-neg-slice: {{ (\"1.2.3\"|split(\".\"))[-1:] }}\nsplit-pos-slice: {{ (\"1.2.3\"|split(\".\"))[1:] }}\nsplit-as-seq: {{ \"1.2.3\"|split(\".\") }}\nsum: {{ range(10)|sum }}\nsum-empty: {{ []|sum }}\nsum-float: {{ [0.5, 1.0]|sum }}\nlines: {{ \"foo\\nbar\\r\\nbaz\"|lines }}\nstring: {{ [1|string, 2|string] }}\nchain-lists: {{ list|chain(list2)|list }}\nchain-multiple: {{ list|chain(list2, list3)|list }}\nchain-maps: {{ map|chain(map2) }}\nchain-and-length: {{ list|chain(list2)|length }}\nchain-iteration: {% for item in list|chain(list2) %}{{ item }}{% if not loop.last %},{% endif %}{% endfor %}\nchain-indexing: {{ (list|chain(list2))[4] }}\nzip-lists: {{ list|zip(list2)|list }}\nzip-multiple: {{ list|zip(list2, list3)|list }}\nzip-different-lengths: {{ list|zip(other_list)|list }}\nzip-iteration: {% for a, b in list|zip(list2) %}{{ a }}-{{ b }}{% if not loop.last %},{% endif %}{% endfor %}\nzip-empty: {{ []|zip(list)|list }}\nzip-single: {{ list|zip()|list }}\n",
+   "inputs": {
+    "word": "Bird",
+    "word_with_spaces": " Spacebird\n",
+    "three_words": "bird and dinosaur",
+    "list": [
+     1,
+     2,
+     3
+    ],
+    "objects": [
+     {
+      "name": "b"
+     },
+     {
+      "name": "a"
+     }
+    ],
+    "other_list": [
+     1,
+     4,
+     2,
+     9,
+     111
+    ],
+    "map": {
+     "a": "b",
+     "c": "d"
+    },
+    "scary_html": "<>&'",
+    "list2": [
+     4,
+     5,
+     6
+    ],
+    "list3": [
+     7,
+     8
+    ],
+    "map2": {
+     "e": "f",
+     "g": "h"
+    }
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "too many arguments (in filters.txt:70)"
+  },
+  {
+   "name": "filters_casing.txt",
+   "source": "upper: {{ \"straße ﬁre ŉ ΐ ᾳ\"|upper }}\nlower: {{ \"İSTANBUL ΟΔΟΣ ΣΑΣ-ΣΑΣ Σ ΑΣ'Σ\"|lower }}\ntitle-special-casing: {{ \"ß ﬁre ŉ ΐ ᾳ ǆemal\"|title }}\ntitle-final-sigma: {{ \"ΣΊΣΥΦΟΣ ΟΔΟΣ. ΣΑΣ-ΣΑΣ (ΑΣ) Σ ΑΣ'Σ\"|title }}\ncapitalize-titlecase: {{ \"ß\"|capitalize }} {{ \"ﬁre\"|capitalize }} {{ \"ǆemal\"|capitalize }} {{ \"ᾳ\"|capitalize }} {{ \"ŉ\"|capitalize }}\ncapitalize-final-sigma: {{ \"ΟΔΟΣ ΟΔΟΣ.\"|capitalize }} {{ \"ΑΣ\"|capitalize }} {{ \"Σ\"|capitalize }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "upper: STRASSE FIRE ʼN Ϊ́ ΑΙ\nlower: i̇stanbul οδος σας-σας σ ασ'ς\ntitle-special-casing: SS FIre ʼN Ϊ́ ΑΙ Ǆemal\ntitle-final-sigma: Σίσυφος Οδος. Σας-Σας (Ας) Σ Ασ'ς\ncapitalize-titlecase: Ss Fire ǅemal ᾼ ʼN\ncapitalize-final-sigma: Οδος οδος. Ας Σ\n",
+   "error": ""
+  },
+  {
+   "name": "float_display.txt",
+   "source": "display: {{ 1234567.5 }} {{ -1234567.5 }} {{ 1e15 }} {{ 1e16 }} {{ 1e20 }} {{ 0.0001 }} {{ 0.00001 }} {{ 1.5e-10 }} {{ 2.0 }} {{ -0.0 }}\nstring: {{ 1234567.5|string }} {{ 1234567.5 ~ \"\" }}\nrepr: {{ [1234567.5, 1e15, 1e16, 1e20, 0.0001, 0.00001, 1.5e-10, 2.0, -0.0] }}\nnon-finite: {{ \"inf\"|float }} {{ \"-inf\"|float }} {{ \"nan\"|float }} {{ [\"inf\"|float, \"-inf\"|float, \"nan\"|float] }}\nformat: {{ \"%s|%s|%s|%s|%s|%s|%s|%8s|%-8s|%08s|%.2s\"|format(1234567.5, 1e16, 0.00001, 1.5e-10, \"nan\"|float, \"-inf\"|float, 2.0, 1.5, 1.5, -1.5, 1.2345) }}\nformat-strings: {{ \"%05s|%05s|%-5s|\"|format(\"ab\", true, \"ab\") }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "display: 1234567.5 -1234567.5 1000000000000000.0 10000000000000000.0 100000000000000000000.0 0.0001 0.00001 0.00000000015 2.0 -0.0\nstring: 1234567.5 1234567.5\nrepr: [1234567.5, 1000000000000000.0, 1e16, 1e20, 0.0001, 1e-5, 1.5e-10, 2.0, -0.0]\nnon-finite: inf -inf NaN [inf, -inf, NaN]\nformat: 1234567.5|1e+16|1e-05|1.5e-10|nan|-inf|2.0|     1.5|1.5     |    -1.5|1.\nformat-strings:    ab| True|ab   |\n",
+   "error": ""
+  },
+  {
+   "name": "float_div_by_zero.txt",
+   "source": "{{ 10.0 / 0.0 }}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: unable to calculate 10.0 / 0.0 (in float_div_by_zero.txt:1)"
+  },
+  {
+   "name": "float_literal_overflow.txt",
+   "source": "{{ 1e400 }} {{ -1e400 }} {{ 1e-400 }} {{ 1e400 is number }} {{ 1E400 > 1e308 }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "inf -inf 0.0 True True\n",
+   "error": ""
+  },
+  {
+   "name": "format_kwargs.txt",
+   "source": "named: {{ \"%(a)s-%(b)s\"|format(a=1, b=\"x\") }}\nspec: {{ \"%(n)05.1f\"|format(n=2.25) }}\nmapping: {{ \"%s\"|format(a=1) }}\nsafe: {{ (\"<%(a)s>\"|safe)|format(a=\"&\") }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "named: 1-x\nspec: 002.2\nmapping: {'a': 1}\nsafe: <&amp;>\n",
+   "error": ""
+  },
+  {
+   "name": "functions.txt",
+   "source": "short-range: {{ range(10) }}\nrange-is-iterable: {{ range(10) is iterable }}\nrange-is-not-a-sequence: {{ range(10) is not sequence }}\nnegative-range: {{ range(-5, 5) }}\nnegative-start: {{ range(-3, 3, 2) }}\nnegative-step: {{ range(5, -5, -2) }}\nnegative-step-off: {{ range(5, -4, -2) }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "short-range: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\nrange-is-iterable: True\nrange-is-not-a-sequence: True\nnegative-range: [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4]\nnegative-start: [-3, -1, 1]\nnegative-step: [5, 3, 1, -1, -3]\nnegative-step-off: [5, 3, 1, -1, -3]\n",
+   "error": ""
+  },
+  {
+   "name": "getattr.txt",
+   "source": "name: {{ user.name }}\nactive: {{ user.is_active }}\n",
+   "inputs": {
+    "user": {
+     "name": "Peter",
+     "is_active": true
+    }
+   },
+   "templates": {},
+   "ok": true,
+   "content": "name: Peter\nactive: True\n",
+   "error": ""
+  },
+  {
+   "name": "getitem.txt",
+   "source": "first: {{ items[0] }}\nlast: {{ items[-1] }}\nname: {{ user[\"name\"] }}\n",
+   "inputs": {
+    "items": [
+     "first_item",
+     "middle_item",
+     "last_item"
+    ],
+    "user": {
+     "name": "Peter"
+    }
+   },
+   "templates": {},
+   "ok": true,
+   "content": "first: first_item\nlast: last_item\nname: Peter\n",
+   "error": ""
+  },
+  {
+   "name": "groupby-filter.txt",
+   "source": "{%- for city, posts in posts|groupby(\"city\", default=\"No City\") %}\n  - {{ city }}:\n    {%- for post in posts %}\n    - {{ post.text }}\n    {%- endfor %}\n{%- endfor %}\n--\n{%- for group in posts|groupby(attribute=\"city\", case_sensitive=true) %}\n  - {{ group.grouper }}:\n    {%- for post in group.list %}\n    - {{ post.text }}\n    {%- endfor %}\n{%- endfor %}\n--\n{{ (posts|groupby(\"city\", default=\"AAA\"))[0] }}",
+   "inputs": {
+    "posts": [
+     {
+      "city": "Vienna",
+      "text": "First post in Vienna"
+     },
+     {
+      "city": "London",
+      "text": "First post in London"
+     },
+     {
+      "city": "Vienna",
+      "text": "Second post in Vienna"
+     },
+     {
+      "city": "vienna",
+      "text": "First post in lowercase Vienna"
+     },
+     {
+      "text": "no city!?"
+     }
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "  - London:    - First post in London  - No City:    - no city!?  - Vienna:    - First post in Vienna    - Second post in Vienna    - First post in lowercase Vienna--  - :    - no city!?  - London:    - First post in London  - Vienna:    - First post in Vienna    - Second post in Vienna  - vienna:    - First post in lowercase Vienna--\n('AAA', [{'text': 'no city!?'}])",
+   "error": ""
+  },
+  {
+   "name": "hello.txt",
+   "source": "Hello {{ name }}!\n",
+   "inputs": {
+    "name": "World"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "Hello World!\n",
+   "error": ""
+  },
+  {
+   "name": "if_cond.txt",
+   "source": "{% if value %}\n  was true\n{% endif %}\n",
+   "inputs": {
+    "value": 42
+   },
+   "templates": {},
+   "ok": true,
+   "content": "  was true\n",
+   "error": ""
+  },
+  {
+   "name": "if_cond_elif.txt",
+   "source": "{% if value %}\n  first branch\n{% elif other_value %}\n  second branch\n{% else %}\n  else\n{% endif %}\n",
+   "inputs": {
+    "value": false,
+    "other_value": false
+   },
+   "templates": {},
+   "ok": true,
+   "content": "  else\n",
+   "error": ""
+  },
+  {
+   "name": "if_cond_else.txt",
+   "source": "{% if value %}\n  was true\n{% else %}\n  was false\n{% endif %}\n",
+   "inputs": {
+    "value": false
+   },
+   "templates": {},
+   "ok": true,
+   "content": "  was false\n",
+   "error": ""
+  },
+  {
+   "name": "ifexpr.txt",
+   "source": "{{ 42 if something_true else 23 }}\n{{ 42 if not something_true else 23 }}\n{{ 42 if not something_true }}\n{{ (42 if not something_true) is undefined }}\n",
+   "inputs": {
+    "something_true": true
+   },
+   "templates": {},
+   "ok": true,
+   "content": "42\n23\n\nTrue\n",
+   "error": ""
+  },
+  {
+   "name": "import_all.txt",
+   "source": "{% set x = 23 %}\n{% import 'import-mixed.txt' as module %}\n{{ module|tojson }}\n|||{{ module }}|||\n",
+   "inputs": {},
+   "templates": {
+    "import-mixed.txt": "This is the body {{ x }}\n{%- set output = 42 %}"
+   },
+   "ok": true,
+   "content": "{\"output\": 42}\n|||This is the body 23|||\n",
+   "error": ""
+  },
+  {
+   "name": "import_private.txt",
+   "source": "{% import 'private_exports.txt' as m -%}\ncall: {{ m.pub() }}\n_priv defined: {{ m._priv is defined }}\n_x defined: {{ m._x is defined }}\n__z defined: {{ m.__z is defined }}\ny: {{ m.y }}\nexports: {{ m|list|sort }}\n{% from 'private_exports.txt' import pub, y as _y -%}\nfrom import: {{ pub() }} {{ _y }}\n",
+   "inputs": {},
+   "templates": {
+    "private_exports.txt": "{%- set _x = 1 %}\n{%- set y = 2 %}\n{%- set __z = 3 %}\n{%- macro _priv() %}P{% endmacro %}\n{%- macro pub() %}[{{ _priv() }}{{ _x }}]{% endmacro %}\n"
+   },
+   "ok": true,
+   "content": "call: [P1]\n_priv defined: False\n_x defined: False\n__z defined: False\ny: 2\nexports: ['pub', 'y']\nfrom import: [P1] 2\n",
+   "error": ""
+  },
+  {
+   "name": "in.txt",
+   "source": "{{ word in the_sentence }}\n{{ word in the_words }}\n{{ word in the_map }}\n{{ word not in the_sentence }}\n{{ word not in the_words }}\n{{ word not in the_map }}\n",
+   "inputs": {
+    "word": "bird",
+    "the_sentence": "bird is the word",
+    "the_words": [
+     "bird",
+     "not bird"
+    ],
+    "the_map": {
+     "bird": "the word"
+    }
+   },
+   "templates": {},
+   "ok": true,
+   "content": "True\nTrue\nTrue\nFalse\nFalse\nFalse\n",
+   "error": ""
+  },
+  {
+   "name": "include.txt",
+   "source": "Before\n{% with variable=42 %}\n  {% include template %}\n{% endwith %}\nAfter\n",
+   "inputs": {
+    "template": "simple_include.txt"
+   },
+   "templates": {
+    "simple_include.txt": "Hello {{ variable }} from included template!\n"
+   },
+   "ok": true,
+   "content": "Before\nHello 42 from included template!\nAfter\n",
+   "error": ""
+  },
+  {
+   "name": "include_choice_none.txt",
+   "source": "Before\n{% include [\"missing_template1.txt\", \"missing_template2.txt\"] %}\nAfter\n",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "template not found: tried to include one of multiple templates, none of which existed ['missing_template1.txt', 'missing_template2.txt'] (in include_choice_none.txt:2)"
+  },
+  {
+   "name": "include_ignore_choice.txt",
+   "source": "Before\n{% include [\"missing_template.txt\", template] %}\nAfter\n",
+   "inputs": {
+    "template": "simple_include.txt"
+   },
+   "templates": {
+    "simple_include.txt": "Hello {{ variable }} from included template!\n"
+   },
+   "ok": true,
+   "content": "Before\nHello  from included template!\nAfter\n",
+   "error": ""
+  },
+  {
+   "name": "include_ignore_missing.txt",
+   "source": "Before\n{% include template ignore missing %}\nAfter\n",
+   "inputs": {
+    "template": "missing_template.txt"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "Before\nAfter\n",
+   "error": ""
+  },
+  {
+   "name": "include_missing.txt",
+   "source": "Before\n{% include template %}\nAfter\n",
+   "inputs": {
+    "template": "missing_template.txt"
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "template not found: tried to include non-existing template 'missing_template.txt' (in include_missing.txt:2)"
+  },
+  {
+   "name": "indexing.txt",
+   "source": "{{ hello[0] }}\n{{ hello[3] }}\n{{ hello[-1] }}\n{{ hello[999] is undefined }}\n{{ intrange[0] }}\n{{ intrange[3] }}\n{{ intrange[-1] }}\n{{ intrange[999] is undefined }}",
+   "inputs": {
+    "hello": "Hällo Wörld",
+    "intrange": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "H\nl\nd\nTrue\n0\n3\n9\nTrue",
+   "error": ""
+  },
+  {
+   "name": "inexpr.txt",
+   "source": "{{ 1 in seq }}\n{{ \"missing\" in seq }}\n{{ 1 not in seq }}\n{{ \"missing\" not in seq }}\n",
+   "inputs": {
+    "seq": [
+     1,
+     2,
+     3
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "True\nFalse\nFalse\nTrue\n",
+   "error": ""
+  },
+  {
+   "name": "int_arithmetic_exact.txt",
+   "source": "beyond 2**53: {{ 9007199254740993 + 0 }} {{ 9007199254740993 - 0 }} {{ 9007199254740993 * 1 }} {{ 9007199254740993 + true }}\nlarge product: {{ 3037000499 * 3037000499 }}\npast the int64 range: {{ 9223372036854775807 + 1 }} {{ -9223372036854775807 - 2 }} {{ 9223372036854775807 * 2 }}\nsum: {{ [9007199254740993, 1]|sum }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "beyond 2**53: 9007199254740993 9007199254740993 9007199254740993 9007199254740994\nlarge product: 9223372030926249001\npast the int64 range: 9223372036854775808 -9223372036854775809 18446744073709551614\nsum: 9007199254740994\n",
+   "error": ""
+  },
+  {
+   "name": "int_arithmetic_wide.txt",
+   "source": "{% set min = -170141183460469231731687303715884105727 - 1 -%}\npast the i128 range: {{ 170141183460469231731687303715884105727 + 1 }} {{ 340282366920938463463374607431768211455 - 1 }} {{ 170141183460469231731687303715884105728 + 170141183460469231731687303715884105727 }} {{ 2 ** 127 }} {{ 18446744073709551616 * 18446744073709551615 }}\nback into the i128 range: {{ 170141183460469231731687303715884105728 - 170141183460469231731687303715884105728 }} {{ 340282366920938463463374607431768211455 - 170141183460469231731687303715884105728 }} {{ 340282366920938463463374607431768211455 + min }} {{ 340282366920938463463374607431768211455 // 2 }} {{ 340282366920938463463374607431768211455 % 10 }} {{ 340282366920938463463374607431768211455 % -10 }}\nsmallest i128: {{ min }} {{ -170141183460469231731687303715884105728 }} {{ 170141183460469231731687303715884105728 * -1 }} {{ 0 - 170141183460469231731687303715884105728 }}\nnegated smallest i128: {{ -min }} {{ min // -1 }} {{ min % -1 }} {{ min * -1 }}\nnegated smallest i64: {% set x = -9223372036854775807 - 1 %}{{ -x }}\ncomparisons: {{ 340282366920938463463374607431768211455 == 340282366920938463463374607431768211455 }} {{ 340282366920938463463374607431768211455 > 170141183460469231731687303715884105728 }} {{ 170141183460469231731687303715884105728 < 340282366920938463463374607431768211455 }} {{ 340282366920938463463374607431768211455 != 340282366920938463463374607431768211455 - 1 }}\ntests: {{ 340282366920938463463374607431768211455 is divisibleby 5 }} {{ 340282366920938463463374607431768211455 is divisibleby 3 }} {{ 340282366920938463463374607431768211455 is divisibleby 2 }} {{ 340282366920938463463374607431768211455 is divisibleby 340282366920938463463374607431768211455 }} {{ -170141183460469231731687303715884105728 is even }} {{ 340282366920938463463374607431768211455 is odd }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "past the i128 range: 170141183460469231731687303715884105728 340282366920938463463374607431768211454 340282366920938463463374607431768211455 170141183460469231731687303715884105728 340282366920938463444927863358058659840\nback into the i128 range: 0 170141183460469231731687303715884105727 170141183460469231731687303715884105727 170141183460469231731687303715884105727 5 -5\nsmallest i128: -170141183460469231731687303715884105728 -170141183460469231731687303715884105728 -170141183460469231731687303715884105728 -170141183460469231731687303715884105728\nnegated smallest i128: 170141183460469231731687303715884105728 170141183460469231731687303715884105728 0 170141183460469231731687303715884105728\nnegated smallest i64: 9223372036854775808\ncomparisons: True True True True\ntests: True True False True True True\n",
+   "error": ""
+  },
+  {
+   "name": "int_div_by_zero.txt",
+   "source": "{{ 10 // 0 }}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: unable to calculate 10 // 0 (in int_div_by_zero.txt:1)"
+  },
+  {
+   "name": "int_float_default_base.txt",
+   "source": "default: {{ \"n/a\"|int(7) }}, {{ \"n/a\"|int(default=7) }}, {{ [1]|int(7) }}, {{ none|int(7) }}, {{ none|int }}\nbase: {{ \"ff\"|int(0, 16) }}, {{ \"0x1f\"|int(base=16) }}, {{ \"-0X1f\"|int(base=16) }}, {{ \"0b101\"|int(base=2) }}, {{ \"0o17\"|int(base=8) }}, {{ \"zz\"|int(base=36) }}\nbase fallback: {{ \"42.7\"|int(base=16) }}, {{ \"1\"|int(base=1) }}, {{ \"1f\"|int(0, base=10) }}\nfloat: {{ \"n/a\"|float(1.5) }}, {{ \"n/a\"|float(default=2) }}, {{ none|float(1.5) }}, {{ \"2.5\"|float(0.0) }}\nnone: {{ \"12\"|int(none, base=none) }}, {{ \"ff\"|int(none, 16) }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "default: 7, 7, 7, 7, 0\nbase: 255, 31, -31, 5, 15, 1295\nbase fallback: 42, 1, 0\nfloat: 1.5, 2, 1.5, 2.5\nnone: 12, 255\n",
+   "error": ""
+  },
+  {
+   "name": "int_rem_by_zero.txt",
+   "source": "{{ 10 % 0 }}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: unable to calculate 10 % 0 (in int_rem_by_zero.txt:1)"
+  },
+  {
+   "name": "join_attribute.txt",
+   "source": "attribute: {{ users|join(\", \", attribute=\"name\") }}, {{ users|join(\", \", \"name\") }}, {{ users|join(attribute=\"name\") }}\nkeyword: {{ users|join(d=\"-\", attribute=\"name\") }}, {{ [1, 2]|join(d=\"+\") }}\npath: {{ users|join(\"|\", attribute=\"tags.0\") }}\nmissing: {{ users|join(\"|\", attribute=\"missing\") }}\nnone: {{ users|join(none, \"name\") }}\nseparator: {{ [1, 2]|join(3) }}, {{ users|join(0, \"name\") }}\n",
+   "inputs": {
+    "users": [
+     {
+      "name": "a",
+      "tags": [
+       "x",
+       "y"
+      ]
+     },
+     {
+      "name": "b",
+      "tags": [
+       "z"
+      ]
+     },
+     {
+      "name": 42,
+      "tags": []
+     }
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "attribute: a, b, 42, a, b, 42, ab42\nkeyword: a-b-42, 1+2\npath: x|z|\nmissing: ||\nnone: ab42\nseparator: 132, a0b042\n",
+   "error": ""
+  },
+  {
+   "name": "join_attribute_escape.html",
+   "source": "{% set items = [{\"s\": \"<b>a</b>\"|safe}, {\"s\": \"<i>b</i>\"}] -%}\nsafe item: {{ items|join(\"<hr>\", attribute=\"s\") }}\nsafe joiner: {{ items|join(\"<hr>\"|safe, \"s\") }}\nunsafe: {{ items[1:]|join(\", \", \"s\") }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "safe item: <b>a</b>&lt;hr&gt;&lt;i&gt;b&lt;&#x2f;i&gt;\nsafe joiner: <b>a</b><hr>&lt;i&gt;b&lt;&#x2f;i&gt;\nunsafe: &lt;i&gt;b&lt;&#x2f;i&gt;\n",
+   "error": ""
+  },
+  {
+   "name": "kwarg_ifexpr.txt",
+   "source": "function-true: {{ namespace(name=x if x else 'default').name }}\nfunction-false: {{ namespace(name=empty if empty else 'default').name }}\nmissing-else: {{ namespace(name=empty if empty).name is undefined }}\nmultiple: {{ dict(a=1 if false else 2, b=3).a }}, {{ dict(a=1 if false else 2, b=3).b }}\nnested: {{ namespace(value=1 if false else 2 if false else 3).value }}\nfilter: {{ 'x\\ny'|indent(width=wide if wide else 2)|tojson }}\n{% macro echo(value) %}{{ value }}{% endmacro %}macro: {{ echo(value='left' if false else 'right') }}\n",
+   "inputs": {
+    "x": "value",
+    "empty": "",
+    "wide": 4
+   },
+   "templates": {},
+   "ok": true,
+   "content": "function-true: value\nfunction-false: default\nmissing-else: True\nmultiple: 2, 3\nnested: 3\nfilter: \"x\\n    y\"\nmacro: right\n",
+   "error": ""
+  },
+  {
+   "name": "list.txt",
+   "source": "{{ [1, 2, 3]|length }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "3\n",
+   "error": ""
+  },
+  {
+   "name": "literals.txt",
+   "source": "{{ true }}\n{{ false }}\n{{ null }}\n{{ 1.0 }}\n{{ 2 }}\n{{ [1, 2, 3] }}\n{{ {\"foo\": \"bar\"} }}\n{{ -9223372036854775808 }}\n{{ -170141183460469231731687303715884105728 }}\n{{ 170141183460469231731687303715884105727 }}\n{{ 340282366920938463463374607431768211455 }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "True\nFalse\n\n1.0\n2\n[1, 2, 3]\n{'foo': 'bar'}\n-9223372036854775808\n-170141183460469231731687303715884105728\n170141183460469231731687303715884105727\n340282366920938463463374607431768211455\n",
+   "error": ""
+  },
+  {
+   "name": "loop-recursion-error.txt",
+   "source": "{% for item in seq recursive %}\n  {{ loop(seq) }}\n{% endfor %}",
+   "inputs": {
+    "seq": [
+     1,
+     2,
+     3
+    ]
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: recursion limit exceeded (in loop-recursion-error.txt:1)"
+  },
+  {
+   "name": "loop.txt",
+   "source": "<ul>\n{% for item in seq %}\n    <li>{{ item }}</li>\n{% endfor %}\n</ul>\n",
+   "inputs": {
+    "seq": [
+     1,
+     2,
+     3
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "<ul>\n    <li>1</li>\n    <li>2</li>\n    <li>3</li>\n</ul>\n",
+   "error": ""
+  },
+  {
+   "name": "loop_bad_unpacking.txt",
+   "source": "<ul>\n{% for a, b in seq %}\n  <li>{{ a }}: {{ b }}\n{% endfor %}\n</ul>\n",
+   "inputs": {
+    "seq": [
+     1,
+     2,
+     3
+    ]
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "cannot unpack: value is not iterable (in loop_bad_unpacking.txt:2)"
+  },
+  {
+   "name": "loop_bad_unpacking_wrong_len.txt",
+   "source": "<ul>\n{% for a, b in seq %}\n  <li>{{ a }}: {{ b }}\n{% endfor %}\n</ul>\n",
+   "inputs": {
+    "seq": [
+     [
+      1,
+      2,
+      3
+     ],
+     [
+      2,
+      3,
+      4
+     ],
+     [
+      3,
+      4,
+      5
+     ]
+    ]
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "cannot unpack: sequence of wrong length (expected 2, got 3) (in loop_bad_unpacking_wrong_len.txt:2)"
+  },
+  {
+   "name": "loop_changed.txt",
+   "source": "simple: {% for x in items %}{{ loop.changed(x) }} {% endfor %}\nargs: {% for x in items %}{{ loop.changed(x, \"k\") }} {% endfor %}\ngroups: {% for row in rows %}{% if loop.changed(row.group) %}[{{ row.group }}]{% endif %}{{ row.name }}{% endfor %}\nnested: {% for x in [1, 2] %}{% for y in [1, 1] %}{{ loop.changed(y) }} {% endfor %}{% endfor %}\nrecursive: {% for item in tree recursive %}{{ loop.depth }}:{{ loop.changed(item.group) }};{% if item.children %}{{ loop(item.children) }}{% endif %}{% endfor %}\n",
+   "inputs": {
+    "items": [
+     1,
+     1,
+     2,
+     2,
+     1
+    ],
+    "rows": [
+     {
+      "group": "a",
+      "name": "one"
+     },
+     {
+      "group": "a",
+      "name": "two"
+     },
+     {
+      "group": "b",
+      "name": "three"
+     }
+    ],
+    "tree": [
+     {
+      "group": "x",
+      "children": [
+       {
+        "group": "y",
+        "children": []
+       },
+       {
+        "group": "y",
+        "children": []
+       }
+      ]
+     },
+     {
+      "group": "x",
+      "children": []
+     }
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "simple: True False True False True args: True False True False True groups: [a]onetwo[b]threenested: True False True False recursive: 1:True;2:True;2:False;1:False;",
+   "error": ""
+  },
+  {
+   "name": "loop_controls.txt",
+   "source": "{% for item in range(10) -%}\n  {%- if item is odd %}{% continue %}{% endif %}\n  {%- if item > 5 %}{% break %}{% endif %}\n  {{- item }}\n{%- endfor %}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "syntax error: unknown statement continue (in loop_controls.txt:2)"
+  },
+  {
+   "name": "loop_dictsort.txt",
+   "source": "key implied:\n{%- for key, value in map|dictsort %}\n* {{ key }}: {{ value }}\n{%- endfor %}\nkey explicit:\n{%- for key, value in map|dictsort(by=\"key\") %}\n* {{ key }}: {{ value }}\n{%- endfor %}\nvalue:\n{%- for key, value in map|dictsort(by=\"value\") %}\n* {{ key }}: {{ value }}\n{%- endfor %}\nreverse:\n{%- for key, value in map|dictsort(reverse=true) %}\n* {{ key }}: {{ value }}\n{%- endfor %}\ncase_sensitive:\n{%- for key, value in map|dictsort(case_sensitive=true) %}\n* {{ key }}: {{ value }}\n{%- endfor %}",
+   "inputs": {
+    "map": {
+     "foo": 1,
+     "bar": 2,
+     "baz": 100,
+     "Blafasel": "aha"
+    }
+   },
+   "templates": {},
+   "ok": true,
+   "content": "key implied:* bar: 2* baz: 100* Blafasel: aha* foo: 1key explicit:* bar: 2* baz: 100* Blafasel: aha* foo: 1value:* foo: 1* bar: 2* baz: 100* Blafasel: ahareverse:* foo: 1* Blafasel: aha* baz: 100* bar: 2case_sensitive:* Blafasel: aha* bar: 2* baz: 100* foo: 1",
+   "error": ""
+  },
+  {
+   "name": "loop_else.txt",
+   "source": "{% for item in seq %}\n  should not happen\n{% else %}\n  else block!\n{% endfor %}\n",
+   "inputs": {
+    "seq": []
+   },
+   "templates": {},
+   "ok": true,
+   "content": "  else block!\n",
+   "error": ""
+  },
+  {
+   "name": "loop_else2.txt",
+   "source": "{%- for item in seq %}\n  - {{ item }}\n{%- else %}\n  should not happen\n{%- endfor %}\n",
+   "inputs": {
+    "seq": [
+     1,
+     2,
+     3
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "  - 1  - 2  - 3",
+   "error": ""
+  },
+  {
+   "name": "loop_filter.txt",
+   "source": "{%- for item in seq if item is even and loop is undefined %}\n- {{ item }} ({{ loop.index }} / {{ loop.length }})\n{%- endfor %}\n",
+   "inputs": {
+    "seq": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "- 2 (1 / 5)- 4 (2 / 5)- 6 (3 / 5)- 8 (4 / 5)- 10 (5 / 5)",
+   "error": ""
+  },
+  {
+   "name": "loop_over_non_iterable.txt",
+   "source": "[{% for item in seq %}{% endfor %}]\n",
+   "inputs": {
+    "seq": 42
+   },
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: number is not iterable (in loop_over_non_iterable.txt:1)"
+  },
+  {
+   "name": "loop_over_none.txt",
+   "source": "[{% for item in seq %}{% endfor %}]\n",
+   "inputs": {
+    "seq": null
+   },
+   "templates": {},
+   "ok": true,
+   "content": "[]\n",
+   "error": ""
+  },
+  {
+   "name": "loop_over_string.txt",
+   "source": "{% for char in \"abcdefg\" -%}\n  {{ char }}\n{% endfor %}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "a\nb\nc\nd\ne\nf\ng\n",
+   "error": ""
+  },
+  {
+   "name": "loop_over_undefined.txt",
+   "source": "[{% for item in seq %}{% endfor %}]\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "[]\n",
+   "error": ""
+  },
+  {
+   "name": "loop_recursive.txt",
+   "source": "<ul class=\"nav\">\n{% for item in nav recursive %}\n  <li><a href={{ item.link }}\">{{ item.title }}</a>{%\n    if item.children %}<ul>{{ loop(item.children) }}</ul>{% endif %}</li>\n{% endfor %}\n</ul>\n\n<ul class=\"nav\">\n{% for item in nav recursive %}\n  <li><a href={{ item.link }}\">{{ item.title }}</a>{%\n    if item.children %}<ul>{{ loop(item.children)|upper }}</ul>{% endif %}</li>\n{% endfor %}\n</ul>\n",
+   "inputs": {
+    "nav": [
+     {
+      "link": "/",
+      "title": "Index"
+     },
+     {
+      "link": "/docs",
+      "title": "Docs",
+      "children": [
+       {
+        "link": "/docs/installation",
+        "title": "Installation",
+        "children": [
+         {
+          "link": "/docs/installation/quickstart",
+          "title": "Quickstart"
+         },
+         {
+          "link": "/docs/installation/advanced",
+          "title": "Advanced"
+         }
+        ]
+       },
+       {
+        "link": "/docs/faq",
+        "title": "FAQ"
+       }
+      ]
+     }
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "<ul class=\"nav\">\n  <li><a href=/\">Index</a></li>\n  <li><a href=/docs\">Docs</a><ul>  <li><a href=/docs/installation\">Installation</a><ul>  <li><a href=/docs/installation/quickstart\">Quickstart</a></li>\n  <li><a href=/docs/installation/advanced\">Advanced</a></li>\n</ul></li>\n  <li><a href=/docs/faq\">FAQ</a></li>\n</ul></li>\n</ul>\n\n<ul class=\"nav\">\n  <li><a href=/\">Index</a></li>\n  <li><a href=/docs\">Docs</a><ul>  <LI><A HREF=/DOCS/INSTALLATION\">INSTALLATION</A><UL>  <LI><A HREF=/DOCS/INSTALLATION/QUICKSTART\">QUICKSTART</A></LI>\n  <LI><A HREF=/DOCS/INSTALLATION/ADVANCED\">ADVANCED</A></LI>\n</UL></LI>\n  <LI><A HREF=/DOCS/FAQ\">FAQ</A></LI>\n</ul></li>\n</ul>\n",
+   "error": ""
+  },
+  {
+   "name": "loop_recursive_alias.txt",
+   "source": "<ul class=\"nav\">\n{% for item in nav recursive %}\n  {% set parent = loop %}\n  {% for color in ['blue', 'red'] %}\n    <li class={{ color }}><a href={{ item.link }}\">{{ item.title }}</a>{%\n      if item.children %}<ul>{{ parent(item.children) }}</ul>{% endif %}</li>\n  {% endfor %}\n{% endfor %}\n</ul>\n",
+   "inputs": {
+    "nav": [
+     {
+      "link": "/",
+      "title": "Index"
+     },
+     {
+      "link": "/docs",
+      "title": "Docs",
+      "children": [
+       {
+        "link": "/docs/installation",
+        "title": "Installation",
+        "children": [
+         {
+          "link": "/docs/installation/quickstart",
+          "title": "Quickstart"
+         },
+         {
+          "link": "/docs/installation/advanced",
+          "title": "Advanced"
+         }
+        ]
+       },
+       {
+        "link": "/docs/faq",
+        "title": "FAQ"
+       }
+      ]
+     }
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "<ul class=\"nav\">\n    <li class=blue><a href=/\">Index</a></li>\n    <li class=red><a href=/\">Index</a></li>\n    <li class=blue><a href=/docs\">Docs</a><ul>    <li class=blue><a href=/docs/installation\">Installation</a><ul>    <li class=blue><a href=/docs/installation/quickstart\">Quickstart</a></li>\n    <li class=red><a href=/docs/installation/quickstart\">Quickstart</a></li>\n    <li class=blue><a href=/docs/installation/advanced\">Advanced</a></li>\n    <li class=red><a href=/docs/installation/advanced\">Advanced</a></li>\n</ul></li>\n    <li class=red><a href=/docs/installation\">Installation</a><ul>    <li class=blue><a href=/docs/installation/quickstart\">Quickstart</a></li>\n    <li class=red><a href=/docs/installation/quickstart\">Quickstart</a></li>\n    <li class=blue><a href=/docs/installation/advanced\">Advanced</a></li>\n    <li class=red><a href=/docs/installation/advanced\">Advanced</a></li>\n</ul></li>\n    <li class=blue><a href=/docs/faq\">FAQ</a></li>\n    <li class=red><a href=/docs/faq\">FAQ</a></li>\n</ul></li>\n    <li class=red><a href=/docs\">Docs</a><ul>    <li class=blue><a href=/docs/installation\">Installation</a><ul>    <li class=blue><a href=/docs/installation/quickstart\">Quickstart</a></li>\n    <li class=red><a href=/docs/installation/quickstart\">Quickstart</a></li>\n    <li class=blue><a href=/docs/installation/advanced\">Advanced</a></li>\n    <li class=red><a href=/docs/installation/advanced\">Advanced</a></li>\n</ul></li>\n    <li class=red><a href=/docs/installation\">Installation</a><ul>    <li class=blue><a href=/docs/installation/quickstart\">Quickstart</a></li>\n    <li class=red><a href=/docs/installation/quickstart\">Quickstart</a></li>\n    <li class=blue><a href=/docs/installation/advanced\">Advanced</a></li>\n    <li class=red><a href=/docs/installation/advanced\">Advanced</a></li>\n</ul></li>\n    <li class=blue><a href=/docs/faq\">FAQ</a></li>\n    <li class=red><a href=/docs/faq\">FAQ</a></li>\n</ul></li>\n</ul>\n",
+   "error": ""
+  },
+  {
+   "name": "loop_unpacking.txt",
+   "source": "<ul>\n{% for op, (a, b) in seq %}\n  <li>{{ a }} {{ op }} {{ b }} = ?\n{% endfor %}\n</ul>\n",
+   "inputs": {
+    "seq": [
+     [
+      "+",
+      [
+       1,
+       2
+      ]
+     ],
+     [
+      "-",
+      [
+       3,
+       4
+      ]
+     ]
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "<ul>\n  <li>1 + 2 = ?\n  <li>3 - 4 = ?\n</ul>\n",
+   "error": ""
+  },
+  {
+   "name": "loop_var.txt",
+   "source": "{% for item in seq %}\n  {{ item }} ({{ loop.index }} of {{ loop.length }})\n    first={{ loop.first }}\n    last={{ loop.last }}\n    revindex={{ loop.revindex }}\n    revindex0={{ loop.revindex0 }}\n    cycle={{ loop.cycle(\"odd\", \"even\") }}\n    previtem={{ loop.previtem }}\n    nextitem={{ loop.nextitem }}\n{% endfor %}\n",
+   "inputs": {
+    "seq": [
+     "a",
+     "b",
+     "c",
+     "d"
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "  a (1 of 4)\n    first=True\n    last=False\n    revindex=4\n    revindex0=3\n    cycle=odd\n    previtem=\n    nextitem=b\n  b (2 of 4)\n    first=False\n    last=False\n    revindex=3\n    revindex0=2\n    cycle=even\n    previtem=a\n    nextitem=c\n  c (3 of 4)\n    first=False\n    last=False\n    revindex=2\n    revindex0=1\n    cycle=odd\n    previtem=b\n    nextitem=d\n  d (4 of 4)\n    first=False\n    last=True\n    revindex=1\n    revindex0=0\n    cycle=even\n    previtem=c\n    nextitem=\n",
+   "error": ""
+  },
+  {
+   "name": "macro_basic.txt",
+   "source": "{% macro add(a, b) %}{{ a }}|{{ b }}{% endmacro -%}\n{{ add(1, 2) }}\n{{ add(a=1, b=2) }}\n{{ add(b=2, a=1) }}\n{{ add(1, b=2) }}\n{{ add.name }}\n{{ add.arguments }}\n{{ add.caller }}\n{{ add }}",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "1|2\n1|2\n1|2\n1|2\nadd\n['a', 'b']\nFalse\n<macro add>",
+   "error": ""
+  },
+  {
+   "name": "macro_caller.txt",
+   "source": "{% macro render_dialog(title, class='dialog') -%}\n    <div class=\"{{ class }}\">\n        <h2>{{ title }}</h2>\n        <div class=\"contents\">\n            {{ caller() }}\n        </div>\n    </div>\n{%- endmacro %}\n\n{% call render_dialog('Hello World') %}\n    This is a simple dialog rendered by using a macro and\n    a call block.\n{% endcall %}\n\ncaller: {{ render_dialog.caller }}",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "\n<div class=\"dialog\">\n        <h2>Hello World</h2>\n        <div class=\"contents\">\n                This is a simple dialog rendered by using a macro and\n    a call block.\n\n        </div>\n    </div>\ncaller: True",
+   "error": ""
+  },
+  {
+   "name": "macro_caller_methods.txt",
+   "source": "{% macro info(a, b) %}\n  closure: {{ closure }}\n  name: {{ caller.name }}\n  args: {{ caller.arguments }}\n  caller: {{ caller.caller }}\n  a: {{ a }}\n  b: {{ b }}\n  result: {{ caller(a, b) }}\n{% endmacro %}\n\n{% set closure = \"other closure\" %}\n{% call(a, b) info(1, 2) %}{{ [a, b, closure] }}{% endcall %}",
+   "inputs": {
+    "closure": "original closure"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "\n  closure: other closure\n  name: caller\n  args: ['a', 'b']\n  caller: False\n  a: 1\n  b: 2\n  result: [1, 2, 'other closure']\n",
+   "error": ""
+  },
+  {
+   "name": "macro_calling_macro.txt",
+   "source": "{%- from \"call_macro.txt\" import call %}\n{%- macro my_macro(value) %}[{{ value }}]{% endmacro %}\n{{- call(my_macro, 42) }}",
+   "inputs": {},
+   "templates": {
+    "call_macro.txt": "{% macro call(other, arg) %}{{ other(arg) }}{% endmacro %}"
+   },
+   "ok": true,
+   "content": "[42]",
+   "error": ""
+  },
+  {
+   "name": "macro_closure_behavior.txt",
+   "source": "{%- macro before_closure() %}{{ closure }}{% endmacro %}\n{%- set closure = 1 %}\n{%- macro after_closure() %}{{ closure }}{% endmacro %}\n{%- set closure = 2 %}\n{%- macro after_closure_reset() %}{{ closure }}{% endmacro %}\n{{ before_closure() }}\n{{ after_closure() }}\n{{ after_closure_reset() }}",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "2\n2\n2",
+   "error": ""
+  },
+  {
+   "name": "macro_extends.txt",
+   "source": "{%- extends template %}\n{%- macro foo() %}inside foo{% endmacro %}\n{%- block title %}{{ foo() }}{% endblock %}\n{%- block body %}new body{% endblock %}",
+   "inputs": {
+    "template": "simple_layout.txt"
+   },
+   "templates": {
+    "simple_layout.txt": "<title>{% block title %}default title{% endblock %}</title>\n{% block body %}default body{% endblock %}\n"
+   },
+   "ok": true,
+   "content": "<title>inside foo</title>\nnew body",
+   "error": ""
+  },
+  {
+   "name": "macro_hoisting.txt",
+   "source": "{% macro first(param) %}first: {{ second(param )}}{% endmacro %}\n{% macro second(param) %}second: {{ param }}{% endmacro %}\n{{ first(42) }}",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "first: second: 42",
+   "error": ""
+  },
+  {
+   "name": "macro_import.txt",
+   "source": "{% from \"include_with_var_and_macro.txt\" import title, helper, missing -%}\nmissing: {{ missing }}\ntitle: {{ title }}\nhelper: {{ helper(\"a\", \"b\") }}\n",
+   "inputs": {
+    "c": "The C Variable"
+   },
+   "templates": {
+    "include_with_var_and_macro.txt": "{% set title = \"The Title\" %}\n{% macro helper(a, b) %}{{ [a, b, c] }}{% endmacro %}\nShould not show up"
+   },
+   "ok": true,
+   "content": "missing: \ntitle: The Title\nhelper: ['a', 'b', 'The C Variable']\n",
+   "error": ""
+  },
+  {
+   "name": "macro_import2.txt",
+   "source": "{% import \"include_with_var_and_macro.txt\" as helpers -%}\n{{ dict(helpers) }}\nmissing: {{ helpers.missing }}\ntitle: {{ helpers.title }}\nhelper: {{ helpers.helper(\"a\", \"b\") }}",
+   "inputs": {
+    "c": "The C Variable"
+   },
+   "templates": {
+    "include_with_var_and_macro.txt": "{% set title = \"The Title\" %}\n{% macro helper(a, b) %}{{ [a, b, c] }}{% endmacro %}\nShould not show up"
+   },
+   "ok": true,
+   "content": "{'helper': <macro helper>, 'title': 'The Title'}\nmissing: \ntitle: The Title\nhelper: ['a', 'b', 'The C Variable']",
+   "error": ""
+  },
+  {
+   "name": "macro_include.txt",
+   "source": "{%- include \"example_macro.txt\" %}\n{%- set d = \"should never show up\" %}\n{{ example(1, 2, 3) }}\n{{ example(1, 2) }}",
+   "inputs": {},
+   "templates": {
+    "example_macro.txt": "{% set d = \"closure\" -%}\n{% macro example(a, b, c=\"default\") %}{{ [a, b, c, d] }}{% endmacro -%}"
+   },
+   "ok": true,
+   "content": "[1, 2, 3, 'closure']\n[1, 2, 'default', 'closure']",
+   "error": ""
+  },
+  {
+   "name": "macro_kwargs.txt",
+   "source": "{% macro foo(a, b, c, d) %}{{ [a, b, c, d] }}{% endmacro -%}\n{{ foo(1, 2, 3) }}\n{{ foo({\"blub\": \"blah\"}) }}\n{{ foo(a=1, b=2, c=3) }}\n{{ foo(a=1, b=2, c=3, d=4) }}",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "[1, 2, 3, undefined]\n[{'blub': 'blah'}, undefined, undefined, undefined]\n[1, 2, 3, undefined]\n[1, 2, 3, 4]",
+   "error": ""
+  },
+  {
+   "name": "macro_recursive.txt",
+   "source": "{%- macro nest(children) -%}\n    <nest>\n    {%- for child in children -%}\n        <child>{{ nest(child.children) }}</child>\n    {%- endfor -%}\n    </nest>\n{%- endmacro -%}\n{{ nest(top_level) }}\n",
+   "inputs": {
+    "top_level": [
+     {
+      "children": [
+       {
+        "children": []
+       },
+       {
+        "children": []
+       }
+      ]
+     },
+     {
+      "children": [
+       {
+        "children": []
+       }
+      ]
+     }
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "<nest><child><nest><child><nest></nest></child><child><nest></nest></child></nest></child><child><nest><child><nest></nest></child></nest></child></nest>\n",
+   "error": ""
+  },
+  {
+   "name": "macro_recursive_alias.txt",
+   "source": "{%- macro nest(children) -%}\n    <nest>\n    {%- for child in children -%}\n        <child>{{ nest(child.children) }}</child>\n    {%- endfor -%}\n    </nest>\n{%- endmacro -%}\n{% set not_nest = nest %}\n{{ not_nest(top_level) }}\n",
+   "inputs": {
+    "top_level": [
+     {
+      "children": [
+       {
+        "children": []
+       },
+       {
+        "children": []
+       }
+      ]
+     },
+     {
+      "children": [
+       {
+        "children": []
+       }
+      ]
+     }
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "<nest><child><nest><child><nest></nest></child><child><nest></nest></child></nest></child><child><nest><child><nest></nest></child></nest></child></nest>\n",
+   "error": ""
+  },
+  {
+   "name": "map.txt",
+   "source": "{{ {\"foo\":\"bar\"}.foo }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "bar\n",
+   "error": ""
+  },
+  {
+   "name": "map_keys.txt",
+   "source": "{{ {1: 'a', 2: 'b'} }}\n{{ {1: 'x'}[1] }}|{{ {1: 'x'}[1.0] }}|{{ {1: 'x'}[true] }}|{{ {1: 'x'}['1'] is undefined }}|{{ {true: 'x'}[1] }}\n{{ true in {1: 2} }}|{{ 1.0 in {1: 2} }}|{{ \"1\" in {1: 2} }}|{{ 1 in {\"1\": 2} }}\n{{ {true: 'a', 1: 'b'} }}|{{ {1: 'a', 1.0: 'b'} }}|{{ {false: 'a', 0: 'b', 0.0: 'c'} }}\n{{ {1: 'a', '1': 'b'} }}|{{ {1: 'a', '1': 'b'}|length }}\n{{ {none: 3, 2: 1, \"a\": 2}|list }}\n{{ {none: 1}[none] }}|{{ {1.5: 'a'}[1.5] }}|{{ {(1, 2): 'x'}[(1, 2)] }}|{{ {(1, 2): 'x'} }}\n{{ {1: 'a'} == {'1': 'a'} }}|{{ {1: 2} == {true: 2} }}|{{ {1: 'a'}|attr('1') is undefined }}\n{% for k, v in {1: 'b', 2: 'a'}|items %}{{ k + 1 }}{{ v }}{% endfor %}\n{{ {2: 3, 10: 2}|dictsort }}|{{ {2: 3, 10: 2}|list }}|{{ {2: 3, 10: 2}|sort }}\n{{ dict({1: 2}, x=3) }}\n{{ {9: 1} < {10: 1} }}|{{ [{10: 1}, {9: 1}]|sort }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "{1: 'a', 2: 'b'}\nx|x|x|True|x\nTrue|True|False|False\n{True: 'b'}|{1: 'b'}|{False: 'c'}\n{1: 'a', '1': 'b'}|2\n[None, 2, 'a']\n1|a|x|{(1, 2): 'x'}\nFalse|True|True\n2b3a[(2, 3), (10, 2)]|[2, 10]|[2, 10]\n{1: 2, 'x': 3}\nTrue|[{9: 1}, {10: 1}]\n",
+   "error": ""
+  },
+  {
+   "name": "math.txt",
+   "source": "should be -2.5: {{ 1.5 * 2.5 * 2 / 3 - var }}\nshould be -3.0: {{ 1.5 * 2.5 * 2 // 3 - var }}\nshould be 2.0: {{ 4 / 2 }}\nshould be 2: {{ 4 // 2 }}\nshould be 0: {{ 1 - 1 }}\nshould be 0: {{1-1}}\nshould be -1: {{ -1 }}\n",
+   "inputs": {
+    "var": 5
+   },
+   "templates": {},
+   "ok": true,
+   "content": "should be -2.5: -2.5\nshould be -3.0: -3.0\nshould be 2.0: 2.0\nshould be 2: 2\nshould be 0: 0\nshould be 0: 0\nshould be -1: -1\n",
+   "error": ""
+  },
+  {
+   "name": "mul.txt",
+   "source": "{{ range(3) * 3 }}\n{{ \"foo\" * 3 }}\n{{ [1, 2] * 2 }}\n{{ [1, 2, 3, 4][:2] * 2 }}\n{{ 2 * [1, 2] }}\n{{ 2 * \"foo\" }}\n{{ \"foo\" * -1 }}|{{ -2 * \"foo\" }}|{{ [1, 2] * -1 }}|{{ -1 * (1, 2) }}|{{ range(3) * -2 }}|{{ \"foo\" * -9223372036854775809 }}|{{ [1, 2] * -9223372036854775809 }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "[0, 1, 2, 0, 1, 2, 0, 1, 2]\nfoofoofoo\n[1, 2, 1, 2]\n[1, 2, 1, 2]\n[1, 2, 1, 2]\nfoofoo\n||[]|()|[]||[]\n",
+   "error": ""
+  },
+  {
+   "name": "mul_safe.html",
+   "source": "{{ (\"<a>\"|safe) * 2 }}|{{ 2 * (\"<a>\"|safe) }}|{{ \"<a>\" * 2 }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "<a><a>|<a><a>|&lt;a&gt;&lt;a&gt;\n",
+   "error": ""
+  },
+  {
+   "name": "namespace.txt",
+   "source": "{%- set ns = namespace() %}\n{%- set ns.foo = 0 %}\n{%- for count in range(10) %}\n  {%- set ns.foo = ns.foo + count %}\n{%- endfor %}\n{{- ns }}\n---\n{% set ns.foo = namespace() %}\n{%- set ns.foo.bar = 42 %}\n{{- ns }}\n---\n{% set ns = namespace(found=true) %}\n{{- ns }}\n---\n{% set ns = namespace({\"found\": true}) %}\n{{- ns }}",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "{'foo': 45}\n---\n{'foo': {'bar': 42}}\n---\n{'found': True}\n---\n{'found': True}",
+   "error": ""
+  },
+  {
+   "name": "namespace_bad.txt",
+   "source": "{{ namespace(42) }}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: expected object or keyword arguments, got number (in namespace_bad.txt:1)"
+  },
+  {
+   "name": "odd_even_floats.txt",
+   "source": "integral floats: {{ 3.0 is odd }} {{ -3.0 is odd }} {{ 4.0 is even }} {{ -0.0 is even }} {{ 1e20 is even }} {{ 1e20 is odd }} {{ 1e300 is even }}\nother floats: {{ 1.5 is odd }} {{ 1.5 is even }} {{ 1e400 is odd }} {{ 1e400 is even }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "integral floats: True True True True True False True\nother floats: False False False False\n",
+   "error": ""
+  },
+  {
+   "name": "opfilters.txt",
+   "source": "{{ objects|selectattr(\"val\", \"==\", 2)|map(attribute=\"name\") }}\n{{ objects|selectattr(\"val\", \"!=\", 2)|map(attribute=\"name\") }}\n{{ objects|selectattr(\"val\", \">\", 2)|map(attribute=\"name\") }}\n{{ objects|selectattr(\"val\", \">=\", 2)|map(attribute=\"name\") }}\n{{ objects|selectattr(\"val\", \"<\", 2)|map(attribute=\"name\") }}\n{{ objects|selectattr(\"val\", \"<=\", 2)|map(attribute=\"name\") }}\n{{ objects|selectattr(\"val\", \"in\", [1, 3])|map(attribute=\"name\") }}",
+   "inputs": {
+    "objects": [
+     {
+      "val": 1,
+      "name": "One"
+     },
+     {
+      "val": 2,
+      "name": "Two"
+     },
+     {
+      "val": 3,
+      "name": "Three"
+     }
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "['Two']\n['One', 'Three']\n['Three']\n['Two', 'Three']\n['One']\n['One', 'Two']\n['One', 'Three']",
+   "error": ""
+  },
+  {
+   "name": "or.txt",
+   "source": "{{ 42 or 23 }}\n{{ 0 or 23 }}\n{{ none or 23 }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "42\n23\n23\n",
+   "error": ""
+  },
+  {
+   "name": "pow.txt",
+   "source": "negative: {{ 2 ** -1 }}, {{ (-2) ** -2 }}, {{ 4 ** -0.5 }}, {{ 2.0 ** -2 }}, {{ true ** -1 }}\npositive: {{ 2 ** 3 }}, {{ 2.0 ** 3 }}, {{ 0 ** 0 }}, {{ 0.0 ** 0 }}, {{ 0 ** 2 }}, {{ true ** 2 }}, {{ 2 ** true }}\nexact: {{ 3 ** 39 }}, {{ 2 ** 100 }}, {{ (-2) ** 127 }}, {{ (-1) ** 1001 }}, {{ 1 ** 100000 }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "negative: 0.5, 0.25, 0.5, 0.25, 1.0\npositive: 8, 8.0, 1, 1.0, 0, 1, 2\nexact: 4052555153018976267, 1267650600228229401496703205376, -170141183460469231731687303715884105728, -1, 1\n",
+   "error": ""
+  },
+  {
+   "name": "required_block.txt",
+   "source": "{% extends \"required_layout.txt\" %}\n{% block body %}Provide steps to demonstrate the bug.{% endblock %}\n",
+   "inputs": {},
+   "templates": {
+    "required_layout.txt": "before[{% block body required %}{% endblock %}]after"
+   },
+   "ok": true,
+   "content": "before[Provide steps to demonstrate the bug.]after",
+   "error": ""
+  },
+  {
+   "name": "required_block_intermediate_required.txt",
+   "source": "{% extends \"required_mid.txt\" %}\n",
+   "inputs": {},
+   "templates": {
+    "required_mid.txt": "{% extends \"required_layout.txt\" %}{% block body required %} {% endblock %}",
+    "required_layout.txt": "before[{% block body required %}{% endblock %}]after"
+   },
+   "ok": true,
+   "content": "before[ ]after",
+   "error": ""
+  },
+  {
+   "name": "round_method.txt",
+   "source": "ceil: {{ 2.1|round(method=\"ceil\") }}, {{ -2.5|round(method=\"ceil\") }}, {{ -0.4|round(method=\"ceil\") }}, {{ 1.001|round(2, \"ceil\") }}, {{ 1234.5|round(-2, \"ceil\") }}\nfloor: {{ 2.19|round(1, \"floor\") }}, {{ 2.3|round(1, \"floor\") }}, {{ -2.5|round(method=\"floor\") }}, {{ 1299.9|round(-2, \"floor\") }}\nkwargs: {{ 1.5|round(precision=0) }}, {{ 42.55|round(precision=1, method=\"floor\") }}, {{ 2.5|round(method=\"common\") }}, {{ 2.55|round(1, method=\"ceil\") }}\nint: {{ 15|round(-1) }}, {{ 25|round(-1) }}, {{ 35|round(-1) }}, {{ -15|round(-1) }}, {{ 1250|round(-2) }}, {{ 1251|round(-2) }}, {{ 7|round(-50) }}\nint method: {{ 5|round(2) }}, {{ 5|round(method=\"ceil\") }}, {{ 11|round(-1, \"ceil\") }}, {{ 11|round(-1, \"floor\") }}, {{ -11|round(-1, \"floor\") }}\nnone: {{ 2.5|round(none) }}, {{ 2.25|round(1, none) }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "ceil: 3.0, -2.0, 0.0, 1.01, 1300.0\nfloor: 2.1, 2.3, -3.0, 1200.0\nkwargs: 2.0, 42.5, 2.0, 2.6\nint: 20, 20, 40, -20, 1200, 1300, 0\nint method: 5, 5, 20, 10, -20\nnone: 2.0, 2.2\n",
+   "error": ""
+  },
+  {
+   "name": "self.txt",
+   "source": "1:[{% block title %}{{ var }}{% endblock %}]\n2:({{ self.title() }})\n",
+   "inputs": {
+    "var": "foobar"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "1:[foobar]\n2:(foobar)\n",
+   "error": ""
+  },
+  {
+   "name": "set.txt",
+   "source": "Basic:\n{{ foo }}\n{% set foo = \"new value\" %}\n{{ foo }}\n{% with %}\n  {% set foo = \"new value 2\" %}\n  {{ foo }}\n{% endwith %}\n{{ foo }}\n\nInto Loop:\n{% for item in [1, 2, 3] %}\n  {{ item }}\n  {% set item = item * 2 %}\n  {{ item }}\n{% endfor %}\n\nConditional:\n{% if true %}{% set foo = \"was true\" %}{% endif %}\n{{ foo }}\n\nMultiline:\n{% set multiline = \"\nhello\nworld\" %}\n{{ multiline }}\n\nMultiline:\n{% set multiline = \"hello\nworld\" %}\n{{ multiline }}\n\nBlock:\n{% set var %}This is a {{ foo }}{% endset %}\n[{{ var }}]\n\nFilter block\n{% set upper_var | upper %}This is a {{ foo }}{% endset %}\n[{{ upper_var }}]\n\nSet with +\n{% set set_plus = \"hello\" + \"world\" %}\n{{ set_plus }}",
+   "inputs": {
+    "foo": "root value"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "Basic:\nroot value\nnew value\n  new value 2\nnew value\n\nInto Loop:\n  1\n  2\n  2\n  4\n  3\n  6\n\nConditional:\nwas true\n\nMultiline:\n\nhello\nworld\n\nMultiline:\nhello\nworld\n\nBlock:\n[This is a was true]\n\nFilter block\n[THIS IS A WAS TRUE]\n\nSet with +\nhelloworld",
+   "error": ""
+  },
+  {
+   "name": "slicing.txt",
+   "source": "{{ hello[:] }}\n{{ hello[1:] }}\n{{ hello[1:-1] }}\n{{ hello[::2] }}\n{{ hello[2:10] }}\n{{ hello[2:10:2] }}\n{{ intrange[:] }}\n{{ intrange[1:] }}\n{{ intrange[1:-1] }}\n{{ intrange[::2] }}\n{{ intrange[2:10] }}\n{{ intrange[2:10:2] }}\n{{ intrange[2:10][0] }}\n{{ intrange[2:10][2:][0] }}\n{{ intrange[::-1] }}\n{{ intrange[::-2] }}\n{{ intrange[4:2:-1] }}\n{{ intrange[4:2:-2] }}\n{{ intrange[-5::-1] }}\n{{ intrange[-5:2:-1] }}\n{{ intrange[:0:-1] }}\n{{ intrange[:-1:-1] }}\n{{ intrange[100::-3] }}\n{{ intrange[-100::-1] }}\n{{ intrange[3:3:-1] }}\n{{ [][::-1] }}\n{{ \"\"[::-1] }}\n{{ hello[:0:-1] }}\n{{ (1, 2, 3)[:0:-1] }}\n{{ range(3)[:0:-1] }}\n",
+   "inputs": {
+    "hello": "Hällo Wörld",
+    "intrange": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "Hällo Wörld\nällo Wörld\nällo Wörl\nHloWrd\nllo Wörl\nloWr\n[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\n[1, 2, 3, 4, 5, 6, 7, 8, 9]\n[1, 2, 3, 4, 5, 6, 7, 8]\n[0, 2, 4, 6, 8]\n[2, 3, 4, 5, 6, 7, 8, 9]\n[2, 4, 6, 8]\n2\n4\n[9, 8, 7, 6, 5, 4, 3, 2, 1, 0]\n[9, 7, 5, 3, 1]\n[4, 3]\n[4]\n[5, 4, 3, 2, 1, 0]\n[5, 4, 3]\n[9, 8, 7, 6, 5, 4, 3, 2, 1]\n[]\n[9, 6, 3, 0]\n[]\n[]\n[]\n\ndlröW ollä\n(3, 2)\n[2, 1]\n",
+   "error": ""
+  },
+  {
+   "name": "sort_multiple_attributes.txt",
+   "source": "basic: {{ [{'a': 1, 'b': 2, 'c': 5}, {'a': 2, 'b': 1, 'c': 6}]|sort(attribute='b,a') }}\nreverse: {{ cities|sort(attribute='name,country', reverse=true)|map(attribute='country')|join(', ') }}\nempty parts: {{ [{'a': 1, 'b': 2}, {'a': 2, 'b': 1}]|sort(attribute='b,') }}, {{ [{'a': 1, 'b': 2}, {'a': 2, 'b': 1}]|sort(attribute='b,,a') }}\nstable: {{ [{'a': 1, 'b': 1, 'c': 1}, {'a': 1, 'b': 1, 'c': 2}]|sort(attribute='a,b', reverse=true) }}\ncase insensitive: {{ [{'a': 'B', 'b': 1}, {'a': 'a', 'b': 2}]|sort(attribute='a,b') }}\ncase sensitive: {{ [{'a': 'B', 'b': 1}, {'a': 'a', 'b': 2}]|sort(attribute='a,b', case_sensitive=true) }}\n",
+   "inputs": {
+    "cities": [
+     {
+      "name": "Sydney",
+      "country": "Australia"
+     },
+     {
+      "name": "Sydney",
+      "country": "Canada"
+     },
+     {
+      "name": "kochi",
+      "country": "India"
+     },
+     {
+      "name": "Kochi",
+      "country": "Japan"
+     }
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "basic: [{'a': 2, 'b': 1, 'c': 6}, {'a': 1, 'b': 2, 'c': 5}]\nreverse: Canada, Australia, Japan, India\nempty parts: [{'a': 2, 'b': 1}, {'a': 1, 'b': 2}], [{'a': 2, 'b': 1}, {'a': 1, 'b': 2}]\nstable: [{'a': 1, 'b': 1, 'c': 1}, {'a': 1, 'b': 1, 'c': 2}]\ncase insensitive: [{'a': 'a', 'b': 2}, {'a': 'B', 'b': 1}]\ncase sensitive: [{'a': 'B', 'b': 1}, {'a': 'a', 'b': 2}]\n",
+   "error": ""
+  },
+  {
+   "name": "string_escapes_unicode.txt",
+   "source": "hex: {{ '\\xe9\\xff' }}\noctal: {{ '\\351\\377' }}\njson: {{ 'a\\bb\\fc'|tojson }}\npair: {{ '\\uD83D\\uDE00' }}\nlength: {{ '\\xe9\\uD83D\\uDE00'|length }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "hex: éÿ\noctal: éÿ\njson: \"a\\bb\\fc\"\npair: 😀\nlength: 2\n",
+   "error": ""
+  },
+  {
+   "name": "sum_attribute.txt",
+   "source": "attribute: {{ items|sum(attribute=\"n\") }}, {{ items|sum(\"n\") }}, {{ items|sum(attribute=\"a.b\") }}, {{ [[1, 2], [3, 4]]|sum(attribute=\"1\") }}\nstart: {{ [1, 2]|sum(start=10) }}, {{ items|sum(\"n\", 10) }}, {{ items|sum(attribute=\"n\", start=0.5) }}, {{ []|sum(start=3) }}\nmissing: {{ partial|sum(attribute=\"n\") }}\nnone: {{ [1, 2]|sum(none, 5) }}, {{ items|sum(\"n\", none) }}\nsequences: {{ [[1], [2]]|sum(start=[]) }}, {{ [{\"a\": [1]}, {\"a\": [2, 3]}]|sum(\"a\", []) }}\n",
+   "inputs": {
+    "items": [
+     {
+      "n": 1,
+      "a": {
+       "b": 2
+      }
+     },
+     {
+      "n": 2,
+      "a": {
+       "b": 3
+      }
+     }
+    ],
+    "partial": [
+     {
+      "n": 1
+     },
+     {}
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "attribute: 3, 3, 5, 6\nstart: 13, 13, 3.5, 3\nmissing: 1\nnone: 8, 3\nsequences: [1, 2], [1, 2, 3]\n",
+   "error": ""
+  },
+  {
+   "name": "tests.txt",
+   "source": "even: {{ two is even }}\nodd: {{ two is odd }}\neven-big: {{ 18446744073709551616 is even }} | {{ 18446744073709551617 is even }}\nodd-big: {{ 18446744073709551617 is odd }} | {{ -18446744073709551617 is odd }} | {{ 18446744073709551616 is odd }}\neven-u128: {{ 340282366920938463463374607431768211454 is even }} | {{ 340282366920938463463374607431768211455 is even }}\nodd-u128: {{ 340282366920938463463374607431768211455 is odd }} | {{ 340282366920938463463374607431768211454 is odd }}\nundefined: {{ two is undefined }}\ndefined: {{ two is defined }}\nundefined2: {{ ohwell is undefined }}\ndefined2: {{ ohwell is defined }}\nnone: {{ none is none }}\nnot-none: {{ 42 is not none }}\nnumber-int: {{ two is number }}\nnumber-float: {{ two_dot_two is number }}\ninteger-int: {{ 42 is integer }}\ninteger-float: {{ 42.0 is integer }}\ninteger-big: {{ 18446744073709551616 is integer }} | {{ 340282366920938463463374607431768211455 is integer }}\nfloat-int: {{ 42 is float }}\nfloat-float: {{ 42.0 is float }}\nnot-seq: {{ two is sequence }}\nseq: {{ seq is sequence }}\nreverse-not-seq: {{ seq|reverse is sequence }}\niterable: {{ seq is iterable }}\niterable-reverse: {{ seq|reverse is iterable }}\nstring-iterable: {{ string is iterable }}\nnot-iterable: {{ two is iterable }}\nnot-map: {{ two is mapping }}\nmap: {{ map is mapping }}\nstring: {{ string is string }}\nnot-string: {{ mapping is string }}\nstarts-with-a: {{ string is startingwith('a') }}\nstarts-with-a-noparen: {{ string is startingwith 'a' }}\nends-with-ha: {{ string is endingwith('ha') }}\nends-with-ha-noparen: {{ string is endingwith 'ha' }}\nnot-safe: {{ \"foo\" is safe }}\nsafe: {{ \"foo\"|escape is safe }}\nis-true: {{ true is true }} | {{ 42 is true }}\nis-false: {{ false is false }} | {{ 0 is false }}\nis-filter: {{ 'escape' is filter }} | {{ 'unknown-filter' is filter }}\nis-test: {{ 'safe' is test }} | {{ 'unknown-test' is test }}\nis-boolean: {{ true is boolean }} | {{ 42 is boolean }}\nis-divisibleby: {{ 42 is divisibleby(2) }} | {{ 41 is divisibleby(2) }}\nis-divisibleby-noparen: {{ 42 is divisibleby(2) }} | {{ 41 is divisibleby 2 }}\nis-lower: {{ \"foo\" is lower }} | {{ \"FOO\" is lower }}\nis-upper: {{ \"foo\" is upper }} | {{ \"FOO\" is upper }}\nseq-same-as: {{ [1, 2, 3] is sameas([1, 2, 3]) }}\nseq-same-as-noparen: {{ [1, 2, 3] is sameas [1, 2, 3] }}\nconst-same-as: {{ true is sameas(true) }}\nconst-same-as-noparen: {{ true is sameas true }}\nint-same-as: {{ 1 is sameas(1.0) }}\nint-same-as-noparen: {{ 1 is sameas 1.0 }}\nneg-int-same-as-noparen: {{ -1 is sameas -1 }}",
+   "inputs": {
+    "two": 2,
+    "two_dot_two": 2.2,
+    "seq": [
+     1,
+     2,
+     3
+    ],
+    "map": {
+     "foo": "bar"
+    },
+    "string": "aha"
+   },
+   "templates": {},
+   "ok": true,
+   "content": "even: True\nodd: False\neven-big: True | False\nodd-big: True | True | False\neven-u128: True | False\nodd-u128: True | False\nundefined: False\ndefined: True\nundefined2: True\ndefined2: False\nnone: True\nnot-none: True\nnumber-int: True\nnumber-float: True\ninteger-int: True\ninteger-float: False\ninteger-big: True | True\nfloat-int: False\nfloat-float: True\nnot-seq: False\nseq: True\nreverse-not-seq: False\niterable: True\niterable-reverse: True\nstring-iterable: True\nnot-iterable: False\nnot-map: False\nmap: True\nstring: True\nnot-string: False\nstarts-with-a: True\nstarts-with-a-noparen: True\nends-with-ha: True\nends-with-ha-noparen: True\nnot-safe: False\nsafe: True\nis-true: True | False\nis-false: True | False\nis-filter: True | False\nis-test: True | False\nis-boolean: True | False\nis-divisibleby: True | False\nis-divisibleby-noparen: True | False\nis-lower: True | False\nis-upper: False | True\nseq-same-as: False\nseq-same-as-noparen: False\nconst-same-as: True\nconst-same-as-noparen: True\nint-same-as: False\nint-same-as-noparen: False\nneg-int-same-as-noparen: True",
+   "error": ""
+  },
+  {
+   "name": "tojson.txt",
+   "source": "{{ [1, 2, 3]|tojson }}\n{{ [1, 2, 3]|tojson(true) }}\n{{ [1, 2, 3]|tojson(indent=4) }}\n{{ [1, 2, 3]|tojson(1) }}\n{{ [1, 2, 3]|tojson(8) }}",
+   "inputs": {},
+   "templates": {},
+   "ok": false,
+   "content": "",
+   "error": "too many arguments (in tojson.txt:2)"
+  },
+  {
+   "name": "unary_neg_precedence.txt",
+   "source": "attr: {{ -x.y }}\nitem: {{ -items[1] }}\ndotted item: {{ -items.0 }}\ndouble: {{ - -items.0 }}\nfilter applies to result: {{ -items.0|abs }}\nbinop: {{ -items.0 * 3 }}\npow: {{ -2 ** 2 }}\nin list: {{ [-items.1, -1] }}\n",
+   "inputs": {
+    "items": [
+     1,
+     2
+    ],
+    "x": {
+     "y": 5
+    }
+   },
+   "templates": {},
+   "ok": true,
+   "content": "attr: -5\nitem: -2\ndotted item: -1\ndouble: 1\nfilter applies to result: 1\nbinop: -3\npow: 4\nin list: [-2, -1]\n",
+   "error": ""
+  },
+  {
+   "name": "undefined.txt",
+   "source": "{{ none }}\n{{ undefined }}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "None\n\n",
+   "error": ""
+  },
+  {
+   "name": "undefined_sequence_filters.txt",
+   "source": "first: [{{ undefined|first }}] {{ undefined|first is undefined }}\nlast: [{{ undefined|last }}] {{ undefined|last is undefined }}\nreverse: [{{ undefined|reverse }}] {{ undefined|reverse|list }}\nlength: {{ undefined|length }} {{ undefined|count }}\nitems: {{ undefined|items|list }}\njoin: [{{ undefined|join(\",\") }}]\ngroupby: {{ undefined|groupby(\"x\")|list }}\nloop: {% for x in undefined|reverse %}{{ x }}{% else %}empty{% endfor %}\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "first: [] True\nlast: [] True\nreverse: [] []\nlength: 0 0\nitems: []\njoin: []\ngroupby: []\nloop: empty",
+   "error": ""
+  },
+  {
+   "name": "whitespace_control_unicode.txt",
+   "source": "[{{ \"a\" }}   {{- \"b\" }}]\n[{{ \"a\" -}}  　{{ \"b\" }}]\n[{%- raw -%} x {%- endraw -%}]\n",
+   "inputs": {},
+   "templates": {},
+   "ok": true,
+   "content": "[ab]\n[ab]\n[x]\n",
+   "error": ""
+  },
+  {
+   "name": "with.txt",
+   "source": "{% with a=foo, b=bar %}\n  {{ a }}|{{ b }}|{{ other }}\n{% endwith %}\n\n{% with (a, b, (c,)) = tuple %}\n  {{ a }}|{{ b }}|{{ c }}\n{% endwith %}\n\n{% with ((a,), b, c) = tuple2 %}\n  {{ a }}|{{ b }}|{{ c }}\n{% endwith %}\n",
+   "inputs": {
+    "foo": 42,
+    "bar": 23,
+    "other": 11,
+    "tuple": [
+     1,
+     2,
+     [
+      3
+     ]
+    ],
+    "tuple2": [
+     [
+      1
+     ],
+     2,
+     3
+    ]
+   },
+   "templates": {},
+   "ok": true,
+   "content": "  42|23|11\n\n  1|2|3\n\n  1|2|3\n",
+   "error": ""
+  }
+ ]
+}

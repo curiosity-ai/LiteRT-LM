@@ -2,10 +2,11 @@
 // additions LiteRT-LM's environment registers (runtime/components/rust/minijinja_template.rs: strftime_now,
 // raise_exception, tojson with ", " / ": " separators, lstrip, rstrip, the `none` test and map.get).
 //
-// Port note: groupby, indent, format, pprint, urlencode and debug are not ported (no chat template in the repository
-// uses them); calling them fails like an unknown filter or function. Case conversions use .NET's invariant mappings
-// with the expansions and final sigma of Rust's full mappings added (JinjaCase).
+// Upstream builds minijinja without the urlencode feature, so there is no urlencode filter (an unknown filter). Case
+// conversions use .NET's invariant mappings with the expansions and final sigma of Rust's full mappings added
+// (JinjaCase).
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 
 namespace LiteRT.LM.Components.Jinja;
@@ -76,18 +77,18 @@ internal static class JinjaBuiltins
     {
         var f = env.Filters;
         f["safe"] = (_, a) => Unary(a, v => JinjaValue.FromSafeString(ToStr(v)));
-        f["escape"] = f["e"] = (_, a) => Unary(a, Escape);
+        f["escape"] = f["e"] = (st, a) => Unary(a, v => Escape(st, v));
         f["lower"] = (_, a) => Unary(a, v => PreserveSafety(v, JinjaCase.ToLower(ToStr(v))));
         f["upper"] = (_, a) => Unary(a, v => PreserveSafety(v, JinjaCase.ToUpper(ToStr(v))));
         f["title"] = (_, a) => Unary(a, v => JinjaValue.FromString(Title(ToStr(v))));
         f["capitalize"] = (_, a) => Unary(a, Capitalize);
-        f["replace"] = (_, a) => Replace(new JinjaArgs(a));
+        f["replace"] = (st, a) => Replace(st, new JinjaArgs(a));
         f["length"] = f["count"] = (_, a) => Unary(a, Length);
         f["dictsort"] = (_, a) => DictSort(new JinjaArgs(a));
         f["items"] = (_, a) => Unary(a, Items);
         f["reverse"] = (_, a) => Unary(a, Reverse);
         f["trim"] = (_, a) => Trim(new JinjaArgs(a), 0);
-        f["join"] = (_, a) => Join(new JinjaArgs(a));
+        f["join"] = (st, a) => Join(st, new JinjaArgs(a));
         f["split"] = (_, a) => Split(new JinjaArgs(a));
         f["lines"] = (_, a) => Unary(a, Lines);
         f["default"] = f["d"] = (_, a) => Default(a);
@@ -115,6 +116,10 @@ internal static class JinjaBuiltins
         f["unique"] = (_, a) => Unique(new JinjaArgs(a));
         f["chain"] = (_, a) => Chain(a);
         f["zip"] = (_, a) => Zip(a);
+        f["indent"] = (_, a) => Indent(new JinjaArgs(a));
+        f["groupby"] = (_, a) => GroupBy(new JinjaArgs(a));
+        f["pprint"] = (_, a) => Unary(a, v => JinjaValue.FromString(Pretty(v)));
+        f["format"] = FormatFilter;
         // minijinja_template.rs overrides.
         f["tojson"] = (_, a) => Unary(a, v => JinjaValue.FromString(ToJson(v)));
         f["lstrip"] = (_, a) => Strip(new JinjaArgs(a), 1);
@@ -157,17 +162,28 @@ internal static class JinjaBuiltins
         t["false"] = (_, a) => JinjaValue.FromBool(Arg(a, 0).Tag == JinjaTag.Bool && !Arg(a, 0).BoolValue);
         t["filter"] = (s, a) => JinjaValue.FromBool(s.Env.Filters.ContainsKey(ToStr(Arg(a, 0))));
         t["test"] = (s, a) => JinjaValue.FromBool(s.Env.Tests.ContainsKey(ToStr(Arg(a, 0))));
+        // The tests take a fixed number of arguments (from_args): more fail with TooManyArguments.
+        foreach (var name in t.Keys.ToList())
+        {
+            var test = t[name];
+            int arity = name is "divisibleby" or "startingwith" or "endingwith" or "sameas" or "eq" or "equalto" or "==" or "ne"
+                or "!=" or "lt" or "lessthan" or "<" or "le" or "<=" or "gt" or "greaterthan" or ">" or "ge" or ">=" or "in" ? 2 : 1;
+            t[name] = (st, a) => a.Count > arity ? throw new JinjaException("too many arguments", "") : test(st, a);
+        }
 
         var g = env.Globals;
-        g["range"] = Fn("range", (_, a) => Range(new JinjaArgs(a)));
-        g["dict"] = Fn("dict", (_, a) => Dict(new JinjaArgs(a)));
-        g["namespace"] = Fn("namespace", (_, a) => Namespace(a));
-        g["strftime_now"] = Fn("strftime_now", StrftimeNow);
-        g["raise_exception"] = Fn("raise_exception", (_, a) => throw JinjaException.InvalidOperation(ToStr(Arg(a, 0))));
+        g["range"] = Fn("range", "minijinja::functions::builtins::range", (_, a) => Range(new JinjaArgs(a)));
+        g["dict"] = Fn("dict", "minijinja::functions::builtins::dict", (_, a) => Dict(new JinjaArgs(a)));
+        g["debug"] = Fn("debug", "minijinja::functions::builtins::debug", Debug);
+        g["namespace"] = Fn("namespace", "minijinja::functions::builtins::namespace", (_, a) => Namespace(a));
+        // The names upstream's functions print as (std::any::type_name in crate minijinja_template).
+        g["strftime_now"] = Fn("strftime_now", "minijinja_template::strftime_now", StrftimeNow);
+        g["raise_exception"] = Fn("raise_exception", "minijinja_template::raise_exception", (_, a) => throw JinjaException.InvalidOperation(ToStr(Arg(a, 0))));
         env.UnknownMethodCallback = MapGet;
     }
 
-    private static JinjaValue Fn(string name, JinjaFunction fn) => JinjaValue.FromCallable(new JinjaCallable(name, fn, false));
+    private static JinjaValue Fn(string name, string typeName, JinjaFunction fn) =>
+        JinjaValue.FromCallable(new JinjaCallable(name, fn, false, typeName));
 
     private static JinjaValue Arg(List<JinjaValue> args, int i)
     {
@@ -196,57 +212,105 @@ internal static class JinjaBuiltins
 
     // ---------------------------------------------------------------------------------------------- string filters
 
-    private static JinjaValue Escape(JinjaValue v)
+    /// <summary>filters::escape: escapes for the current auto escape mode, the template's initial one, or else HTML.</summary>
+    public static JinjaValue Escape(JinjaState state, JinjaValue v)
     {
         if (v.IsSafe) return v;
-        string s = v.Display();
-        var sb = new StringBuilder(s.Length);
-        foreach (char c in s)
+        var mode = state.AutoEscape;
+        if (mode == JinjaAutoEscape.None)
         {
-            sb.Append(c switch
-            {
-                '<' => "&lt;",
-                '>' => "&gt;",
-                '&' => "&amp;",
-                '"' => "&quot;",
-                '\'' => "&#x27;",
-                '/' => "&#x2f;",
-                _ => c.ToString(),
-            });
+            mode = JinjaEnvironment.InitialAutoEscape(state.Name);
+            if (mode == JinjaAutoEscape.None) mode = JinjaAutoEscape.Html;
         }
-        return JinjaValue.FromSafeString(sb.ToString());
+        return JinjaValue.FromSafeString(JinjaInterpreter.FormatEscaped(mode, v));
     }
 
-    private static string Title(string v)
+    /// <summary>HtmlEscape: &lt; &gt; &amp; " ' and / as entities.</summary>
+    public static string HtmlEscape(string s)
     {
-        static bool Sep(char c) => c is '-' or '(' or '{' or '[' or '<' || char.IsWhiteSpace(c);
-        var sb = new StringBuilder(v.Length);
-        bool cap = true;
-        foreach (var r in v.EnumerateRunes())
+        if (s.AsSpan().IndexOfAny("<>&\"'/") < 0) return s;
+        var sb = new StringBuilder(s.Length + 8);
+        foreach (char c in s)
         {
-            string ch = r.ToString();
-            if (r.IsBmp && Sep((char)r.Value))
+            switch (c)
             {
-                sb.Append(ch);
-                cap = true;
+                case '<': sb.Append("&lt;"); break;
+                case '>': sb.Append("&gt;"); break;
+                case '&': sb.Append("&amp;"); break;
+                case '"': sb.Append("&quot;"); break;
+                case '\'': sb.Append("&#x27;"); break;
+                case '/': sb.Append("&#x2f;"); break;
+                default: sb.Append(c); break;
             }
-            else if (cap)
-            {
-                sb.Append(r.IsAscii ? ch.ToUpperInvariant() : JinjaCase.UpperRune(r));
-                cap = false;
-            }
-            else sb.Append(r.IsAscii ? ch.ToLowerInvariant() : JinjaCase.LowerRune(r));
         }
         return sb.ToString();
     }
 
+    /// <summary>filters::title.</summary>
+    private static string Title(string v)
+    {
+        static bool Sep(Rune c) => c.Value is '-' or '(' or '{' or '[' or '<' || Rune.IsWhiteSpace(c);
+        var rv = new StringBuilder(v.Length);
+        bool capitalize = true;
+        int i = 0;
+        while (i < v.Length)
+        {
+            var c = Rune.GetRuneAt(v, i);
+            int next = i + c.Utf16SequenceLength;
+            if (Sep(c))
+            {
+                rv.Append(c.ToString());
+                capitalize = true;
+            }
+            else if (capitalize)
+            {
+                rv.Append(c.IsAscii ? c.ToString().ToUpperInvariant() : JinjaCase.UpperRune(c));
+                capitalize = false;
+            }
+            else if (c.IsAscii) rv.Append(c.ToString().ToLowerInvariant());
+            else if (c.Value == 0x3a3)
+            {
+                // Whether a capital sigma lowercases to a final sigma depends on the rest of the word, so the rest of the
+                // word is lowercased at once.
+                int wordStart = 0;
+                for (int j = 0; j < i;)
+                {
+                    var r = Rune.GetRuneAt(v, j);
+                    j += r.Utf16SequenceLength;
+                    if (Sep(r)) wordStart = j;
+                }
+                int wordEnd = v.Length;
+                for (int j = i; j < v.Length;)
+                {
+                    var r = Rune.GetRuneAt(v, j);
+                    if (Sep(r))
+                    {
+                        wordEnd = j;
+                        break;
+                    }
+                    j += r.Utf16SequenceLength;
+                }
+                JinjaCase.PushLowercaseTail(rv, v[wordStart..wordEnd], i - wordStart);
+                next = wordEnd;
+            }
+            else rv.Append(JinjaCase.LowerRune(c));
+            i = next;
+        }
+        return rv.ToString();
+    }
+
+    /// <summary>filters::capitalize: the first character titlecased, the rest lowercased.</summary>
     private static JinjaValue Capitalize(JinjaValue v)
     {
         string s = ToStr(v);
-        if (s.Length == 0) return PreserveSafety(v, "");
-        var first = Rune.GetRuneAt(s, 0);
-        string head = first.ToString();
-        return PreserveSafety(v, JinjaCase.UpperRune(first) + JinjaCase.ToLower(s[head.Length..]));
+        var output = new StringBuilder(s.Length);
+        if (s.Length > 0)
+        {
+            var first = Rune.GetRuneAt(s, 0);
+            output.Append(JinjaCase.TitleRune(first));
+            JinjaCase.PushLowercaseTail(output, s, first.Utf16SequenceLength);
+        }
+        return PreserveSafety(v, output.ToString());
     }
 
     private static string ReplaceN(string s, string from, string to, long count)
@@ -279,16 +343,26 @@ internal static class JinjaBuiltins
         return sb.ToString();
     }
 
-    private static JinjaValue Replace(JinjaArgs a)
+    private static JinjaValue Replace(JinjaState state, JinjaArgs a)
     {
         var value = a.Required(0);
-        string from = ToStr(a.Required(1));
-        string to = ToStr(a.Required(2));
+        var fromV = a.Required(1);
+        var toV = a.Required(2);
+        string from = ToStr(fromV);
+        string to = ToStr(toV);
         var countV = a.OptOrKw(3, "count");
         a.Done(4);
         long count = countV is null ? long.MaxValue : countV.AsI64 is long c && c >= 0 ? c : long.MaxValue;
+        // replace_impl: with auto escaping on and a safe operand, the value and the replacement are escaped first and
+        // the result is safe.
+        if (state.AutoEscape != JinjaAutoEscape.None && (value.IsSafe || fromV.IsSafe || toV.IsSafe))
+            return JinjaValue.FromSafeString(ReplaceN(FormatInput(state, value), from, FormatInput(state, toV), count));
         return JinjaValue.FromString(ReplaceN(ToStr(value), from, to, count));
     }
+
+    /// <summary>StringInput::format: a safe string as is, any other string input escaped.</summary>
+    private static string FormatInput(JinjaState state, JinjaValue v) =>
+        v.IsSafe ? v.StringValue! : Escape(state, JinjaValue.FromString(ToStr(v))).StringValue!;
 
     private static readonly char[] NoChars = [];
 
@@ -401,25 +475,46 @@ internal static class JinjaBuiltins
         return JinjaValue.FromIterable(rv);
     }
 
-    private static JinjaValue Join(JinjaArgs a)
+    private static JinjaValue Join(JinjaState state, JinjaArgs a)
     {
         var value = a.Required(0);
         var joiner = a.Opt(1) ?? a.Kw("d");
         var attribute = a.Opt(2) ?? a.Kw("attribute");
         a.Done(3);
-        string j = joiner is null || joiner.IsNone ? "" : ToStr(joiner);
+        if (joiner is not null && joiner.IsNone) joiner = null;
+        string j = joiner is null ? "" : ToStr(joiner);
         string? attr = attribute is null || attribute.IsNone ? null : ToStr(attribute);
         List<JinjaValue> items;
         try { items = value.Iterate(); }
         catch (JinjaException) { throw JinjaException.InvalidOperation($"cannot join value of type {JinjaValue.KindName(value.Kind)}"); }
+        if (attr is not null) items = items.ConvertAll(item => item.GetPathOrDefault(attr, JinjaValue.Undefined));
+        if (state.AutoEscape == JinjaAutoEscape.None) return JinjaValue.FromString(JoinPlain(items, j));
+        // With auto escaping a safe joiner, or a safe item, makes the result safe: the other parts are escaped.
+        if (joiner is not null && joiner.IsSafe) return JinjaValue.FromSafeString(JoinSafe(state, items, j));
+        if (items.Any(i => i.IsSafe)) return JinjaValue.FromSafeString(JoinSafe(state, items, joiner is null ? "" : FormatInput(state, joiner)));
+        return JinjaValue.FromString(JoinPlain(items, j));
+    }
+
+    private static string JoinPlain(List<JinjaValue> items, string joiner)
+    {
         var sb = new StringBuilder();
         for (int i = 0; i < items.Count; i++)
         {
-            if (i > 0) sb.Append(j);
-            var item = attr is null ? items[i] : items[i].GetPathOrDefault(attr, JinjaValue.Undefined);
-            sb.Append(item.Display());
+            if (i > 0) sb.Append(joiner);
+            sb.Append(items[i].Display());
         }
-        return JinjaValue.FromString(sb.ToString());
+        return sb.ToString();
+    }
+
+    private static string JoinSafe(JinjaState state, List<JinjaValue> items, string joiner)
+    {
+        var sb = new StringBuilder();
+        for (int i = 0; i < items.Count; i++)
+        {
+            if (i > 0) sb.Append(joiner);
+            sb.Append(items[i].IsSafe ? items[i].StringValue! : state.Format(items[i]));
+        }
+        return sb.ToString();
     }
 
     // ---------------------------------------------------------------------------------------------- containers
@@ -608,55 +703,150 @@ internal static class JinjaBuiltins
 
     private static JinjaValue Abs(JinjaValue v) => v.Tag switch
     {
-        JinjaTag.Int => v.IntValue == Int128.MinValue ? throw JinjaException.InvalidOperation("overflow on abs") : JinjaValue.FromInt(Int128.Abs(v.IntValue)),
+        // i128::checked_abs: only i128::MIN overflows (u128 values are non-negative).
+        JinjaTag.Int => v.IntValue == JinjaOps.I128Min ? throw JinjaException.InvalidOperation("overflow on abs") : JinjaValue.FromInt(BigInteger.Abs(v.IntValue)),
         JinjaTag.Float => JinjaValue.FromFloat(Math.Abs(v.FloatValue)),
         _ => throw JinjaException.InvalidOperation("cannot get absolute value"),
     };
 
+    /// <summary>Option&lt;i32&gt; from an argument.</summary>
+    private static int? OptI32(JinjaValue? v)
+    {
+        if (v is null || v.IsNone || v.IsUndefined) return null;
+        BigInteger? r = v.Tag switch
+        {
+            JinjaTag.Bool => v.BoolValue ? 1 : 0,
+            JinjaTag.Int => v.IntValue,
+            JinjaTag.Float when (double)(long)v.FloatValue == v.FloatValue => (long)v.FloatValue,
+            _ => null,
+        };
+        if (r is BigInteger x && x >= int.MinValue && x <= int.MaxValue) return (int)x;
+        throw JinjaException.InvalidOperation($"cannot convert {JinjaValue.KindName(v.Kind)} to i32");
+    }
+
+    private static JinjaException RoundTooLarge() => JinjaException.InvalidOperation("rounded value is too large to represent");
+
+    /// <summary>filters::round: `common` rounds half to even (the exact value), `ceil` / `floor` scale by 10^precision
+    /// like Jinja2; integers round to multiples of 10^-precision.</summary>
     private static JinjaValue Round(JinjaArgs a)
     {
         var value = a.Required(0);
-        int precision = (int)(a.OptOrKw(1, "precision")?.AsI64 ?? 0);
-        string method = a.OptOrKw(2, "method")?.AsStr ?? "common";
+        int? precisionPos = OptI32(a.Opt(1));
+        var methodPos = a.Opt(2);
+        if (a.Count > 3) throw new JinjaException("too many arguments", "");
+        int precision = precisionPos ?? OptI32(a.Kw("precision")) ?? 0;
+        var methodV = methodPos is not null && !methodPos.IsNone && !methodPos.IsUndefined ? methodPos : a.Kw("method");
+        string method = methodV is null || methodV.IsNone || methodV.IsUndefined ? "common" : AsStrArg(methodV);
         a.Done(3);
         if (method is not ("common" or "ceil" or "floor")) throw JinjaException.InvalidOperation("method must be common, ceil or floor");
         if (value.Tag == JinjaTag.Int)
         {
             if (precision >= 0) return value;
-            Int128 p = Int128.CreateChecked(Math.Pow(10, -precision));
-            Int128 v = value.IntValue;
-            Int128 q = v / p, r = v % p;
-            Int128 rounded = method switch
-            {
-                "ceil" => (r > 0 ? q + 1 : q) * p,
-                "floor" => (r < 0 ? q - 1 : q) * p,
-                _ => (Int128.Abs(r) * 2 >= p ? q + Int128.Sign(v) : q) * p,
-            };
-            return JinjaValue.FromInt(rounded);
+            if (value.IntValue > Int128.MaxValue) throw JinjaException.InvalidOperation("cannot convert number to i128");
+            return JinjaValue.FromInt(RoundInt(value.IntValue, precision, method));
         }
         if (value.Tag == JinjaTag.Float)
         {
             double v = value.FloatValue;
-            double m = Math.Pow(10, precision);
-            if (method == "ceil") return JinjaValue.FromFloat(Math.Ceiling(v * m) / m);
-            if (method == "floor") return JinjaValue.FromFloat(Math.Floor(v * m) / m);
+            if (method != "common") return JinjaValue.FromFloat(RoundDirected(v, precision, method == "ceil"));
             if (precision >= 0)
             {
-                // format!("{val:.precision$}") rounds the exact binary value half to even; "F" formatting in .NET
-                // rounds the exact value too.
-                if (precision > 1074) return value;
-                return JinjaValue.FromFloat(double.Parse(v.ToString("F" + precision.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture), CultureInfo.InvariantCulture));
+                if (precision > 1074 || !double.IsFinite(v)) return value;
+                // format!("{val:.precision$}") rounds the exact value half to even.
+                string text = (double.IsNegative(v) ? "-" : "") + JinjaFormat.FixedExact(Math.Abs(v), precision);
+                return JinjaValue.FromFloat(double.Parse(text, CultureInfo.InvariantCulture));
             }
-            return JinjaValue.FromFloat(Math.Round(v / Math.Pow(10, -precision), MidpointRounding.AwayFromZero) * Math.Pow(10, -precision));
+            return JinjaValue.FromFloat(RoundWithNegativePrecision(v, precision));
         }
         throw JinjaException.InvalidOperation($"cannot round value ({JinjaValue.KindName(value.Kind)})");
     }
 
+    /// <summary>round_int: to a multiple of 10^-precision (i128 math).</summary>
+    private static BigInteger RoundInt(BigInteger value, int precision, string method)
+    {
+        int e = -precision;
+        if (e > 38)
+        {
+            // the factor is larger than any integer, so only zero is in reach
+            return method switch
+            {
+                "ceil" when value > 0 => throw RoundTooLarge(),
+                "floor" when value < 0 => throw RoundTooLarge(),
+                _ => BigInteger.Zero,
+            };
+        }
+        var factor = BigInteger.Pow(10, e);
+        // div_euclid / rem_euclid
+        var quotient = BigInteger.DivRem(value, factor, out var remainder);
+        if (remainder < 0)
+        {
+            remainder += factor;
+            quotient -= 1;
+        }
+        bool roundUp = method switch
+        {
+            "ceil" => remainder > 0,
+            "floor" => false,
+            _ => remainder > factor - remainder || (remainder == factor - remainder && !quotient.IsEven),
+        };
+        var rv = (quotient + (roundUp ? 1 : 0)) * factor;
+        if (rv < Int128.MinValue || rv > Int128.MaxValue) throw RoundTooLarge();
+        return rv;
+    }
+
+    /// <summary>round_directed.</summary>
+    private static double RoundDirected(double value, int precision, bool ceil)
+    {
+        if (!double.IsFinite(value)) return value;
+        double factor = double.Parse("1e" + precision.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+        double scaled = value * factor;
+        if (double.IsInfinity(scaled)) return value;
+        double rounded = ceil ? Math.Ceiling(scaled) : Math.Floor(scaled);
+        // adding 0.0 turns -0.0 into 0.0 like Python's integer result does
+        double rv = (rounded + 0.0) / factor;
+        if (!double.IsFinite(rv)) throw RoundTooLarge();
+        return rv;
+    }
+
+    /// <summary>round_with_negative_precision: the exact value rounded half to even to a multiple of 10^-precision.</summary>
+    private static double RoundWithNegativePrecision(double value, int precision)
+    {
+        if (!double.IsFinite(value)) return value;
+        long decimalPlace = -(long)precision;
+        if (decimalPlace >= 309) return Math.CopySign(0.0, value);
+        var coefficient = JinjaFormat.RoundToPowerOfTen(Math.Abs(value), (int)decimalPlace);
+        if (coefficient.IsZero) return Math.CopySign(0.0, value);
+        double rounded = double.Parse((double.IsNegative(value) ? "-" : "") + coefficient.ToString(CultureInfo.InvariantCulture) + "e"
+            + decimalPlace.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+        if (double.IsInfinity(rounded)) throw RoundTooLarge();
+        return rounded;
+    }
+
+    /// <summary>Rust's `str::parse::&lt;f64&gt;`: an optional sign, then inf / infinity / nan (any case) or decimal digits
+    /// with an optional fraction and exponent; no whitespace.</summary>
+    public static bool TryParseRustF64(string s, out double value)
+    {
+        value = 0;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(s, @"\A[+-]?(?:(?i:inf|infinity|nan)|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\z"))
+            return false;
+        string t = s.TrimStart('+', '-');
+        bool neg = s.StartsWith('-');
+        if (t.Equals("nan", StringComparison.OrdinalIgnoreCase)) value = double.NaN;
+        else if (t.Equals("inf", StringComparison.OrdinalIgnoreCase) || t.Equals("infinity", StringComparison.OrdinalIgnoreCase))
+            value = neg ? double.NegativeInfinity : double.PositiveInfinity;
+        else value = double.Parse(s, NumberStyles.Float, CultureInfo.InvariantCulture);
+        return true;
+    }
+
+    /// <summary>filters::int.</summary>
     private static JinjaValue Int(JinjaArgs a)
     {
         var value = a.Required(0);
-        var def = a.OptOrKw(1, "default");
-        uint b = (uint)(a.OptOrKw(2, "base")?.AsI64 ?? 10);
+        var defPos = a.Opt(1);
+        var basePos = a.Opt(2);
+        if (a.Count > 3) throw new JinjaException("too many arguments", "");
+        var def = defPos is not null && !defPos.IsNone && !defPos.IsUndefined ? defPos : a.Kw("default") is { IsNone: false, IsUndefined: false } k ? k : null;
+        long b = OptU32(basePos) ?? OptU32(a.Kw("base")) ?? 10;
         a.Done(3);
         switch (value.Tag)
         {
@@ -669,15 +859,23 @@ internal static class JinjaBuiltins
             {
                 string s = value.StringValue!;
                 if (ParseInt(s, b) is Int128 i) return JinjaValue.FromInt(i);
-                if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double f) && !s.Contains(','))
-                    return JinjaValue.FromInt(FloatToInt128(f));
-                return def ?? throw JinjaException.InvalidOperation("invalid float literal");
+                if (TryParseRustF64(s, out double f)) return JinjaValue.FromInt(FloatToInt128(f));
+                return def ?? throw JinjaException.InvalidOperation(s.Length == 0 ? "cannot parse float from empty string" : "invalid float literal");
             }
             default:
                 return def ?? throw JinjaException.InvalidOperation($"cannot convert {JinjaValue.KindName(value.Kind)} to integer");
         }
     }
 
+    /// <summary>Option&lt;u32&gt; from an argument.</summary>
+    private static long? OptU32(JinjaValue? v)
+    {
+        var r = OptUsize(v is not null && v.Tag == JinjaTag.Int && v.IntValue < 0 ? throw JinjaException.InvalidOperation("cannot convert number to u32") : v);
+        if (r is long x && x > uint.MaxValue) throw JinjaException.InvalidOperation("cannot convert number to u32");
+        return r;
+    }
+
+    /// <summary>`f as i128`: saturating, NaN is 0.</summary>
     private static Int128 FloatToInt128(double f)
     {
         if (double.IsNaN(f)) return 0;
@@ -686,25 +884,38 @@ internal static class JinjaBuiltins
         return (Int128)Math.Truncate(f);
     }
 
-    private static Int128? ParseInt(string s, uint radix)
+    /// <summary>parse_int: like Python's int(s, base) without underscores or surrounding whitespace (i128).</summary>
+    private static Int128? ParseInt(string s, long radix)
     {
-        string t = s.Trim().Replace("_", "");
-        bool neg = false;
-        if (t.StartsWith('-')) { neg = true; t = t[1..]; }
-        else if (t.StartsWith('+')) t = t[1..];
-        if (radix == 16 && (t.StartsWith("0x") || t.StartsWith("0X"))) t = t[2..];
-        else if (radix == 8 && (t.StartsWith("0o") || t.StartsWith("0O"))) t = t[2..];
-        else if (radix == 2 && (t.StartsWith("0b") || t.StartsWith("0B"))) t = t[2..];
-        if (t.Length == 0) return null;
-        Int128 v = 0;
-        foreach (char c in t)
+        string prefix;
+        switch (radix)
+        {
+            case 2: prefix = "0b"; break;
+            case 8: prefix = "0o"; break;
+            case 16: prefix = "0x"; break;
+            case >= 3 and <= 36: prefix = ""; break;
+            default: return null;
+        }
+        bool negative = false;
+        string digits = s;
+        if (digits.StartsWith('-'))
+        {
+            negative = true;
+            digits = digits[1..];
+        }
+        else if (digits.StartsWith('+')) digits = digits[1..];
+        if (prefix.Length > 0 && digits.Length >= prefix.Length && digits[..prefix.Length].Equals(prefix, StringComparison.OrdinalIgnoreCase))
+            digits = digits[prefix.Length..];
+        if (digits.Length == 0 || digits[0] is '+' or '-') return null;
+        BigInteger v = 0;
+        foreach (char c in digits)
         {
             int d = char.IsAsciiDigit(c) ? c - '0' : char.IsAsciiLetter(c) ? char.ToLowerInvariant(c) - 'a' + 10 : 99;
             if (d >= radix) return null;
-            try { v = checked(v * (int)radix + d); }
-            catch (OverflowException) { return null; }
+            v = v * radix + d;
+            if (v > Int128.MaxValue) return null;
         }
-        return neg ? -v : v;
+        return negative ? -(Int128)v : (Int128)v;
     }
 
     private static JinjaValue Float(JinjaArgs a)
@@ -718,9 +929,9 @@ internal static class JinjaBuiltins
             case JinjaTag.None: return def ?? JinjaValue.FromFloat(0.0);
             case JinjaTag.Bool: return JinjaValue.FromFloat(value.BoolValue ? 1 : 0);
             case JinjaTag.String:
-                if (double.TryParse(value.StringValue, NumberStyles.Float, CultureInfo.InvariantCulture, out double f)) return JinjaValue.FromFloat(f);
+                if (TryParseRustF64(value.StringValue!, out double f)) return JinjaValue.FromFloat(f);
                 return def ?? throw JinjaException.InvalidOperation("invalid float literal");
-            case JinjaTag.Int: return JinjaValue.FromFloat((double)value.IntValue);
+            case JinjaTag.Int: return JinjaValue.FromFloat(JinjaOps.ToDouble(value.IntValue));
             case JinjaTag.Float: return value;
             default:
                 return def ?? throw JinjaException.InvalidOperation($"cannot convert {JinjaValue.KindName(value.Kind)} to float");
@@ -921,18 +1132,30 @@ internal static class JinjaBuiltins
         _ => null,
     };
 
+    /// <summary>tests::is_divisibleby_checked: dividing a number by zero fails like `%`.</summary>
     private static bool DivisibleBy(JinjaValue v, JinjaValue other)
     {
-        try
+        static bool Numeric(JinjaValue x) => x.Kind is JinjaKind.Number or JinjaKind.Bool;
+        static BigInteger? AsInt(JinjaValue x) => x.Tag switch { JinjaTag.Int => x.IntValue, JinjaTag.Bool => x.BoolValue ? 1 : 0, _ => null };
+        if (Numeric(v) && Numeric(other) && !other.IsTrue)
         {
-            if (v.Tag == JinjaTag.Int && other.Tag == JinjaTag.Int) return other.IntValue != 0 && v.IntValue % other.IntValue == 0;
-            var r = JinjaOps.Rem(v, other);
-            return r.Tag == JinjaTag.Int ? r.IntValue == 0 : r.Tag == JinjaTag.Float && r.FloatValue == 0;
-        }
-        catch (JinjaException)
-        {
+            JinjaOps.Rem(v, other);
             return false;
         }
+        if (AsInt(v) is BigInteger a && AsInt(other) is BigInteger b) return !b.IsZero && (a % b).IsZero;
+        if (v.Tag == JinjaTag.Float || other.Tag == JinjaTag.Float)
+        {
+            // coerce without loss: an integer must convert to a float exactly.
+            static double? AsF64(JinjaValue x) => x.Tag switch
+            {
+                JinjaTag.Float => x.FloatValue,
+                JinjaTag.Bool => x.BoolValue ? 1 : 0,
+                JinjaTag.Int when double.IsFinite(JinjaOps.ToDouble(x.IntValue)) && new BigInteger(JinjaOps.ToDouble(x.IntValue)) == x.IntValue => JinjaOps.ToDouble(x.IntValue),
+                _ => null,
+            };
+            if (AsF64(v) is double fa && AsF64(other) is double fb) return fa % fb == 0.0;
+        }
+        return false;
     }
 
     private static bool IsCase(JinjaValue v, bool upper)
@@ -1189,4 +1412,205 @@ internal static class JinjaBuiltins
         }
         sb.Append('"');
     }
+
+    // ---------------------------------------------------------------------------------------------- indent, groupby,
+    // pprint, format, debug
+
+    /// <summary>Option&lt;usize&gt; from an argument (none / undefined / missing are None).</summary>
+    private static long? OptUsize(JinjaValue? v)
+    {
+        if (v is null || v.IsNone || v.IsUndefined) return null;
+        long? r = v.Tag switch
+        {
+            JinjaTag.Bool => v.BoolValue ? 1 : 0,
+            JinjaTag.Int => v.IntValue >= 0 && v.IntValue <= long.MaxValue ? (long)v.IntValue : null,
+            JinjaTag.Float when (double)(long)v.FloatValue == v.FloatValue && v.FloatValue >= 0 => (long)v.FloatValue,
+            _ => null,
+        };
+        return r ?? throw JinjaException.InvalidOperation($"cannot convert {JinjaValue.KindName(v.Kind)} to usize");
+    }
+
+    /// <summary>Option&lt;bool&gt; from an argument.</summary>
+    private static bool? OptBool(JinjaValue? v)
+    {
+        if (v is null || v.IsNone || v.IsUndefined) return null;
+        return v.Tag == JinjaTag.Bool ? v.BoolValue : throw JinjaException.InvalidOperation($"cannot convert {JinjaValue.KindName(v.Kind)} to bool");
+    }
+
+    /// <summary>filters::indent: indents every line but the first (or all with `first`), blank lines only with `blank`.</summary>
+    private static JinjaValue Indent(JinjaArgs a)
+    {
+        var value = a.Required(0);
+        string input = ToStr(value);
+        long? widthPos = OptUsize(a.Opt(1));
+        bool? firstPos = OptBool(a.Opt(2));
+        bool? blankPos = OptBool(a.Opt(3));
+        if (a.Count > 4) throw new JinjaException("too many arguments", "");
+        long width = widthPos ?? OptUsize(a.Kw("width")) ?? 4;
+        bool indentFirst = firstPos ?? OptBool(a.Kw("first")) ?? false;
+        bool indentBlank = blankPos ?? OptBool(a.Kw("blank")) ?? false;
+        a.Done(4);
+
+        static string StripTrailingNewline(string s)
+        {
+            if (s.EndsWith('\n')) s = s[..^1];
+            if (s.EndsWith('\r')) s = s[..^1];
+            return s;
+        }
+        input = StripTrailingNewline(input);
+        string indentWith = new(' ', (int)Math.Min(width, int.MaxValue));
+        var output = new StringBuilder();
+        var lines = input.Split('\n');
+        int start = 0;
+        if (!indentFirst)
+        {
+            output.Append(lines[0]).Append('\n');
+            start = 1;
+        }
+        for (int i = start; i < lines.Length; i++)
+        {
+            string line = lines[i];
+            // A blank line in CRLF text is a lone "\r" after splitting on '\n'.
+            if (line.Length == 0 || line == "\r")
+            {
+                if (indentBlank) output.Append(indentWith);
+                output.Append(line);
+            }
+            else output.Append(indentWith).Append(line);
+            output.Append('\n');
+        }
+        return PreserveSafety(value, StripTrailingNewline(output.ToString()));
+    }
+
+    /// <summary>filters::groupby: sorts by the attribute (case-insensitively unless case_sensitive) and groups equal
+    /// keys into (grouper, list) tuples labelled with the first item's key.</summary>
+    private static JinjaValue GroupBy(JinjaArgs a)
+    {
+        var value = a.Required(0);
+        var attrPos = a.Opt(1);
+        var def = a.Kw("default") ?? JinjaValue.Undefined;
+        bool cs = OptBool(a.Kw("case_sensitive")) ?? false;
+        string attr;
+        if (attrPos is not null && !attrPos.IsNone && !attrPos.IsUndefined) attr = AsStrArg(attrPos);
+        else
+        {
+            var kw = a.Kw("attribute");
+            if (kw is null) throw new JinjaException("missing argument", "missing keyword argument 'attribute'");
+            attr = AsStrArg(kw);
+        }
+        var items = value.Iterate();
+        var keyed = items.Select(item => (Key: item.GetPathOrDefault(attr, def), Item: item)).ToList();
+        StableSort(keyed, (p, q) => CmpHelper(p.Key, q.Key, cs, false));
+        a.Done(2);
+        var rv = new List<JinjaValue>();
+        JinjaValue? grouper = null;
+        var list = new List<JinjaValue>();
+        foreach (var (key, item) in keyed)
+        {
+            if (grouper is null || CmpHelper(grouper, key, cs, false) != 0)
+            {
+                if (grouper is not null)
+                {
+                    rv.Add(JinjaValue.FromGroupTuple(grouper, list));
+                    list = [];
+                }
+                grouper = key;
+            }
+            list.Add(item);
+        }
+        if (list.Count > 0) rv.Add(JinjaValue.FromGroupTuple(grouper!, list));
+        return JinjaValue.FromList(rv);
+    }
+
+    /// <summary>The &amp;str argument conversion.</summary>
+    private static string AsStrArg(JinjaValue v) =>
+        v.AsStr ?? throw JinjaException.InvalidOperation($"cannot convert {JinjaValue.KindName(v.Kind)} to string");
+
+    /// <summary>`{:#?}` of a value (filters::pprint).</summary>
+    public static string Pretty(JinjaValue v)
+    {
+        var sb = new StringBuilder();
+        v.DebugPretty(sb);
+        return sb.ToString();
+    }
+
+    /// <summary>filters::format: printf-style formatting; a safe format string escapes the (unsafe, non-numeric)
+    /// arguments for the current auto escaping and returns a safe string.</summary>
+    private static JinjaValue FormatFilter(JinjaState state, List<JinjaValue> args)
+    {
+        if (args.Count == 0) throw new JinjaException("missing argument", "");
+        var formatStr = args[0];
+        string str = formatStr.AsStr ?? throw JinjaException.InvalidOperation("value is not a string");
+        var rest = args.GetRange(1, args.Count - 1);
+        if (formatStr.IsSafe)
+        {
+            string output = JinjaFormat.FormatWith(str, rest, (value, conversion) =>
+            {
+                if (conversion == JinjaFormat.Conversion.Character)
+                    throw JinjaException.InvalidOperation("character formatting is not supported for safe format strings");
+                // Strings are escaped before width and precision apply (like MarkupSafe); numbers stay typed.
+                if (value.IsSafe || value.Kind is JinjaKind.Bool or JinjaKind.Number) return null;
+                return JinjaValue.FromString(Escape(state, value).StringValue!);
+            });
+            return JinjaValue.FromSafeString(output);
+        }
+        return JinjaValue.FromString(JinjaFormat.FormatWith(str, rest, (_, _) => null));
+    }
+
+    /// <summary>functions::debug: the render state (no arguments), the argument, or the list of arguments, as `{:#?}`.</summary>
+    private static JinjaValue Debug(JinjaState state, List<JinjaValue> args)
+    {
+        if (args.Any(x => x.IsKwargs)) throw new JinjaException("too many arguments", "unexpected keyword arguments");
+        if (args.Count == 0) return JinjaValue.FromString(DebugState(state));
+        if (args.Count == 1) return JinjaValue.FromString(Pretty(args[0]));
+        return JinjaValue.FromString(Pretty(JinjaValue.FromList(args)));
+    }
+
+    /// <summary>`{:#?}` of State: name, current block, auto escaping, the context's known variables and the
+    /// environment (globals, test and filter names, template names).</summary>
+    /// <remarks>Port note: the environment's templates are listed in name order (minijinja keeps them in a HashMap;
+    /// PromptTemplate's environment holds only "template").</remarks>
+    private static string DebugState(JinjaState state)
+    {
+        var fields = new List<(string Name, Action<StringBuilder> Value)>
+        {
+            ("name", b => b.Append(JinjaValue.RustStrDebug(state.Name))),
+            ("current_block", b =>
+            {
+                if (state.CurrentBlock is null) b.Append("None");
+                else JinjaValue.PrettyContainer(b, "Some(", ")", [x => x.Append(JinjaValue.RustStrDebug(state.CurrentBlock))]);
+            }),
+            ("auto_escape", b => b.Append(state.AutoEscape.ToString())),
+            ("ctx", b => JinjaValue.PrettyContainer(b, "{", "}", state.KnownVariables().Select<string, Action<StringBuilder>>(k => x =>
+            {
+                x.Append(JinjaValue.RustStrDebug(k)).Append(": ");
+                (state.Lookup(k) ?? JinjaValue.Undefined).DebugPretty(x);
+            }))),
+            ("env", b => PrettyStruct(b, "Environment", [
+                ("globals", x => JinjaValue.PrettyContainer(x, "{", "}", state.Env.Globals.Keys.Order(StringComparer.Ordinal)
+                    .Select<string, Action<StringBuilder>>(k => y =>
+                    {
+                        y.Append(JinjaValue.RustStrDebug(k)).Append(": ");
+                        state.Env.Globals[k].DebugPretty(y);
+                    }))),
+                ("tests", x => PrettyNames(x, state.Env.Tests.Keys)),
+                ("filters", x => PrettyNames(x, state.Env.Filters.Keys)),
+                ("templates", x => PrettyNames(x, state.Env.Templates.Keys)),
+            ])),
+        };
+        var sb = new StringBuilder();
+        PrettyStruct(sb, "State", fields);
+        return sb.ToString();
+    }
+
+    private static void PrettyNames(StringBuilder sb, IEnumerable<string> names) =>
+        JinjaValue.PrettyContainer(sb, "[", "]", names.Order(StringComparer.Ordinal).Select<string, Action<StringBuilder>>(n => b => b.Append(JinjaValue.RustStrDebug(n))));
+
+    /// <summary>DebugStruct with the alternate flag: `Name {`, one `field: value,` per line, `}`.</summary>
+    private static void PrettyStruct(StringBuilder sb, string name, List<(string Name, Action<StringBuilder> Value)> fields) =>
+        JinjaValue.PrettyContainer(sb, name + " {", "}", fields.Select<(string Name, Action<StringBuilder> Value), Action<StringBuilder>>(f => b =>
+        {
+            b.Append(f.Name).Append(": ");
+            f.Value(b);
+        }));
 }

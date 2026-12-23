@@ -1,5 +1,6 @@
 // Operators of minijinja 3.1.0 (src/value/ops.rs: coerce, add/sub/mul/div/int_div/rem/pow/neg, string_concat, slice,
 // contains; src/value/mod.rs: PartialEq / Ord for Value).
+using System.Numerics;
 using System.Text;
 
 namespace LiteRT.LM.Components.Jinja;
@@ -8,18 +9,27 @@ internal static class JinjaOps
 {
     private enum Coerced { None, Int, Float, Str }
 
+    /// <summary>The integer range of values (WideInt): i128::MIN..=u128::MAX.</summary>
+    public static readonly BigInteger I128Min = -(BigInteger.One << 127);
+    public static readonly BigInteger U128Max = (BigInteger.One << 128) - 1;
+
+    public static bool InIntRange(BigInteger v) => v >= I128Min && v <= U128Max;
+
+    /// <summary>`x as f64` of an i128 / u128 (round to nearest, ties to even).</summary>
+    public static double ToDouble(BigInteger v) => v >= Int128.MinValue && v <= Int128.MaxValue ? (double)(Int128)v : (double)(UInt128)v;
+
     private static bool AsF64(JinjaValue v, out double f)
     {
         switch (v.Tag)
         {
             case JinjaTag.Bool: f = v.BoolValue ? 1 : 0; return true;
-            case JinjaTag.Int: f = (double)v.IntValue; return true;
+            case JinjaTag.Int: f = ToDouble(v.IntValue); return true;
             case JinjaTag.Float: f = v.FloatValue; return true;
             default: f = 0; return false;
         }
     }
 
-    private static bool AsInt(JinjaValue v, out Int128 i)
+    private static bool AsInt(JinjaValue v, out BigInteger i)
     {
         switch (v.Tag)
         {
@@ -30,7 +40,7 @@ internal static class JinjaOps
     }
 
     /// <summary>ops::coerce (lossy: whether float conversion of large integers may lose precision).</summary>
-    private static Coerced Coerce(JinjaValue a, JinjaValue b, bool lossy, out Int128 ia, out Int128 ib, out double fa, out double fb)
+    private static Coerced Coerce(JinjaValue a, JinjaValue b, bool lossy, out BigInteger ia, out BigInteger ib, out double fa, out double fb)
     {
         ia = ib = 0;
         fa = fb = 0;
@@ -57,7 +67,7 @@ internal static class JinjaOps
     {
         if (!AsF64(v, out f)) return false;
         if (lossy || v.Tag != JinjaTag.Int) return true;
-        return (Int128)f == v.IntValue;
+        return double.IsFinite(f) && new BigInteger(f) == v.IntValue;
     }
 
     private static JinjaException Impossible(string op, JinjaValue l, JinjaValue r) =>
@@ -66,17 +76,9 @@ internal static class JinjaOps
     private static JinjaException Failed(string op, JinjaValue l, JinjaValue r) =>
         JinjaException.InvalidOperation($"unable to calculate {l.Display()} {op} {r.Display()}");
 
-    private static JinjaValue Checked(string op, JinjaValue l, JinjaValue r, Func<Int128, Int128, Int128> f, Int128 a, Int128 b)
-    {
-        try
-        {
-            return JinjaValue.FromInt(f(a, b));
-        }
-        catch (OverflowException)
-        {
-            throw Failed(op, l, r);
-        }
-    }
+    /// <summary>An exact integer result; one outside of the value range fails (wide_int_op).</summary>
+    private static JinjaValue IntResult(string op, JinjaValue l, JinjaValue r, BigInteger v) =>
+        InIntRange(v) ? JinjaValue.FromInt(v) : throw Failed(op, l, r);
 
     public static JinjaValue Add(JinjaValue l, JinjaValue r)
     {
@@ -89,7 +91,7 @@ internal static class JinjaOps
             return JinjaValue.FromIterable([.. l.List!, .. r.List!]);
         switch (Coerce(l, r, true, out var ia, out var ib, out var fa, out var fb))
         {
-            case Coerced.Int: return Checked("+", l, r, (x, y) => checked(x + y), ia, ib);
+            case Coerced.Int: return IntResult("+", l, r, ia + ib);
             case Coerced.Float: return JinjaValue.FromFloat(fa + fb);
             case Coerced.Str:
                 return l.IsSafe && r.IsSafe ? JinjaValue.FromSafeString(l.StringValue + r.StringValue) : JinjaValue.FromString(l.StringValue + r.StringValue);
@@ -99,7 +101,7 @@ internal static class JinjaOps
 
     public static JinjaValue Sub(JinjaValue l, JinjaValue r) => Coerce(l, r, true, out var ia, out var ib, out var fa, out var fb) switch
     {
-        Coerced.Int => Checked("-", l, r, (x, y) => checked(x - y), ia, ib),
+        Coerced.Int => IntResult("-", l, r, ia - ib),
         Coerced.Float => JinjaValue.FromFloat(fa - fb),
         _ => throw Impossible("-", l, r),
     };
@@ -109,7 +111,7 @@ internal static class JinjaOps
         if (l.AsStr is not null || r.AsStr is not null)
         {
             var (s, n) = l.AsStr is not null ? (l, r) : (r, l);
-            if (!AsInt(n, out Int128 count))
+            if (!AsInt(n, out BigInteger count))
                 throw JinjaException.InvalidOperation("strings can only be multiplied with integers");
             int c = count <= 0 ? 0 : count > 100_000_000 ? int.MaxValue : (int)count;
             if ((long)s.StringValue!.Length * c > 100_000_000) throw JinjaException.InvalidOperation("repeated string is too large");
@@ -120,7 +122,7 @@ internal static class JinjaOps
         if (l.Tag == JinjaTag.List || r.Tag == JinjaTag.List)
         {
             var (seq, n) = l.Tag == JinjaTag.List ? (l, r) : (r, l);
-            if (!AsInt(n, out Int128 count))
+            if (!AsInt(n, out BigInteger count))
                 throw JinjaException.InvalidOperation("sequences and iterables can only be multiplied with integers");
             int c = count <= 0 ? 0 : count > 100_000_000 ? int.MaxValue : (int)count;
             var items = new List<JinjaValue>();
@@ -131,7 +133,7 @@ internal static class JinjaOps
         }
         return Coerce(l, r, true, out var ia, out var ib, out var fa, out var fb) switch
         {
-            Coerced.Int => Checked("*", l, r, (x, y) => checked(x * y), ia, ib),
+            Coerced.Int => IntResult("*", l, r, ia * ib),
             Coerced.Float => JinjaValue.FromFloat(fa * fb),
             _ => throw Impossible("*", l, r),
         };
@@ -144,10 +146,10 @@ internal static class JinjaOps
         return JinjaValue.FromFloat(a / b);
     }
 
-    private static bool IntDivRemFloor(Int128 a, Int128 b, out Int128 q, out Int128 rem)
+    private static bool IntDivRemFloor(BigInteger a, BigInteger b, out BigInteger q, out BigInteger rem)
     {
         q = rem = 0;
-        if (b == 0 || (a == Int128.MinValue && b == -1)) return false;
+        if (b.IsZero) return false;
         q = a / b;
         rem = a % b;
         if (rem != 0 && (rem < 0) != (b < 0))
@@ -187,7 +189,7 @@ internal static class JinjaOps
         {
             case Coerced.Int:
                 if (!IntDivRemFloor(ia, ib, out _, out var rem)) throw Failed("%", l, r);
-                return JinjaValue.FromInt(rem);
+                return IntResult("%", l, r, rem);
             case Coerced.Float:
                 if (fb == 0.0) throw Failed("%", l, r);
                 return JinjaValue.FromFloat(FloatDivRemFloor(fa, fb).R);
@@ -201,7 +203,7 @@ internal static class JinjaOps
         {
             case Coerced.Int:
                 if (!IntDivRemFloor(ia, ib, out var q, out _)) throw Failed("//", l, r);
-                return JinjaValue.FromInt(q);
+                return IntResult("//", l, r, q);
             case Coerced.Float:
                 if (fb == 0.0) throw Failed("//", l, r);
                 return JinjaValue.FromFloat(FloatDivRemFloor(fa, fb).Q);
@@ -215,29 +217,13 @@ internal static class JinjaOps
         {
             case Coerced.Int when ib < 0:
                 if (ia == 0) throw Failed("**", l, r);
-                return JinjaValue.FromFloat(Math.Pow((double)ia, (double)ib));
+                return JinjaValue.FromFloat(Math.Pow(ToDouble(ia), ToDouble(ib)));
             case Coerced.Int:
             {
+                // checked_pow: the exponent must fit an u32 and the result the value range.
                 if (ib > uint.MaxValue) throw Failed("**", l, r);
-                Int128 result = 1, bas = ia;
-                uint e = (uint)ib;
-                try
-                {
-                    checked
-                    {
-                        while (e > 0)
-                        {
-                            if ((e & 1) != 0) result *= bas;
-                            e >>= 1;
-                            if (e > 0) bas *= bas;
-                        }
-                    }
-                }
-                catch (OverflowException)
-                {
-                    throw Failed("**", l, r);
-                }
-                return JinjaValue.FromInt(result);
+                if (BigInteger.Abs(ia) > 1 && ib > 128) throw Failed("**", l, r);
+                return IntResult("**", l, r, BigInteger.Pow(ia, (int)ib));
             }
             case Coerced.Float:
                 if (fa == 0.0 && fb < 0.0) throw Failed("**", l, r);
@@ -251,7 +237,8 @@ internal static class JinjaOps
         if (v.Tag == JinjaTag.Float) return JinjaValue.FromFloat(-v.FloatValue);
         if (v.Tag == JinjaTag.Int)
         {
-            if (v.IntValue == Int128.MinValue) throw JinjaException.InvalidOperation($"unable to calculate -{v.Display()}");
+            // The integers range from -2**127 to 2**128 - 1: negating works both ways for 2**127 but fails above it.
+            if (!InIntRange(-v.IntValue)) throw JinjaException.InvalidOperation($"unable to calculate -{v.Display()}");
             return JinjaValue.FromInt(-v.IntValue);
         }
         throw new JinjaException("invalid operation", "");
@@ -468,13 +455,13 @@ internal static class JinjaOps
         return string.CompareOrdinal(a.Display(), b.Display());
     }
 
-    private static int CmpFloatInt(double l, Int128 r)
+    private static int CmpFloatInt(double l, BigInteger r)
     {
-        int c = CmpF64(l, (double)r);
+        int c = CmpF64(l, ToDouble(r));
         if (c == 0 && double.IsFinite(l))
         {
             double trunc = Math.Truncate(l);
-            int c2 = ((Int128)trunc).CompareTo(r);
+            int c2 = new BigInteger(trunc).CompareTo(r);
             return c2 != 0 ? c2 : l.CompareTo(trunc);
         }
         return c;

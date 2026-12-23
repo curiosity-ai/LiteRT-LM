@@ -163,4 +163,73 @@ internal static class JinjaCase
         }
         return sb.ToString();
     }
+
+    /// <summary>filters::push_titlecase: the titlecase mapping of a character (capitalize's first character).</summary>
+    public static string TitleRune(Rune c)
+    {
+        if (c.IsAscii) return ((char)(c.Value is >= 'a' and <= 'z' ? c.Value - 32 : c.Value)).ToString();
+        int cp = c.Value;
+        int? title = cp switch
+        {
+            // the digraphs DŽ, LJ, NJ and DZ have dedicated titlecase forms
+            >= 0x1c4 and <= 0x1cc => cp - (cp - 0x1c4) % 3 + 1,
+            >= 0x1f1 and <= 0x1f3 => 0x1f2,
+            // Georgian Mkhedruli letters are their own titlecase form
+            (>= 0x10d0 and <= 0x10fa) or (>= 0x10fd and <= 0x10ff) => cp,
+            // Greek letters with ypogegrammeni titlecase to prosgegrammeni
+            >= 0x1f80 and <= 0x1faf => cp | 0x08,
+            0x1fb3 or 0x1fbc => 0x1fbc,
+            0x1fc3 or 0x1fcc => 0x1fcc,
+            0x1ff3 or 0x1ffc => 0x1ffc,
+            _ => null,
+        };
+        if (title is int t) return char.ConvertFromUtf32(t);
+        return cp switch
+        {
+            0xdf => "Ss",
+            0x587 => "\u0535\u0582",
+            0x1fb2 => "\u1fba\u0345",
+            0x1fb4 => "\u0386\u0345",
+            0x1fb7 => "\u0391\u0342\u0345",
+            0x1fc2 => "\u1fca\u0345",
+            0x1fc4 => "\u0389\u0345",
+            0x1fc7 => "\u0397\u0342\u0345",
+            0x1ff2 => "\u1ffa\u0345",
+            0x1ff4 => "\u038f\u0345",
+            0x1ff7 => "\u03a9\u0342\u0345",
+            0xfb00 => "Ff",
+            0xfb01 => "Fi",
+            0xfb02 => "Fl",
+            0xfb03 => "Ffi",
+            0xfb04 => "Ffl",
+            0xfb05 or 0xfb06 => "St",
+            0xfb13 => "\u0544\u0576",
+            0xfb14 => "\u0544\u0565",
+            0xfb15 => "\u0544\u056b",
+            0xfb16 => "\u054e\u0576",
+            0xfb17 => "\u0544\u056d",
+            _ => UpperRune(c),
+        };
+    }
+
+    /// <summary>filters::push_lowercase_tail: appends word[start..] lowercased, with word[..start] taken into account for
+    /// the context dependent lowercasing of the capital sigma.</summary>
+    public static void PushLowercaseTail(StringBuilder rv, string word, int start)
+    {
+        string tail = word[start..];
+        if (Ascii.IsValid(tail)) rv.Append(tail.ToLowerInvariant());
+        else if (tail.Contains('\u03a3'))
+        {
+            // Apart from the capital sigma all characters lowercase on their own, and `Σ` lowercases to `σ` or `ς` of
+            // the same length, so the length of the lowercased prefix is known.
+            string lowered = ToLower(word);
+            int skip = 0;
+            foreach (var r in word[..start].EnumerateRunes()) skip += LowerRune(r).Length;
+            rv.Append(lowered, skip, lowered.Length - skip);
+        }
+        else
+        {
+            foreach (var r in tail.EnumerateRunes()) rv.Append(LowerRune(r));
+        }
+    }
 }

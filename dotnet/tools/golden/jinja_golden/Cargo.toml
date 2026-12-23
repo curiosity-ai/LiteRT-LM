@@ -8,3 +8,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 chrono = "0.4"
 regex = "1"
+
+# The binary is named like upstream's rust_library (runtime/components/rust/BUILD) so that the function type names
+# debug() prints (std::any::type_name) are upstream's (minijinja_template::strftime_now).
+[[bin]]
+name = "minijinja_template"
+path = "src/main.rs"

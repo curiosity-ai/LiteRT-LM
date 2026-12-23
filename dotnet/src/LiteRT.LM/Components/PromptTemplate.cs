@@ -2,6 +2,10 @@
 // (runtime/components/rust/minijinja_template.rs: create_env, apply_impl, detect_capabilities), rendering with the
 // C# port of minijinja 3.1.0 in Components/Jinja.
 // GetUndeclaredVariables follows get_undeclared_variables / collect_template_local_definitions there.
+// Also ports runtime/components/prompt_template_noop.cc (CreateNoop).
+//
+// Port note: upstream picks the implementation at build time (the prompt_template_noop target replaces the minijinja
+// one in builds without Rust); the port has both, the noop one through CreateNoop.
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -60,9 +64,12 @@ public sealed class PromptTemplate
         (new Regex(@"\{%\s*-?\s*endgeneration\s*-?\s*%\}", RegexOptions.CultureInvariant), ""),
     ];
 
+    private const string NoopMessage = "Minijinja prompt template engine is disabled in this build.";
+
     private readonly string _source;
     private readonly TemplateStmt? _template;
     private readonly string _creationError = "";
+    private readonly bool _noop;
 
     /// <summary>Creates a template from its Jinja source.</summary>
     public PromptTemplate(string templateContent)
@@ -78,6 +85,17 @@ public sealed class PromptTemplate
             _creationError = e.Message;
         }
     }
+
+    private PromptTemplate(string templateContent, bool noop)
+    {
+        _source = templateContent;
+        _noop = noop;
+        Capabilities = new PromptTemplateCapabilities(false);
+    }
+
+    /// <summary>prompt_template_noop.cc: the template of builds without the minijinja engine. It keeps the source as
+    /// given, supports no single turns, and Apply / GetUndeclaredVariables fail with Unimplemented.</summary>
+    internal static PromptTemplate CreateNoop(string templateContent) => new(templateContent, noop: true);
 
     /// <summary>The capabilities inferred from the template source.</summary>
     public PromptTemplateCapabilities Capabilities { get; }
@@ -95,9 +113,11 @@ public sealed class PromptTemplate
     }
 
     /// <summary>Applies the template (PromptTemplate::Apply).</summary>
-    /// <exception cref="LiteRtLmException">Internal error when the template fails to compile or render.</exception>
+    /// <exception cref="LiteRtLmException">Internal error when the template fails to compile or render; Unimplemented
+    /// for the noop template.</exception>
     public string Apply(PromptTemplateInput input)
     {
+        if (_noop) throw LiteRtLmException.Unimplemented(NoopMessage);
         if (_template is null) throw LiteRtLmException.Internal($"Failed to apply template: Template creation failed: {_creationError}");
         try
         {
@@ -112,8 +132,10 @@ public sealed class PromptTemplate
             {
                 foreach (var (k, v) in extra) ctx.Set(k, FromJson(v));
             }
+            // minijinja_template.rs: env.add_template("template", source); the template can include or import itself.
             var env = new JinjaEnvironment();
-            return JinjaInterpreter.Render(env, _template, JinjaValue.FromMap(ctx));
+            env.Templates["template"] = _template;
+            return JinjaInterpreter.Render(env, "template", JinjaValue.FromMap(ctx));
         }
         catch (JinjaException e)
         {
@@ -125,9 +147,11 @@ public sealed class PromptTemplate
 
     /// <summary>The sorted top-level variables the template reads without defining them, excluding Jinja globals and
     /// helper functions (PromptTemplate::GetUndeclaredVariables).</summary>
-    /// <exception cref="LiteRtLmException">Internal error when the template does not compile.</exception>
+    /// <exception cref="LiteRtLmException">Internal error when the template does not compile; Unimplemented for the noop
+    /// template.</exception>
     public IReadOnlyList<string> GetUndeclaredVariables()
     {
+        if (_noop) throw LiteRtLmException.Unimplemented(NoopMessage);
         if (_template is null)
             throw LiteRtLmException.Internal($"Failed to get undeclared variables: Template creation failed: {_creationError}");
         var locals = CollectTemplateLocalDefinitions(_source);

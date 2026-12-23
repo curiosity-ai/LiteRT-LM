@@ -2,9 +2,8 @@
 // vm/loop_object.rs): kinds, truthiness, Display / Debug rendering, equality and total ordering, arithmetic,
 // slicing, containment and item lookup. Used by PromptTemplate (runtime/components/rust/minijinja_template.rs).
 //
-// Port note: minijinja keeps integers as u64 / i64 / u128 / i128 and promotes on overflow; the port keeps every
-// integer as Int128 (the same values and results except for u128 values above Int128.MaxValue, which JSON inputs and
-// template literals in chat templates never reach). Strings are .NET strings; every length, index and slice counts
+// Port note: minijinja keeps integers as u64 / i64 / u128 / i128 and does exact math in i128::MIN..=u128::MAX
+// (WideInt); the port keeps every integer as a BigInteger and checks results against that range. Strings are .NET strings; every length, index and slice counts
 // Unicode scalar values like Rust's chars(). Lazy iterables (range, items, reverse, slices, list concatenation) are
 // materialized lists that keep the Iterable kind, so kind tests, rendering and loop lengths behave the same.
 using System.Globalization;
@@ -56,11 +55,20 @@ internal sealed class JinjaMap
 internal delegate JinjaValue JinjaFunction(JinjaState state, List<JinjaValue> args);
 
 /// <summary>A callable value: a builtin function, a filter / test used as a value, or a macro.</summary>
-internal sealed class JinjaCallable(string name, JinjaFunction fn, bool isMacro)
+internal sealed class JinjaCallable(string name, JinjaFunction fn, bool isMacro, string? typeName = null)
 {
     public string Name { get; } = name;
     public JinjaFunction Fn { get; } = fn;
     public bool IsMacro { get; } = isMacro;
+
+    /// <summary>What BoxedFunction's Debug prints with the debug feature: the Rust function's std::any::type_name.</summary>
+    public string TypeName { get; } = typeName ?? "function";
+
+    /// <summary>A macro's argument names (its `arguments` attribute).</summary>
+    public List<string> ArgNames { get; init; } = [];
+
+    /// <summary>Whether a macro references `caller` (its `caller` attribute; only then it accepts a caller).</summary>
+    public bool CallerReference { get; init; }
 }
 
 /// <summary>The loop object (vm/loop_object.rs) with the adjacent_loop_items feature.</summary>
@@ -99,14 +107,18 @@ internal sealed class JinjaValue
 {
     public JinjaTag Tag { get; private init; }
     public bool BoolValue { get; private init; }
-    public Int128 IntValue { get; private init; }
+    public BigInteger IntValue { get; private init; }
     public double FloatValue { get; private init; }
     public string? StringValue { get; private init; }
     public bool IsSafe { get; private init; }
     public List<JinjaValue>? List { get; private init; }
     public bool IsTuple { get; private init; }
     public bool IsIterable { get; private init; }
+    /// <summary>groupby's GroupTuple: a two item sequence with `grouper` / `list` attributes.</summary>
+    public bool IsGroupTuple { get; private init; }
     public JinjaMap? Map { get; private init; }
+    /// <summary>An imported module (vm/module_object.rs): the exported locals (Map) and the rendered output.</summary>
+    public JinjaValue? ModuleOutput { get; private init; }
     public SortedDictionary<string, JinjaValue>? Namespace { get; private init; }
     public JinjaLoop? Loop { get; private init; }
     public JinjaCallable? Callable { get; private init; }
@@ -118,7 +130,7 @@ internal sealed class JinjaValue
     public static readonly JinjaValue EmptyString = new() { Tag = JinjaTag.String, StringValue = "" };
 
     public static JinjaValue FromBool(bool b) => b ? True : False;
-    public static JinjaValue FromInt(Int128 i) => new() { Tag = JinjaTag.Int, IntValue = i };
+    public static JinjaValue FromInt(BigInteger i) => new() { Tag = JinjaTag.Int, IntValue = i };
     public static JinjaValue FromFloat(double f) => new() { Tag = JinjaTag.Float, FloatValue = f };
     public static JinjaValue FromString(string s) => new() { Tag = JinjaTag.String, StringValue = s };
     public static JinjaValue FromSafeString(string s) => new() { Tag = JinjaTag.String, StringValue = s, IsSafe = true };
@@ -126,6 +138,9 @@ internal sealed class JinjaValue
     public static JinjaValue FromTuple(List<JinjaValue> items) => new() { Tag = JinjaTag.List, List = items, IsTuple = true };
     public static JinjaValue FromIterable(List<JinjaValue> items) => new() { Tag = JinjaTag.List, List = items, IsIterable = true };
     public static JinjaValue FromMap(JinjaMap map) => new() { Tag = JinjaTag.Map, Map = map };
+    public static JinjaValue FromModule(JinjaMap values, JinjaValue output) => new() { Tag = JinjaTag.Map, Map = values, ModuleOutput = output };
+    public static JinjaValue FromGroupTuple(JinjaValue grouper, List<JinjaValue> list) =>
+        new() { Tag = JinjaTag.List, List = [grouper, FromIterable(list)], IsGroupTuple = true };
     public static JinjaValue FromKwargs(JinjaMap map) => new() { Tag = JinjaTag.Kwargs, Map = map };
     public static JinjaValue NewNamespace() => new() { Tag = JinjaTag.Namespace, Namespace = new(StringComparer.Ordinal) };
     public static JinjaValue FromLoop(JinjaLoop loop) => new() { Tag = JinjaTag.Loop, Loop = loop };
@@ -266,16 +281,21 @@ internal sealed class JinjaValue
             case JinjaTag.List:
             {
                 var items = List!;
-                sb.Append(IsTuple ? '(' : '[');
+                // GroupTuple renders with debug_tuple(""), like a tuple (two items: no trailing comma).
+                bool paren = IsTuple || IsGroupTuple;
+                sb.Append(paren ? '(' : '[');
                 for (int i = 0; i < items.Count; i++)
                 {
                     if (i > 0) sb.Append(", ");
                     items[i].Debug(sb);
                 }
                 if (IsTuple && items.Count == 1) sb.Append(',');
-                sb.Append(IsTuple ? ')' : ']');
+                sb.Append(paren ? ')' : ']');
                 break;
             }
+            case JinjaTag.Map when ModuleOutput is not null:
+                sb.Append(ModuleOutput.Display());
+                break;
             case JinjaTag.Map:
             case JinjaTag.Kwargs:
             {
@@ -311,9 +331,108 @@ internal sealed class JinjaValue
                   .Append('/').Append(Loop.Length?.ToString(CultureInfo.InvariantCulture) ?? "?").Append('>');
                 break;
             case JinjaTag.Callable:
-                sb.Append(Callable!.IsMacro ? $"<macro {Callable.Name}>" : $"<function {Callable.Name}>");
+                // Macros render as <macro name>; functions (ObjectRepr::Plain) print their Debug form.
+                sb.Append(Callable!.IsMacro ? $"<macro {Callable.Name}>" : Callable.TypeName);
                 break;
         }
+    }
+
+    /// <summary>fmt::Debug for Value with the alternate flag (`{:#?}`, pprint and debug()): containers one item per line,
+    /// indented by four spaces with trailing commas (Rust's DebugList / DebugMap / DebugTuple through PadAdapter).
+    /// Tuples render their items with `{:?}` and so stay on one line.</summary>
+    public void DebugPretty(StringBuilder sb)
+    {
+        switch (Tag)
+        {
+            case JinjaTag.List when IsGroupTuple:
+                PrettyContainer(sb, "(", ")", List!.Select<JinjaValue, Action<StringBuilder>>(v => v.DebugPretty));
+                break;
+            case JinjaTag.List when !IsTuple:
+                PrettyContainer(sb, "[", "]", List!.Select<JinjaValue, Action<StringBuilder>>(v => v.DebugPretty));
+                break;
+            case JinjaTag.Map when ModuleOutput is null:
+            case JinjaTag.Kwargs:
+            {
+                var map = Map!;
+                PrettyContainer(sb, "{", "}", Enumerable.Range(0, map.Count).Select<int, Action<StringBuilder>>(i => b =>
+                {
+                    map.Keys[i].DebugPretty(b);
+                    b.Append(": ");
+                    map.Values[i].DebugPretty(b);
+                }));
+                break;
+            }
+            case JinjaTag.Namespace:
+                PrettyContainer(sb, "{", "}", Namespace!.Select<KeyValuePair<string, JinjaValue>, Action<StringBuilder>>(kv => b =>
+                {
+                    PythonStringDebug(b, kv.Key);
+                    b.Append(": ");
+                    kv.Value.DebugPretty(b);
+                }));
+                break;
+            default:
+                Debug(sb);
+                break;
+        }
+    }
+
+    /// <summary>A pretty-printed container: `open`, then each entry on its own line (PadAdapter indentation), `close`;
+    /// empty containers print as `open` + `close`.</summary>
+    public static void PrettyContainer(StringBuilder sb, string open, string close, IEnumerable<Action<StringBuilder>> entries)
+    {
+        sb.Append(open);
+        bool any = false;
+        foreach (var entry in entries)
+        {
+            if (!any) sb.Append('\n');
+            any = true;
+            var item = new StringBuilder();
+            entry(item);
+            item.Append(",\n");
+            PadAdapter(sb, item.ToString());
+        }
+        sb.Append(close);
+    }
+
+    /// <summary>core::fmt's PadAdapter: four spaces at the start of every line.</summary>
+    public static void PadAdapter(StringBuilder sb, string text)
+    {
+        bool onNewline = true;
+        int start = 0;
+        while (start < text.Length)
+        {
+            int nl = text.IndexOf('\n', start);
+            int end = nl < 0 ? text.Length : nl + 1;
+            if (onNewline) sb.Append("    ");
+            sb.Append(text, start, end - start);
+            onNewline = nl >= 0;
+            start = end;
+        }
+    }
+
+    /// <summary>Rust's `{:?}` for str: double quotes, the escape_debug escapes.</summary>
+    public static string RustStrDebug(string value)
+    {
+        var sb = new StringBuilder(value.Length + 2);
+        sb.Append('"');
+        foreach (var r in value.EnumerateRunes())
+        {
+            switch (r.Value)
+            {
+                case '"': sb.Append("\\\""); break;
+                case '\\': sb.Append("\\\\"); break;
+                case '\n': sb.Append("\\n"); break;
+                case '\r': sb.Append("\\r"); break;
+                case '\t': sb.Append("\\t"); break;
+                case 0: sb.Append("\\0"); break;
+                default:
+                    if (Rune.IsControl(r)) sb.Append("\\u{").Append(r.Value.ToString("x", CultureInfo.InvariantCulture)).Append('}');
+                    else sb.Append(r.ToString());
+                    break;
+            }
+        }
+        sb.Append('"');
+        return sb.ToString();
     }
 
     /// <summary>python_string_debug_fmt.</summary>
@@ -357,6 +476,16 @@ internal sealed class JinjaValue
                 var r = Loop!.Get(name);
                 return r.IsUndefined && Loop.Index >= 0 ? null : r;
             }
+            case JinjaTag.List when IsGroupTuple:
+                return name switch { "grouper" => List![0], "list" => List![1], _ => null };
+            case JinjaTag.Callable when Callable!.IsMacro:
+                return name switch
+                {
+                    "name" => FromString(Callable.Name),
+                    "arguments" => FromList(Callable.ArgNames.ConvertAll(FromString)),
+                    "caller" => FromBool(Callable.CallerReference),
+                    _ => null,
+                };
             default:
                 return null;
         }
@@ -393,12 +522,16 @@ internal sealed class JinjaValue
                 return key.AsStr is string s && Namespace!.TryGetValue(s, out var nv) ? nv : null;
             case JinjaTag.Loop:
                 return key.AsStr is string ls ? GetAttrFast(ls) : null;
+            case JinjaTag.List when IsGroupTuple && key.AsStr is string gs:
+                return GetAttrFast(gs);
+            case JinjaTag.Callable when Callable!.IsMacro && key.AsStr is string ms:
+                return GetAttrFast(ms);
             case JinjaTag.List:
             {
                 // Integer-valued floats index sequences too (Value::from(idx) keys compare equal to 1.0).
                 JinjaValue k = key;
                 if (key.Tag == JinjaTag.Float && Math.Floor(key.FloatValue) == key.FloatValue && Math.Abs(key.FloatValue) < 1e18)
-                    k = FromInt((Int128)key.FloatValue);
+                    k = FromInt(new BigInteger(key.FloatValue));
                 if (key.Tag == JinjaTag.Bool) k = FromInt(key.BoolValue ? 1 : 0);
                 int? idx = Index(k, List!.Count);
                 return idx is int i && i < List.Count ? List[i] : null;
@@ -493,10 +626,10 @@ internal sealed class JinjaValueEqualityComparer : IEqualityComparer<JinjaValue>
     {
         switch (v.Tag)
         {
-            case JinjaTag.Bool: return ((Int128)(v.BoolValue ? 1 : 0)).GetHashCode();
+            case JinjaTag.Bool: return (v.BoolValue ? BigInteger.One : BigInteger.Zero).GetHashCode();
             case JinjaTag.Int: return v.IntValue.GetHashCode();
             case JinjaTag.Float:
-                if (Math.Floor(v.FloatValue) == v.FloatValue && Math.Abs(v.FloatValue) < 1e30) return ((Int128)v.FloatValue).GetHashCode();
+                if (Math.Floor(v.FloatValue) == v.FloatValue && Math.Abs(v.FloatValue) < 1e30) return new BigInteger(v.FloatValue).GetHashCode();
                 return v.FloatValue.GetHashCode();
             case JinjaTag.String: return StringComparer.Ordinal.GetHashCode(v.StringValue!);
             case JinjaTag.List:

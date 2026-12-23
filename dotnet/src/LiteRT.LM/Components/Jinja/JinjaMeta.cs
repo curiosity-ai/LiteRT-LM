@@ -23,6 +23,14 @@ internal static class JinjaMeta
         return state.Out;
     }
 
+    /// <summary>meta::find_macro_closure: the names a macro's body reads without assigning them.</summary>
+    public static HashSet<string> FindMacroClosure(MacroStmt m)
+    {
+        var state = new Tracker();
+        VisitMacro(m, state, false);
+        return state.Out;
+    }
+
     private static void VisitOpt(Expr? e, Tracker state)
     {
         if (e is not null) Visit(e, state);
@@ -197,6 +205,14 @@ internal static class JinjaMeta
                 state.Assign("super");
                 WalkAll(b.Body, state);
                 state.Pop();
+                break;
+            case ExtendsStmt or IncludeStmt:
+                break;
+            case ImportStmt imp:
+                TrackAssign(imp.Name, state);
+                break;
+            case FromImportStmt fi:
+                foreach (var (name, alias) in fi.Names) TrackAssign(alias ?? name, state);
                 break;
             case MacroStmt m:
                 state.Assign(m.Name);

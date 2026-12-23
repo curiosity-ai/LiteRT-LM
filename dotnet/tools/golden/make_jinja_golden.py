@@ -8,14 +8,21 @@ EditTemplateForMinijinja) on
     flags, empty history), and
   * a battery of small templates covering the lexer, parser, operators, filters, tests and functions.
 
-Usage: python3 dotnet/tools/golden/make_jinja_golden.py dotnet/tests/golden/jinja
-Needs cargo (fetches minijinja 3.1.0, serde_json, chrono and regex from crates.io).
+and records minijinja 3.1.0's own template tests (minijinja/tests/inputs/*, the inputs of its test_vm snapshot test,
+with the refs/ templates they load) rendered by upstream's environment (minijinja_engine.json).
+
+Usage: python3 dotnet/tools/golden/make_jinja_golden.py dotnet/tests/golden/jinja [minijinja-3.1.0 source dir]
+Needs cargo (fetches minijinja 3.1.0, serde_json, chrono and regex from crates.io); without a source dir the minijinja
+3.1.0 repository archive is downloaded from GitHub for its test inputs.
 """
 import glob
 import json
 import os
 import subprocess
 import sys
+import tarfile
+import tempfile
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
@@ -186,7 +193,150 @@ SNIPPETS = [
     ("sort_mixed", "{{ [3, 'a', none, 1.5, true, [1]] | sort }}"),
     ("float_print", "{{ 0.1 + 0.2 }} {{ 1e16 }} {{ 1e15 }} {{ 123456789.123 }} {{ [0.1 + 0.2, 1e16, 1e-5, 0.0001] }} {{ 100.0 }} {{ 3.0 | int }}"),
     ("int_overflow", "{{ 9223372036854775807 + 1 }} {{ big * 2 }} {{ 2 ** 100 }}"),
+    # groupby, indent, format, pprint, debug, urlencode (not compiled in upstream), auto escaping, multi-template tags.
+    ("groupby", "{% for g in messages | groupby('role') %}{{ g.grouper }}:{{ g.list | length }}:{{ g[0] }}:{{ g[1] | map(attribute='content') | list }};{% endfor %}{{ messages | groupby('role') }}"),
+    ("groupby_default_case", "{% for k, v in [{'a': 'X', 'n': 1}, {'a': 'x', 'n': 2}, {'a': 'y', 'n': 3}, {'n': 4}, {'a': 1, 'n': 5}, {'a': 1.0, 'n': 6}] | groupby('a', default='z') %}{{ k }}={{ v | map(attribute='n') | list }} {% endfor %}|{% for g in [{'a': 'X'}, {'a': 'x'}, {'a': 'X'}] | groupby(attribute='a', case_sensitive=true) %}{{ g.grouper }}{{ g.list | length }} {% endfor %}"),
+    ("groupby_path", "{% for g in [{'p': {'q': 2}}, {'p': {'q': 1}}, {'p': {'q': 2}}] | groupby('p.q') %}{{ g.grouper }}{{ g.list | length }}{% endfor %} {{ tools | groupby('function.name') | map(attribute='grouper') | list }} {{ [[1, 'b'], [0, 'a'], [1, 'c']] | groupby('0') | list }}"),
+    ("groupby_values", "{% set g = (messages | groupby('role'))[0] %}{{ g }} {{ g | length }} {{ g is sequence }} {{ g | tojson }} {{ g.list }} {{ g | list }} {{ g.grouper }} [{{ g[2] }}] [{{ g.nope }}] {{ g | pprint }} {{ [] | groupby('x') }} {{ none | groupby('x') }}"),
+    ("groupby_missing_attr", "{{ messages | groupby }}"),
+    ("groupby_not_iterable", "{{ 42 | groupby('x') }}"),
+    ("groupby_unknown_kwarg", "{{ messages | groupby('role', foo=1) }}"),
+    ("indent", "[{{ 'a\\nb\\n\\nc\\n' | indent }}]|[{{ 'a\\nb' | indent(2, true) }}]|[{{ 'a\\n\\nb' | indent(2, true, true) }}]|[{{ 'a\\r\\n\\r\\nb\\r\\n' | indent(width=3, first=true, blank=true) }}]|[{{ '' | indent }}]|[{{ '' | indent(first=true) }}]|[{{ 'x' | indent(first=true) }}]|[{{ 5 | indent }}]|[{{ '\\n' | indent(1, true, true) }}]|[{{ 'a\\n  b' | indent(0) }}]|[{{ 'a\\n\\n' | indent(2, blank=true) }}]|{{ ('<a>' | safe | indent) is safe }}{{ ('a' | indent) is safe }}"),
+    ("indent_negative", "{{ 'a' | indent(-1) }}"),
+    ("indent_string_width", "{{ 'a' | indent('x') }}"),
+    ("indent_bad_first", "{{ 'a\\nb' | indent(2, 'yes') }}"),
+    ("indent_unknown_kwarg", "{{ 'a' | indent(2, foo=1) }}"),
+    ("indent_float_width", "{{ 'a\\nb' | indent(2.0) }}"),
+    ("indent_too_many", "{{ 'a' | indent(1, true, true, 4) }}"),
+    ("format_ints", "{{ '%d|%5d|%-5d|%05d|%+d|% d|%i|%+05d|%-+5d|%d|%s|%5s|%.1s|%3d|%ld|%hi' | format(42, 42, 42, 42, 42, 42, -7, 3, 3, true, -42, 1, 123, -5, 6, 7) }}"),
+    ("format_floats", "{{ '%.2f|%10.3f|%-10.1f|%e|%E|%g|%G|%.3g|%#.0f|%F|%f|%s|%s|%s|%s|%s' | format(3.14159, 2.5, -1.25, 12345.678, 0.000123, 1e20, 0.0001, 1234567.0, 2.0, 1.5, -0.0, 1e16, 0.1, 1.5e-7, 2.0, -0.0) }}"),
+    ("format_floats2", "{{ '%g|%g|%g|%.0e|%#.0e|%10.2e|%010.2f|%+.1f|% .1f|%#g|%.0g|%G|%e|%.3f' | format(100000.0, 1000000.0, 1e-5, 12345.0, 12345.0, 0.5, -3.14159, 2.0, 2.0, 2.0, 0.5, 1e-10, 0.0, 2.5) }}"),
+    ("format_hex", "{{ '%x|%X|%o|%#x|%#X|%#o|%c|%c|%%|%s|%s|%s|%5.1f%%|%s|%s|%5c|%-3c|' | format(255, 255, 8, 255, 255, 8, 65, 'z', none, true, [1, 'a'], 99.44, d, nope, 66, 'q') }}"),
+    ("format_ints_as_floats", "{{ '%e|%.2E|%f|%.0f|%g|%G|%#x|%x|%#.0e|%.1f|%010.1f|%-8.2e|%+g' | format(12345, 7, 3, 3, 1234567, 10, -255, -255, 5, -3, 42, 7, 1) }}"),
+    ("format_mapping", "{{ '%(a)s-%(b)05d' | format({'a': 'x', 'b': 7}) }} {{ '%(a)s' | format(dict(a=1)) }} {{ '%(a)s %s' | format({'a': 1}) }} {{ '%s' | format(x=1) }} {{ 'none' | format() }} {{ '%s' | format(1, 2) }}"),
+    ("format_mapping_not_map", "{{ '%(a)s' | format('x') }}"),
+    ("format_mapping_missing", "{{ '%(z)s' | format({'a': 1}) }}"),
+    ("format_mapping_no_args", "{{ '%(z)s' | format() }}"),
+    ("format_missing_arg", "{{ '%s %s' | format(1) }}"),
+    ("format_bad_type", "{{ 'ab%r' | format(1) }}"),
+    ("format_incomplete", "{{ 'abc %' | format(1) }}"),
+    ("format_incomplete_key", "{{ 'x%(abc' | format({}) }}"),
+    ("format_not_string", "{{ 42 | format(1) }}"),
+    ("format_string_as_int", "{{ 'a %5d' | format('x') }}"),
+    ("format_float_as_int", "{{ '%d' | format(2.5) }}"),
+    ("format_char_multi", "{{ '%c' | format('ab') }}"),
+    ("format_char_negative", "{{ '%c' | format(-1) }}"),
+    ("format_char_range", "{{ '%c' | format(1114112) }}"),
+    ("format_char_float", "{{ '%c' | format(1.5) }}"),
+    ("format_safe", "{{ '<%s>' | safe | format('<b>') }} {{ ('<%s>' | safe | format('<b>')) is safe }} {{ '<%s>' | format('<b>' | safe) }} {{ ('<%s>' | format('x')) is safe }} {{ '%s|%d|%.1f|%5s' | safe | format('<a>' | safe, 5, 1.25, '&') }}"),
+    ("format_safe_char", "{{ '%c' | safe | format(65) }}"),
+    ("format_width_unicode", "{{ '[%5s|%-5s|%.2s|%4c]' | format('é', 'ü', 'héllo', 'é') }}"),
+    ("format_bool", "{{ '%s|%d|%5s|%-6s|%x|%.1f|%05d|%e|%c' | format(true, true, false, true, true, false, true, true, true) }}"),
+    ("format_big", "{{ '%d|%x|%s|%e|%o' | format(big, big, big, big, big) }} {{ '%d|%+d' | format(-9223372036854775807 - 1, 2 ** 100) }}"),
+    ("pprint", "{{ d | pprint }}|{{ messages | pprint }}|{{ [] | pprint }}|{{ {} | pprint }}|{{ (1, [2, 3]) | pprint }}|{{ \"it's\" | pprint }}|{{ none | pprint }}|{{ nope | pprint }}|{{ 1.5 | pprint }}|{{ 1e20 | pprint }}|{{ true | pprint }}|{{ range(3) | pprint }}|{{ namespace(a=1) | pprint }}|{{ big | pprint }}|{{ 'x' | safe | pprint }}|{{ (pprint is defined) }}"),
+    ("pprint_values", "{% macro m() %}{% endmacro %}{{ m | pprint }}|{{ range | pprint }}|{{ raise_exception | pprint }}|{% for x in [1] %}{{ loop | pprint }}{% endfor %}|{{ dict(a=[1, {'b': ()}]) | pprint }}|{{ 'ab' | split('') | pprint }}|{{ d | items | pprint }}|{{ [1, 2] | reverse | pprint }}|{{ ['a'] | zip([1]) | pprint }}|{{ (1,) | pprint }}|{{ [(1, 2)] | pprint }}|{{ {'k': (1,)} | pprint }}|{{ [1e-5, 0.1, -0.0, 1e16, 123456789.0] | pprint }}"),
+    ("debug_args", "{{ debug(d) }}|{{ debug(1, 'x') }}|{{ debug() is string }}|{{ debug(none) }}|{{ debug([debug, 42]) }}|{{ debug(true, false, 42) }}"),
+    ("debug_kwargs", "{{ debug(k=1) }}"),
+    ("debug_state", "{{ debug() }}"),
+    ("debug_state_nested", "{% set x = 1 %}{% set ns = namespace(a=[1]) %}{% macro m(a) %}{{ debug() }}{% endmacro %}{% for i in [1] %}{% with y = 2 %}{{ debug() }}{{ m(3) }}{% endwith %}{% endfor %}"),
+    ("debug_state_block", "{% block body %}{% autoescape true %}{{ debug() }}{% endautoescape %}{% endblock %}"),
+    ("urlencode", "{{ 'a b' | urlencode }}"),
+    ("autoescape_html", "{% autoescape true %}{{ s }}|{{ '<a href=\"/x\">' }}|{{ '<b>' | safe }}|{{ 1 }}|{{ 1.5 }}|{{ none }}|{{ true }}|{{ nope }}|{{ ['<', 1] }}|{{ d }}|{{ '<' | e }}|{{ '<' | escape | e }}|{{ \"'&\" }}|{{ '12' }}|{{ big }}{% endautoescape %}|{{ '<' }}|{{ '<' | e }}|{{ ('<' | e) is safe }}"),
+    ("autoescape_captures", "{% autoescape 'html' %}{% set x %}<{{ '<' }}{% endset %}{{ x }}|{{ x is safe }}{% macro m() %}<{{ '&' }}{% endmacro %}|{{ m() }}|{{ m() is safe }}|{% filter upper %}<i>{{ '<' }}{% endfilter %}|{% set y | upper %}<{{ '<' }}{% endset %}{{ y }}{% endautoescape %}|{{ m() is safe }}|{{ m() }}|{{ x }}"),
+    ("autoescape_concat", "{% autoescape true %}{{ ('<b>' | safe) ~ '<i>' }}|{{ '<i>' ~ ('<b>' | safe) }}|{{ ('<b>' | safe) + '<i>' }}|{{ (('<b>' | safe) ~ '<i>') is safe }}|{{ ('<a>' | safe) ~ ('<b>' | safe) }}|{{ '<' ~ '>' }}|{{ ('<b>' | safe) ~ 1 }}|{{ (('a' | safe) + ('b' | safe)) is safe }}|{{ ('<b>' | safe) ~ none }}|{{ ('<b>' | safe) ~ [1, '<'] }}{% endautoescape %}|{{ (('<b>' | safe) ~ '<i>') is safe }}|{{ ('<b>' | safe) ~ '<i>' }}|{{ (('a' | safe) ~ ('b' | safe)) is safe }}"),
+    ("autoescape_join", "{% autoescape true %}{{ ['<a>', '<b>'] | join(', ') }}|{{ ['<a>', '<b>' | safe] | join('<br>') }}|{{ ['<a>', '<b>'] | join('<br>' | safe) }}|{{ (['<a>'] | join) is safe }}|{{ (['<a>' | safe] | join) is safe }}|{{ [1, none, '&'] | join('&') }}|{{ [{'x': '<'}] | join(attribute='x') }}|{{ [{'x': '<' | safe}, {'x': '>'}] | join(attribute='x') }}{% endautoescape %}|{{ ['<a>', '<b>' | safe] | join('<br>') }}|{{ (['<a>' | safe] | join) is safe }}|{{ (['<a>'] | join('x' | safe)) is safe }}"),
+    ("autoescape_replace", "{% autoescape true %}{{ '<a>' | replace('a', '<b>') }}|{{ ('<a>' | safe) | replace('a', '<b>') }}|{{ ('<a>' | safe | replace('a', '<b>')) is safe }}|{{ '<a>' | replace('a', '<b>' | safe) }}|{{ '<a>' | replace('<' | safe, '[') }}|{{ ('<a>' | safe) | replace('<', '&', 1) }}{% endautoescape %}|{{ ('<a>' | safe | replace('a', '<b>')) is safe }}"),
+    ("autoescape_json", "{% autoescape 'json' %}{{ s }}|{{ d }}|{{ items }}|{{ none }}|{{ nope }}|{{ 1.5 }}|{{ '<b>' | safe }}|{{ 'a\\nb\\u0001\"\\\\' }}|{{ '<' | e }}|{{ [1.0, 1e20, big, -0.0, 1e-7] }}{% set x %}{{ 'q' }}{% endset %}|{{ x }}|{{ x is safe }}|{{ ('a' | safe) ~ 'b' }}|{{ true }}|{{ (1, 'x') }}|{{ {1: 'a', true: 'b'} }}|{{ ['a'] | join('<') }}{% endautoescape %}"),
+    ("autoescape_json_bad_key", "{% autoescape 'json' %}{{ {none: 1} }}{% endautoescape %}"),
+    ("autoescape_values", "{% autoescape false %}{{ '<' }}{% endautoescape %}|{% autoescape 'none' %}{{ '<' }}{% endautoescape %}|{% autoescape 1 %}{{ '<' }}{% endautoescape %}|{% autoescape 0 %}{{ '<' }}{% endautoescape %}|{% autoescape none %}{{ '<' }}{% endautoescape %}|{% autoescape nope %}{{ '<' }}{% endautoescape %}|{% autoescape [] %}{{ '<' }}{% endautoescape %}|{% autoescape true %}{% autoescape false %}{{ '<' }}{% endautoescape %}{{ '<' }}{% autoescape true %}{{ '<' }}{% endautoescape %}{% endautoescape %}|{% autoescape 1.0 %}{{ '<' }}{% endautoescape %}|{% autoescape 'json' %}{% autoescape true %}{{ '<' }}{% endautoescape %}{% endautoescape %}"),
+    ("autoescape_invalid", "{% autoescape 'xml' %}x{% endautoescape %}"),
+    ("autoescape_tojson", "{% autoescape true %}{{ d | tojson }}|{{ s | tojson }}|{{ (s | tojson) is safe }}{% endautoescape %}"),
+    ("autoescape_filters", "{% autoescape true %}{{ '<A>' | lower }}|{{ ('<A>' | safe | lower) }}|{{ '<a b>' | title }}|{{ ('<a b>' | safe) | capitalize }}|{{ ('<a>' | safe) | trim }}|{{ ('<a>,<b>' | safe) | split(',') | list }}|{{ ('<a>' | safe) | first }}|{{ ('<a>' | safe) | reverse }}|{{ ('<a>' | safe) | string }}|{{ ('<a>' | safe) | indent(first=true) }}|{{ ('<a>' | safe) | format() }}|{{ '%s' | format('<a>') }}|{{ '%s' | safe | format('<a>') }}|{{ ('<a>\\n<b>' | safe) | lines | list }}|{{ ('<a>' | safe) | lstrip }}|{{ ('<a>' | safe) | upper | lower }}|{{ ['<a>' | safe] | map('upper') | list }}{% endautoescape %}"),
+    ("autoescape_loop_recursive", "{% autoescape true %}{% for item in [{'n': '<1>', 'c': [{'n': '<2>', 'c': []}]}] recursive %}<{{ item.n }}{{ loop(item.c) }}>{% endfor %}{% endautoescape %}"),
+    ("autoescape_call", "{% macro wrap() %}[{{ caller() }}]{% endmacro %}{% autoescape true %}{% call wrap() %}<{{ '<' }}>{% endcall %}{% endautoescape %}|{% call wrap() %}<{{ '<' }}>{% endcall %}"),
+    ("autoescape_mul", "{% autoescape true %}{{ ('<b>' | safe) * 2 }}|{{ (('<b>' | safe) * 2) is safe }}|{{ '<' * 2 }}{% endautoescape %}|{{ (('<b>' | safe) * 2) is safe }}"),
+    ("autoescape_undeclared", "{% autoescape flag %}{{ inner }}{% endautoescape %}"),
+    ("include_missing", "{% include 'nope' %}"),
+    ("include_choices", "{% include ['a', 'b'] %}"),
+    ("include_ignore", "a{% include 'nope' ignore missing %}b{% include ['x', 'y'] ignore missing with context %}c{% include 'nope' without context ignore missing %}d{% include [] %}e"),
+    ("include_none", "{% include none %}"),
+    ("include_number_choice", "{% include ['nope', 42] %}"),
+    ("include_self", "{% if ns is not defined %}{% set ns = namespace(n=0) %}{% endif %}{% set ns.n = ns.n + 1 %}<{{ ns.n }}{% if ns.n < 3 %}{% include 'template' %}{% endif %}>"),
+    ("include_self_choice", "{% if g is not defined %}{% set g = 1 %}[{% include ['nope', 'template'] %}]{% else %}inner{% endif %}"),
+    ("include_self_recursion", "{% include 'template' %}"),
+    ("include_error_inside", "{% if x is not defined %}{% set x = 1 %}{% include 'template' %}{% else %}{{ 1 / 0 }}{% endif %}"),
+    ("include_bad_syntax", "{% include 'x' ignore %}"),
+    ("import_self", "{% macro hello(n) %}Hello {{ n }}!{% endmacro %}{% set _private = 1 %}{% set pub = 2 %}{% if g is not defined %}{% set g = 1 %}{% import 'template' as m %}{{ m.hello('x') }}|{{ m.pub }}|[{{ m._private }}]|{{ m }}|{{ m.g }}{% endif %}"),
+    ("from_import_self", "{% macro hello(n) %}Hello {{ n }}!{% endmacro %}{% set v = 5 %}{% if g is not defined %}{% set g = 1 %}{% from 'template' import hello, v as w with context %}{{ hello('y') }}{{ w }}{% from 'template' import nope %}[{{ nope }}]{% endif %}"),
+    ("from_import_private", "{% from 'template' import _x %}"),
+    ("import_missing", "{% import 'nope' as m %}"),
+    ("from_import_missing", "{% from 'nope' import a %}"),
+    ("extends_self", "{% extends 'template' %}"),
+    ("extends_missing", "{% extends 'nope' %}"),
+    ("extends_not_string", "{% extends 42 %}"),
+    ("extends_guarded", "{% if g is not defined %}{% set g = 1 %}{% extends 'template' %}{% endif %}[{% block b %}B{{ g }}{% endblock %}]"),
+    ("block_super", "{% block b %}x{{ super() }}{% endblock %}"),
+    ("super_outside", "{{ super() }}"),
+    ("block_twice", "{% block b %}{% endblock %}{% block b %}{% endblock %}"),
+    ("block_required", "a{% block b required %}{% endblock %}"),
+    ("block_required_body", "{% block b required %}x{% endblock %}"),
+    ("block_scoped", "{% block b scoped %}y{% endblock %}"),
+    ("block_in_macro", "{% macro m() %}{% block b %}{% endblock %}{% endmacro %}"),
+    ("loop_controls", "{% for x in [1] %}{% break %}{% endfor %}"),
+    ("function_values", "{{ range }}|{{ strftime_now }}|{{ [range, raise_exception] }}|{{ range is defined }}|{{ range is mapping }}"),
+    ("macro_attrs", "{% macro m(a, b=1) %}{{ caller() }}{% endmacro %}{% macro n() %}{% endmacro %}{{ m.name }}|{{ m.arguments }}|{{ m.caller }}|{{ n.caller }}|{{ m['name'] }}|{% call m(1) %}c{% endcall %}"),
+    ("macro_caller_kwarg", "{% macro m() %}x{% endmacro %}{{ m(caller=1) }}"),
+    ("macro_duplicate_arg", "{% macro m(a) %}x{% endmacro %}{{ m(1, a=2) }}"),
+    ("macro_defaults_order", "{% set a = 'outer' %}{% macro m(a, b=a) %}{{ a }}-{{ b }}{% endmacro %}{{ m('x') }}|{{ m('x', 'y') }}"),
+    ("macro_closure_debug", "{% set x = 1 %}{% macro m() %}{{ x }}{% endmacro %}{% set x = 2 %}{% set y = 3 %}{{ m() }}{% for i in [1] %}{% set x = 4 %}{{ m() }}{% endfor %}"),
+    ("self_block", "{% block title %}T{{ s }}{% endblock %}|{{ self.title() }}|{{ self.title(1, 2) }}"),
+    ("self_block_missing", "{{ self.nope() }}"),
+    ("unpack_string", "{% for a, b in ['ab'] %}{{ a }}{% endfor %}"),
+    ("unpack_none", "{% set a, b = none %}"),
 ]
+
+MINIJINJA_ARCHIVE = "https://github.com/mitsuhiko/minijinja/archive/refs/tags/3.1.0.tar.gz"
+
+
+def engine_cases(mj_dir):
+    """minijinja's test_vm inputs (tests/inputs/*: a JSON context, then the template) with the refs/ templates each one
+    loads. Skipped: inputs whose $settings upstream's environment cannot express (strict undefined behavior, line
+    statements) and inputs that need test_vm's extra values (the get_args function, one_shot_iterator)."""
+    inputs = os.path.join(mj_dir, "minijinja", "tests", "inputs")
+    refs_dir = os.path.join(inputs, "refs")
+    refs = {}
+    for name in sorted(os.listdir(refs_dir)):
+        if name.endswith((".txt", ".html")):
+            with open(os.path.join(refs_dir, name), encoding="utf-8") as f:
+                refs[name] = f.read()
+    cases, skipped = [], []
+    for name in sorted(os.listdir(inputs)):
+        path = os.path.join(inputs, name)
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            contents = f.read()
+        ctx_src, source = contents.split("\n---\n", 1)
+        ctx = json.loads(ctx_src)
+        if "$settings" in ctx or "get_args" in source or "one_shot_iterator" in source:
+            skipped.append(name)
+            continue
+        # The refs the template names (transitively), like test_vm's environment which holds all of them.
+        used, todo = {}, [ctx_src, source]
+        while todo:
+            text = todo.pop()
+            for ref, ref_source in refs.items():
+                if ref not in used and ref in text:
+                    used[ref] = ref_source
+                    todo.append(ref_source)
+        cases.append({"name": name, "source": source, "inputs": ctx, "templates": used})
+    return cases, skipped
+
+
+def run_tool(exe, cases):
+    payload = json.dumps(cases)
+    res = subprocess.run([exe], input=payload.encode(), capture_output=True, check=True)
+    return json.loads(res.stdout)
 
 
 def main():
@@ -206,10 +356,8 @@ def main():
 
     tool_dir = os.path.join(HERE, "jinja_golden")
     subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=tool_dir, check=True)
-    exe = os.path.join(tool_dir, "target", "release", "jinja_golden")
-    payload = json.dumps([{"source": c["source"], "inputs": c["inputs"]} for c in cases])
-    res = subprocess.run([exe], input=payload.encode(), capture_output=True, check=True)
-    results = json.loads(res.stdout)
+    exe = os.path.join(tool_dir, "target", "release", "minijinja_template")
+    results = run_tool(exe, [{"source": c["source"], "inputs": c["inputs"]} for c in cases])
 
     golden = []
     for c, r in zip(cases, results):
@@ -232,6 +380,28 @@ def main():
         f.write("\n")
     ok = sum(1 for g in golden if g["ok"])
     print(f"wrote {path}: {len(golden)} cases ({ok} rendered, {len(golden) - ok} errors)")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        mj_dir = sys.argv[2] if len(sys.argv) > 2 else None
+        if mj_dir is None:
+            archive = os.path.join(tmp, "minijinja.tar.gz")
+            urllib.request.urlretrieve(MINIJINJA_ARCHIVE, archive)
+            with tarfile.open(archive) as tar:
+                tar.extractall(tmp, filter="data")
+            mj_dir = os.path.join(tmp, "minijinja-3.1.0")
+        engine, skipped = engine_cases(mj_dir)
+    results = run_tool(exe, [{"source": c["source"], "inputs": c["inputs"], "name": c["name"], "templates": c["templates"]}
+                             for c in engine])
+    for c, r in zip(engine, results):
+        c["ok"] = r["ok"]
+        c["content"] = r["content"]
+        c["error"] = r["error"]
+    path = os.path.join(out_dir, "minijinja_engine.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"source": MINIJINJA_ARCHIVE, "skipped": skipped, "cases": engine}, f, ensure_ascii=False, indent=1)
+        f.write("\n")
+    ok = sum(1 for c in engine if c["ok"])
+    print(f"wrote {path}: {len(engine)} cases ({ok} rendered, {len(engine) - ok} errors), {len(skipped)} skipped")
 
 
 if __name__ == "__main__":

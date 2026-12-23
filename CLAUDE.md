@@ -94,7 +94,8 @@ python3 -m venv /tmp/lmvenv && /tmp/lmvenv/bin/pip install litert-lm-api numpy
   are built with clang and libc++.
 - Chat templates: upstream renders them with the Rust minijinja 3.1.0 crate; the port's `Components/Jinja` follows
   that crate's semantics (not Python Jinja2). Goldens come from `tools/golden/make_jinja_golden.py`, which builds
-  upstream's `minijinja_template.rs` environment with cargo (`tools/golden/jinja_golden`).
+  upstream's `minijinja_template.rs` environment with cargo (`tools/golden/jinja_golden`) and also renders
+  minijinja 3.1.0's own test_vm inputs with it (`tests/golden/jinja/minijinja_engine.json`).
 - The LiteRT port's default kernels reproduce XNNPACK (the engine's CPU path); its exact mode
   (`LlmExecutorSettings.ExactRequantization`) reproduces TFLite's builtin kernels instead.
 - No per-token heap allocations on the prefill/decode hot path.

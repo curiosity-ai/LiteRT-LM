@@ -2,6 +2,7 @@
 // delimiters and the whitespace options PromptTemplate sets (trim_blocks, lstrip_blocks, keep_trailing_newline).
 // Features as built for LiteRT-LM: builtins, macros, multi_template; no loop_controls, no unicode identifiers.
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 
 namespace LiteRT.LM.Components.Jinja;
@@ -13,7 +14,7 @@ internal enum TokKind
     Eq, Ne, Gt, Gte, Lt, Lte, BracketOpen, BracketClose, ParenOpen, ParenClose, BraceOpen, BraceClose,
 }
 
-internal readonly record struct Token(TokKind Kind, string Text, Int128 Int = default, double Float = 0, int Line = 0);
+internal readonly record struct Token(TokKind Kind, string Text, BigInteger Int = default, double Float = 0, int Line = 0);
 
 internal sealed class JinjaSyntax
 {
@@ -345,14 +346,15 @@ internal static class JinjaLexer
                 if (!double.TryParse(num, NumberStyles.Float, CultureInfo.InvariantCulture, out double f)) throw JinjaException.Syntax("invalid float");
                 return new Token(TokKind.Float, num, Float: f, Line: ln);
             }
-            Int128 value = 0;
+            // Integer literals go up to u128::MAX.
+            BigInteger value = 0;
             if (num.Length == 0) throw JinjaException.Syntax("invalid integer (too large)");
             foreach (char d in num)
             {
                 int digit = d <= '9' ? d - '0' : (char.ToLowerInvariant(d) - 'a' + 10);
                 if (digit >= radix) throw JinjaException.Syntax("invalid integer (too large)");
-                try { value = checked(value * radix + digit); }
-                catch (OverflowException) { throw JinjaException.Syntax("invalid integer (too large)"); }
+                value = value * radix + digit;
+                if (value > JinjaOps.U128Max) throw JinjaException.Syntax("invalid integer (too large)");
             }
             return new Token(TokKind.Int, num, Int: value, Line: ln);
         }
@@ -467,7 +469,11 @@ internal enum ArgKind { Pos, Kwarg, PosSplat, KwargSplat }
 internal sealed record CallArg(ArgKind Kind, Expr Value, string? Name = null);
 
 internal abstract record Stmt;
-internal sealed record TemplateStmt(List<Stmt> Children) : Stmt;
+internal sealed record TemplateStmt(List<Stmt> Children) : Stmt
+{
+    /// <summary>The template's blocks by name (codegen's blocks map: every block statement, at any depth).</summary>
+    public Dictionary<string, BlockStmt> Blocks { get; init; } = new(StringComparer.Ordinal);
+}
 internal sealed record EmitRawStmt(string Raw) : Stmt;
 internal sealed record EmitExprStmt(Expr Expr) : Stmt;
 internal sealed record ForLoopStmt(Expr Target, Expr Iter, Expr? FilterExpr, bool Recursive, List<Stmt> Body, List<Stmt> ElseBody) : Stmt;
@@ -477,11 +483,14 @@ internal sealed record SetStmt(Expr Target, Expr Expr) : Stmt;
 internal sealed record SetBlockStmt(Expr Target, Expr? Filter, List<Stmt> Body) : Stmt;
 internal sealed record AutoEscapeStmt(Expr Enabled, List<Stmt> Body) : Stmt;
 internal sealed record FilterBlockStmt(Expr Filter, List<Stmt> Body) : Stmt;
-internal sealed record BlockStmt(string Name, List<Stmt> Body) : Stmt;
+internal sealed record BlockStmt(string Name, List<Stmt> Body, bool Required = false) : Stmt;
 internal sealed record MacroStmt(string Name, List<Expr> Args, List<Expr> Defaults, List<Stmt> Body) : Stmt;
 internal sealed record CallBlockStmt(CallExpr Call, MacroStmt MacroDecl) : Stmt;
 internal sealed record DoStmt(CallExpr Call) : Stmt;
-internal sealed record UnsupportedStmt(string Name) : Stmt;
+internal sealed record ExtendsStmt(Expr Name) : Stmt;
+internal sealed record IncludeStmt(Expr Name, bool IgnoreMissing) : Stmt;
+internal sealed record ImportStmt(Expr Expr, Expr Name) : Stmt;
+internal sealed record FromImportStmt(Expr Expr, List<(Expr Name, Expr? Alias)> Names) : Stmt;
 
 internal sealed class JinjaParser
 {
@@ -490,6 +499,8 @@ internal sealed class JinjaParser
     private readonly List<Token> _tokens;
     private int _pos;
     private int _depth;
+    private bool _inMacro;
+    private readonly Dictionary<string, BlockStmt> _blocks = new(StringComparer.Ordinal);
 
     private JinjaParser(List<Token> tokens) => _tokens = tokens;
 
@@ -497,7 +508,7 @@ internal sealed class JinjaParser
     {
         var p = new JinjaParser(JinjaLexer.Tokenize(source, syntax));
         var body = p.Subparse(_ => false);
-        return new TemplateStmt(body);
+        return new TemplateStmt(body) { Blocks = p._blocks };
     }
 
     private Token? Current => _pos < _tokens.Count ? _tokens[_pos] : null;
@@ -543,11 +554,13 @@ internal sealed class JinjaParser
         return t.Value;
     }
 
-    private void ExpectIdent(string name)
+    private void ExpectIdent(string name) => ExpectIdent(name, name);
+
+    private void ExpectIdent(string name, string expected)
     {
         var t = Next();
-        if (t is null) throw JinjaException.Syntax($"unexpected end of input, expected {name}");
-        if (t.Value.Kind != TokKind.Ident || t.Value.Text != name) throw JinjaException.Syntax($"unexpected {Describe(t.Value)}, expected {name}");
+        if (t is null) throw JinjaException.Syntax($"unexpected end of input, expected {expected}");
+        if (t.Value.Kind != TokKind.Ident || t.Value.Text != name) throw JinjaException.Syntax($"unexpected {Describe(t.Value)}, expected {expected}");
     }
 
     private void Guard()
@@ -961,18 +974,7 @@ internal sealed class JinjaParser
                 return new FilterBlockStmt(filter, body);
             }
             case "block":
-            {
-                string name = Expect(TokKind.Ident, "identifier").Text;
-                Expect(TokKind.BlockEnd, "end of block");
-                var body = Subparse(EndsWith("endblock"));
-                _pos++;
-                if (Current is Token n && n.Kind == TokKind.Ident)
-                {
-                    if (n.Text != name) throw JinjaException.Syntax("mismatching name on block. Got `" + n.Text + "`, expected `" + name + "`");
-                    _pos++;
-                }
-                return new BlockStmt(name, body);
-            }
+                return ParseBlock();
             case "macro": return ParseMacro();
             case "call": return ParseCallBlock();
             case "do":
@@ -981,28 +983,107 @@ internal sealed class JinjaParser
                 if (e is not CallExpr call) throw JinjaException.Syntax("expected call expression in call block, got " + Describe(e));
                 return new DoStmt(call);
             }
-            case "extends":
-            case "include":
-            case "import":
-            case "from":
-            {
-                // Port note: PromptTemplate renders one template from a string, so loading other templates always fails
-                // at render time ("template not found"); the statement is parsed loosely and reported when executed.
-                while (Current is Token n && n.Kind != TokKind.BlockEnd) _pos++;
-                return new UnsupportedStmt(t.Text);
-            }
+            case "extends": return new ExtendsStmt(ParseExpr());
+            case "include": return ParseInclude();
+            case "import": return ParseImport();
+            case "from": return ParseFromImport();
             default:
                 throw JinjaException.Syntax($"unknown statement {t.Text}");
         }
     }
 
+    /// <summary>Expr::description.</summary>
     private static string Describe(Expr e) => e switch
     {
         VarExpr => "variable",
         ConstExpr => "constant",
         CallExpr => "call",
+        ListExpr => "list literal",
+        TupleExpr => "tuple literal",
+        MapExpr => "map literal",
+        TestExpr => "test expression",
+        FilterExpr => "filter expression",
         _ => "expression",
     };
+
+    /// <summary>Parser::parse_block.</summary>
+    private BlockStmt ParseBlock()
+    {
+        if (_inMacro) throw JinjaException.Syntax("block tags in macros are not allowed");
+        string name = Expect(TokKind.Ident, "identifier").Text;
+        SkipIdent("scoped");
+        bool required = SkipIdent("required");
+        if (_blocks.ContainsKey(name)) throw JinjaException.Syntax($"block '{name}' defined twice");
+        _blocks[name] = null!;
+        Expect(TokKind.BlockEnd, "end of block");
+        var body = Subparse(EndsWith("endblock"));
+        _pos++;
+        if (required && !body.All(st => st is EmitRawStmt raw && raw.Raw.Trim().Length == 0))
+            throw JinjaException.Syntax("Required blocks can only contain comments or whitespace");
+        if (Current is Token n && n.Kind == TokKind.Ident)
+        {
+            if (n.Text != name) throw JinjaException.Syntax("mismatching name on block. Got `" + n.Text + "`, expected `" + name + "`");
+            _pos++;
+        }
+        var block = new BlockStmt(name, body, required);
+        _blocks[name] = block;
+        return block;
+    }
+
+    /// <summary>Parser::parse_include.</summary>
+    private IncludeStmt ParseInclude()
+    {
+        var name = ParseExpr();
+        bool skippedContext = SkipContextMarker();
+        bool ignoreMissing = false;
+        if (SkipIdent("ignore"))
+        {
+            ExpectIdent("missing", "missing keyword");
+            if (!skippedContext) SkipContextMarker();
+            ignoreMissing = true;
+        }
+        return new IncludeStmt(name, ignoreMissing);
+    }
+
+    /// <summary>Parser::parse_import.</summary>
+    private ImportStmt ParseImport()
+    {
+        var expr = ParseExpr();
+        ExpectIdent("as", "as");
+        var name = ParseExpr();
+        SkipContextMarker();
+        return new ImportStmt(expr, name);
+    }
+
+    /// <summary>Parser::parse_from_import.</summary>
+    private FromImportStmt ParseFromImport()
+    {
+        var expr = ParseExpr();
+        var names = new List<(Expr, Expr?)>();
+        ExpectIdent("import", "import");
+        while (true)
+        {
+            if (SkipContextMarker() || Matches(TokKind.BlockEnd)) break;
+            if (names.Count > 0) Expect(TokKind.Comma, "`,`");
+            if (SkipContextMarker() || Matches(TokKind.BlockEnd)) break;
+            var name = ParseAssignName(false);
+            if (name is VarExpr v && v.Id.StartsWith('_')) throw JinjaException.Syntax("names starting with an underline can not be imported");
+            Expr? alias = SkipIdent("as") ? ParseAssignName(false) : null;
+            names.Add((name, alias));
+        }
+        return new FromImportStmt(expr, names);
+    }
+
+    /// <summary>Parser::skip_context_marker: `with context` / `without context` (no meaning in minijinja).</summary>
+    private bool SkipContextMarker()
+    {
+        if (SkipIdent("with") || SkipIdent("without"))
+        {
+            ExpectIdent("context", "context");
+            return true;
+        }
+        return false;
+    }
 
     private Expr ParseAssignName(bool dotted)
     {
@@ -1158,7 +1239,10 @@ internal sealed class JinjaParser
     private MacroStmt ParseMacroOrCallBlockBody(List<Expr> args, List<Expr> defaults, string? name)
     {
         Expect(TokKind.BlockEnd, "end of block");
+        bool oldInMacro = _inMacro;
+        _inMacro = true;
         var body = Subparse(t => t.Kind == TokKind.Ident && (name is not null ? t.Text == "endmacro" : t.Text == "endcall"));
+        _inMacro = oldInMacro;
         _pos++;
         return new MacroStmt(name ?? "caller", args, defaults, body);
     }

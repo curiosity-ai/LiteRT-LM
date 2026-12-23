@@ -4363,6 +4363,1154 @@
     "big"
    ],
    "edited_source": null
+  },
+  {
+   "name": "snippet:groupby",
+   "source": "{% for g in messages | groupby('role') %}{{ g.grouper }}:{{ g.list | length }}:{{ g[0] }}:{{ g[1] | map(attribute='content') | list }};{% endfor %}{{ messages | groupby('role') }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "assistant:1:assistant:['x'];user:1:user:['  Hello World  '];[('assistant', [{'role': 'assistant', 'content': 'x'}]), ('user', [{'role': 'user', 'content': '  Hello World  '}])]",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "messages"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:groupby_default_case",
+   "source": "{% for k, v in [{'a': 'X', 'n': 1}, {'a': 'x', 'n': 2}, {'a': 'y', 'n': 3}, {'n': 4}, {'a': 1, 'n': 5}, {'a': 1.0, 'n': 6}] | groupby('a', default='z') %}{{ k }}={{ v | map(attribute='n') | list }} {% endfor %}|{% for g in [{'a': 'X'}, {'a': 'x'}, {'a': 'X'}] | groupby(attribute='a', case_sensitive=true) %}{{ g.grouper }}{{ g.list | length }} {% endfor %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "1=[5, 6] X=[1, 2] y=[3] z=[4] |X2 x1 ",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:groupby_path",
+   "source": "{% for g in [{'p': {'q': 2}}, {'p': {'q': 1}}, {'p': {'q': 2}}] | groupby('p.q') %}{{ g.grouper }}{{ g.list | length }}{% endfor %} {{ tools | groupby('function.name') | map(attribute='grouper') | list }} {{ [[1, 'b'], [0, 'a'], [1, 'c']] | groupby('0') | list }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "1122 ['GetWeather'] [(0, [[0, 'a']]), (1, [[1, 'b'], [1, 'c']])]",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "tools"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:groupby_values",
+   "source": "{% set g = (messages | groupby('role'))[0] %}{{ g }} {{ g | length }} {{ g is sequence }} {{ g | tojson }} {{ g.list }} {{ g | list }} {{ g.grouper }} [{{ g[2] }}] [{{ g.nope }}] {{ g | pprint }} {{ [] | groupby('x') }} {{ none | groupby('x') }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "('assistant', [{'role': 'assistant', 'content': 'x'}]) 2 True [\"assistant\", [{\"role\": \"assistant\", \"content\": \"x\"}]] [{'role': 'assistant', 'content': 'x'}] ['assistant', [{'role': 'assistant', 'content': 'x'}]] assistant [] [] (\n    'assistant',\n    [\n        {\n            'role': 'assistant',\n            'content': 'x',\n        },\n    ],\n) [] []",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "messages"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:groupby_missing_attr",
+   "source": "{{ messages | groupby }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "missing argument: missing keyword argument 'attribute' (in template:1)",
+   "single_turn": false,
+   "undeclared": [
+    "messages"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:groupby_not_iterable",
+   "source": "{{ 42 | groupby('x') }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: number is not iterable (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:groupby_unknown_kwarg",
+   "source": "{{ messages | groupby('role', foo=1) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "too many arguments: unknown keyword argument 'foo' (in template:1)",
+   "single_turn": false,
+   "undeclared": [
+    "messages"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:indent",
+   "source": "[{{ 'a\\nb\\n\\nc\\n' | indent }}]|[{{ 'a\\nb' | indent(2, true) }}]|[{{ 'a\\n\\nb' | indent(2, true, true) }}]|[{{ 'a\\r\\n\\r\\nb\\r\\n' | indent(width=3, first=true, blank=true) }}]|[{{ '' | indent }}]|[{{ '' | indent(first=true) }}]|[{{ 'x' | indent(first=true) }}]|[{{ 5 | indent }}]|[{{ '\\n' | indent(1, true, true) }}]|[{{ 'a\\n  b' | indent(0) }}]|[{{ 'a\\n\\n' | indent(2, blank=true) }}]|{{ ('<a>' | safe | indent) is safe }}{{ ('a' | indent) is safe }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "[a\n    b\n\n    c]|[  a\n  b]|[  a\n  \n  b]|[   a\r\n   \r\n   b]|[]|[]|[    x]|[5]|[ ]|[a\n  b]|[a\n  ]|TrueFalse",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:indent_negative",
+   "source": "{{ 'a' | indent(-1) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: cannot convert number to usize (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:indent_string_width",
+   "source": "{{ 'a' | indent('x') }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: cannot convert string to usize (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:indent_bad_first",
+   "source": "{{ 'a\\nb' | indent(2, 'yes') }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: cannot convert string to bool (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:indent_unknown_kwarg",
+   "source": "{{ 'a' | indent(2, foo=1) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "too many arguments: unknown keyword argument 'foo' (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:indent_float_width",
+   "source": "{{ 'a\\nb' | indent(2.0) }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "a\n  b",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:indent_too_many",
+   "source": "{{ 'a' | indent(1, true, true, 4) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "too many arguments (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_ints",
+   "source": "{{ '%d|%5d|%-5d|%05d|%+d|% d|%i|%+05d|%-+5d|%d|%s|%5s|%.1s|%3d|%ld|%hi' | format(42, 42, 42, 42, 42, 42, -7, 3, 3, true, -42, 1, 123, -5, 6, 7) }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "42|   42|42   |00042|+42| 42|-7|+0003|+3   |1|-42|    1|123| -5|6|7",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_floats",
+   "source": "{{ '%.2f|%10.3f|%-10.1f|%e|%E|%g|%G|%.3g|%#.0f|%F|%f|%s|%s|%s|%s|%s' | format(3.14159, 2.5, -1.25, 12345.678, 0.000123, 1e20, 0.0001, 1234567.0, 2.0, 1.5, -0.0, 1e16, 0.1, 1.5e-7, 2.0, -0.0) }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "3.14|     2.500|-1.2      |1.234568e+04|1.230000E-04|1e+20|0.0001|1.23e+06|2.|1.500000|-0.000000|1e+16|0.1|1.5e-07|2.0|-0.0",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_floats2",
+   "source": "{{ '%g|%g|%g|%.0e|%#.0e|%10.2e|%010.2f|%+.1f|% .1f|%#g|%.0g|%G|%e|%.3f' | format(100000.0, 1000000.0, 1e-5, 12345.0, 12345.0, 0.5, -3.14159, 2.0, 2.0, 2.0, 0.5, 1e-10, 0.0, 2.5) }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "100000|1e+06|1e-05|1e+04|1.e+04|  5.00e-01|-000003.14|+2.0| 2.0|2.00000|0.5|1E-10|0.000000e+00|2.500",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_hex",
+   "source": "{{ '%x|%X|%o|%#x|%#X|%#o|%c|%c|%%|%s|%s|%s|%5.1f%%|%s|%s|%5c|%-3c|' | format(255, 255, 8, 255, 255, 8, 65, 'z', none, true, [1, 'a'], 99.44, d, nope, 66, 'q') }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "ff|FF|10|0xff|0XFF|0o10|A|z|%|None|True|[1, 'a']| 99.4%|{'a': 1, 'b': [1, 2], 'c': {'x': None}}||    B|q  |",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "d",
+    "nope"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_ints_as_floats",
+   "source": "{{ '%e|%.2E|%f|%.0f|%g|%G|%#x|%x|%#.0e|%.1f|%010.1f|%-8.2e|%+g' | format(12345, 7, 3, 3, 1234567, 10, -255, -255, 5, -3, 42, 7, 1) }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "1.234500e+04|7.00E+00|3.000000|3|1.23457e+06|10|-0xff|-ff|5.e+00|-3.0|00000042.0|7.00e+00|+1",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_mapping",
+   "source": "{{ '%(a)s-%(b)05d' | format({'a': 'x', 'b': 7}) }} {{ '%(a)s' | format(dict(a=1)) }} {{ '%(a)s %s' | format({'a': 1}) }} {{ '%s' | format(x=1) }} {{ 'none' | format() }} {{ '%s' | format(1, 2) }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "x-00007 1 1 {'a': 1} {'x': 1} none 1",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_mapping_not_map",
+   "source": "{{ '%(a)s' | format('x') }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: format argument must be a mapping (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_mapping_missing",
+   "source": "{{ '%(z)s' | format({'a': 1}) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: missing an argument for format spec at offset '4' (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_mapping_no_args",
+   "source": "{{ '%(z)s' | format() }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: missing an argument for format spec at offset '4' (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_missing_arg",
+   "source": "{{ '%s %s' | format(1) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: missing an argument for format spec at offset '4' (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_bad_type",
+   "source": "{{ 'ab%r' | format(1) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: invalid conversion type 'r' in format spec at offset 3 (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_incomplete",
+   "source": "{{ 'abc %' | format(1) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: incomplete format spec at offset 5; missing conversion type (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_incomplete_key",
+   "source": "{{ 'x%(abc' | format({}) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: incomplete format key at offset 3; missing closing ')' (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_not_string",
+   "source": "{{ 42 | format(1) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: value is not a string (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_string_as_int",
+   "source": "{{ 'a %5d' | format('x') }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: invalid format spec at offset 3; 'string' cannot be formatted in decimal format ('d') (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_float_as_int",
+   "source": "{{ '%d' | format(2.5) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: invalid format spec at offset 1; 'float' cannot be formatted in decimal format ('d') (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_char_multi",
+   "source": "{{ '%c' | format('ab') }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: character format ('c') requires integer or char (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_char_negative",
+   "source": "{{ '%c' | format(-1) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: character format ('c') arg not in range(0x110000) (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_char_range",
+   "source": "{{ '%c' | format(1114112) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: character format ('c') arg not in range(0x110000) (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_char_float",
+   "source": "{{ '%c' | format(1.5) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: invalid format spec at offset 1; 'float' cannot be formatted in character format ('c') (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_safe",
+   "source": "{{ '<%s>' | safe | format('<b>') }} {{ ('<%s>' | safe | format('<b>')) is safe }} {{ '<%s>' | format('<b>' | safe) }} {{ ('<%s>' | format('x')) is safe }} {{ '%s|%d|%.1f|%5s' | safe | format('<a>' | safe, 5, 1.25, '&') }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "<&lt;b&gt;> True <<b>> False <a>|5|1.2|&amp;",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_safe_char",
+   "source": "{{ '%c' | safe | format(65) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: character formatting is not supported for safe format strings (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_width_unicode",
+   "source": "{{ '[%5s|%-5s|%.2s|%4c]' | format('é', 'ü', 'héllo', 'é') }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "[   é|ü   |hé|   é]",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_bool",
+   "source": "{{ '%s|%d|%5s|%-6s|%x|%.1f|%05d|%e|%c' | format(true, true, false, true, true, false, true, true, true) }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "True|1|False|True  |1|0.0|00001|1.000000e+00|\u0001",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:format_big",
+   "source": "{{ '%d|%x|%s|%e|%o' | format(big, big, big, big, big) }} {{ '%d|%+d' | format(-9223372036854775807 - 1, 2 ** 100) }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "12345678901234567890|ab54a98ceb1f0ad2|12345678901234567890|1.234568e+19|1255245230635307605322 -9223372036854775808|+1267650600228229401496703205376",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "big"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:pprint",
+   "source": "{{ d | pprint }}|{{ messages | pprint }}|{{ [] | pprint }}|{{ {} | pprint }}|{{ (1, [2, 3]) | pprint }}|{{ \"it's\" | pprint }}|{{ none | pprint }}|{{ nope | pprint }}|{{ 1.5 | pprint }}|{{ 1e20 | pprint }}|{{ true | pprint }}|{{ range(3) | pprint }}|{{ namespace(a=1) | pprint }}|{{ big | pprint }}|{{ 'x' | safe | pprint }}|{{ (pprint is defined) }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "{\n    'a': 1,\n    'b': [\n        1,\n        2,\n    ],\n    'c': {\n        'x': None,\n    },\n}|[\n    {\n        'role': 'user',\n        'content': '  Hello World  ',\n    },\n    {\n        'role': 'assistant',\n        'content': 'x',\n    },\n]|[]|{}|(1, [2, 3])|\"it's\"|None|undefined|1.5|1e20|True|[\n    0,\n    1,\n    2,\n]|{\n    'a': 1,\n}|12345678901234567890|'x'|False",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "big",
+    "d",
+    "messages",
+    "nope",
+    "pprint"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:pprint_values",
+   "source": "{% macro m() %}{% endmacro %}{{ m | pprint }}|{{ range | pprint }}|{{ raise_exception | pprint }}|{% for x in [1] %}{{ loop | pprint }}{% endfor %}|{{ dict(a=[1, {'b': ()}]) | pprint }}|{{ 'ab' | split('') | pprint }}|{{ d | items | pprint }}|{{ [1, 2] | reverse | pprint }}|{{ ['a'] | zip([1]) | pprint }}|{{ (1,) | pprint }}|{{ [(1, 2)] | pprint }}|{{ {'k': (1,)} | pprint }}|{{ [1e-5, 0.1, -0.0, 1e16, 123456789.0] | pprint }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "<macro m>|minijinja::functions::builtins::range|minijinja_template::raise_exception|<loop 0/1>|{\n    'a': [\n        1,\n        {\n            'b': (),\n        },\n    ],\n}|[\n    '',\n    'a',\n    'b',\n    '',\n]|[\n    ('a', 1),\n    ('b', [1, 2]),\n    ('c', {'x': None}),\n]|[\n    2,\n    1,\n]|[\n    ('a', 1),\n]|(1,)|[\n    (1, 2),\n]|{\n    'k': (1,),\n}|[\n    1e-5,\n    0.1,\n    -0.0,\n    1e16,\n    123456789.0,\n]",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "d"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:debug_args",
+   "source": "{{ debug(d) }}|{{ debug(1, 'x') }}|{{ debug() is string }}|{{ debug(none) }}|{{ debug([debug, 42]) }}|{{ debug(true, false, 42) }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "{\n    'a': 1,\n    'b': [\n        1,\n        2,\n    ],\n    'c': {\n        'x': None,\n    },\n}|[\n    1,\n    'x',\n]|True|None|[\n    minijinja::functions::builtins::debug,\n    42,\n]|[\n    True,\n    False,\n    42,\n]",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "d"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:debug_kwargs",
+   "source": "{{ debug(k=1) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "too many arguments: unexpected keyword arguments (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:debug_state",
+   "source": "{{ debug() }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "State {\n    name: \"template\",\n    current_block: None,\n    auto_escape: None,\n    ctx: {\n        \"add_generation_prompt\": True,\n        \"big\": 12345678901234567890,\n        \"bos_token\": '',\n        \"d\": {\n            'a': 1,\n            'b': [\n                1,\n                2,\n            ],\n            'c': {\n                'x': None,\n            },\n        },\n        \"empty\": '',\n        \"eos_token\": '',\n        \"f\": 1.5,\n        \"flag\": False,\n        \"items\": [\n            1,\n            2,\n        ],\n        \"messages\": [\n            {\n                'role': 'user',\n                'content': '  Hello World  ',\n            },\n            {\n                'role': 'assistant',\n                'content': 'x',\n            },\n        ],\n        \"neg\": -3,\n        \"now\": 1753790400,\n        \"s\": 'Hello, World',\n        \"tools\": [\n            {\n                'type': 'function',\n                'function': {\n                    'name': 'GetWeather',\n                    'description': 'Get the weather of the location.',\n                    'parameters': {\n                        'type': 'object',\n                        'properties': {\n                            'location': {\n                                'type': 'string',\n                                'description': 'The location to get the weather for.',\n                            },\n                        },\n                        'required': [\n                            'location',\n                        ],\n                    },\n                },\n            },\n        ],\n        \"val\": None,\n    },\n    env: Environment {\n        globals: {\n            \"debug\": minijinja::functions::builtins::debug,\n            \"dict\": minijinja::functions::builtins::dict,\n            \"namespace\": minijinja::functions::builtins::namespace,\n            \"raise_exception\": minijinja_template::raise_exception,\n            \"range\": minijinja::functions::builtins::range,\n            \"strftime_now\": minijinja_template::strftime_now,\n        },\n        tests: [\n            \"!=\",\n            \"<\",\n            \"<=\",\n            \"==\",\n            \">\",\n            \">=\",\n            \"boolean\",\n            \"defined\",\n            \"divisibleby\",\n            \"endingwith\",\n            \"eq\",\n            \"equalto\",\n            \"escaped\",\n            \"even\",\n            \"false\",\n            \"filter\",\n            \"float\",\n            \"ge\",\n            \"greaterthan\",\n            \"gt\",\n            \"in\",\n            \"int\",\n            \"integer\",\n            \"iterable\",\n            \"le\",\n            \"lessthan\",\n            \"lower\",\n            \"lt\",\n            \"mapping\",\n            \"ne\",\n            \"none\",\n            \"number\",\n            \"odd\",\n            \"safe\",\n            \"sameas\",\n            \"sequence\",\n            \"startingwith\",\n            \"string\",\n            \"test\",\n            \"true\",\n            \"undefined\",\n            \"upper\",\n        ],\n        filters: [\n            \"abs\",\n            \"attr\",\n            \"batch\",\n            \"bool\",\n            \"capitalize\",\n            \"chain\",\n            \"count\",\n            \"d\",\n            \"default\",\n            \"dictsort\",\n            \"e\",\n            \"escape\",\n            \"first\",\n            \"float\",\n            \"format\",\n            \"groupby\",\n            \"indent\",\n            \"int\",\n            \"items\",\n            \"join\",\n            \"last\",\n            \"length\",\n            \"lines\",\n            \"list\",\n            \"lower\",\n            \"lstrip\",\n            \"map\",\n            \"max\",\n            \"min\",\n            \"pprint\",\n            \"reject\",\n            \"rejectattr\",\n            \"replace\",\n            \"reverse\",\n            \"round\",\n            \"rstrip\",\n            \"safe\",\n            \"select\",\n            \"selectattr\",\n            \"slice\",\n            \"sort\",\n            \"split\",\n            \"string\",\n            \"sum\",\n            \"title\",\n            \"tojson\",\n            \"trim\",\n            \"unique\",\n            \"upper\",\n            \"zip\",\n        ],\n        templates: [\n            \"template\",\n        ],\n    },\n}",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:debug_state_nested",
+   "source": "{% set x = 1 %}{% set ns = namespace(a=[1]) %}{% macro m(a) %}{{ debug() }}{% endmacro %}{% for i in [1] %}{% with y = 2 %}{{ debug() }}{{ m(3) }}{% endwith %}{% endfor %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "State {\n    name: \"template\",\n    current_block: None,\n    auto_escape: None,\n    ctx: {\n        \"add_generation_prompt\": True,\n        \"big\": 12345678901234567890,\n        \"bos_token\": '',\n        \"d\": {\n            'a': 1,\n            'b': [\n                1,\n                2,\n            ],\n            'c': {\n                'x': None,\n            },\n        },\n        \"empty\": '',\n        \"eos_token\": '',\n        \"f\": 1.5,\n        \"flag\": False,\n        \"i\": 1,\n        \"items\": [\n            1,\n            2,\n        ],\n        \"loop\": <loop 0/1>,\n        \"m\": <macro m>,\n        \"messages\": [\n            {\n                'role': 'user',\n                'content': '  Hello World  ',\n            },\n            {\n                'role': 'assistant',\n                'content': 'x',\n            },\n        ],\n        \"neg\": -3,\n        \"now\": 1753790400,\n        \"ns\": {\n            'a': [\n                1,\n            ],\n        },\n        \"s\": 'Hello, World',\n        \"tools\": [\n            {\n                'type': 'function',\n                'function': {\n                    'name': 'GetWeather',\n                    'description': 'Get the weather of the location.',\n                    'parameters': {\n                        'type': 'object',\n                        'properties': {\n                            'location': {\n                                'type': 'string',\n                                'description': 'The location to get the weather for.',\n                            },\n                        },\n                        'required': [\n                            'location',\n                        ],\n                    },\n                },\n            },\n        ],\n        \"val\": None,\n        \"x\": 1,\n        \"y\": 2,\n    },\n    env: Environment {\n        globals: {\n            \"debug\": minijinja::functions::builtins::debug,\n            \"dict\": minijinja::functions::builtins::dict,\n            \"namespace\": minijinja::functions::builtins::namespace,\n            \"raise_exception\": minijinja_template::raise_exception,\n            \"range\": minijinja::functions::builtins::range,\n            \"strftime_now\": minijinja_template::strftime_now,\n        },\n        tests: [\n            \"!=\",\n            \"<\",\n            \"<=\",\n            \"==\",\n            \">\",\n            \">=\",\n            \"boolean\",\n            \"defined\",\n            \"divisibleby\",\n            \"endingwith\",\n            \"eq\",\n            \"equalto\",\n            \"escaped\",\n            \"even\",\n            \"false\",\n            \"filter\",\n            \"float\",\n            \"ge\",\n            \"greaterthan\",\n            \"gt\",\n            \"in\",\n            \"int\",\n            \"integer\",\n            \"iterable\",\n            \"le\",\n            \"lessthan\",\n            \"lower\",\n            \"lt\",\n            \"mapping\",\n            \"ne\",\n            \"none\",\n            \"number\",\n            \"odd\",\n            \"safe\",\n            \"sameas\",\n            \"sequence\",\n            \"startingwith\",\n            \"string\",\n            \"test\",\n            \"true\",\n            \"undefined\",\n            \"upper\",\n        ],\n        filters: [\n            \"abs\",\n            \"attr\",\n            \"batch\",\n            \"bool\",\n            \"capitalize\",\n            \"chain\",\n            \"count\",\n            \"d\",\n            \"default\",\n            \"dictsort\",\n            \"e\",\n            \"escape\",\n            \"first\",\n            \"float\",\n            \"format\",\n            \"groupby\",\n            \"indent\",\n            \"int\",\n            \"items\",\n            \"join\",\n            \"last\",\n            \"length\",\n            \"lines\",\n            \"list\",\n            \"lower\",\n            \"lstrip\",\n            \"map\",\n            \"max\",\n            \"min\",\n            \"pprint\",\n            \"reject\",\n            \"rejectattr\",\n            \"replace\",\n            \"reverse\",\n            \"round\",\n            \"rstrip\",\n            \"safe\",\n            \"select\",\n            \"selectattr\",\n            \"slice\",\n            \"sort\",\n            \"split\",\n            \"string\",\n            \"sum\",\n            \"title\",\n            \"tojson\",\n            \"trim\",\n            \"unique\",\n            \"upper\",\n            \"zip\",\n        ],\n        templates: [\n            \"template\",\n        ],\n    },\n}State {\n    name: \"template\",\n    current_block: None,\n    auto_escape: None,\n    ctx: {\n        \"a\": 3,\n        \"add_generation_prompt\": True,\n        \"big\": 12345678901234567890,\n        \"bos_token\": '',\n        \"d\": {\n            'a': 1,\n            'b': [\n                1,\n                2,\n            ],\n            'c': {\n                'x': None,\n            },\n        },\n        \"debug\": minijinja::functions::builtins::debug,\n        \"empty\": '',\n        \"eos_token\": '',\n        \"f\": 1.5,\n        \"flag\": False,\n        \"items\": [\n            1,\n            2,\n        ],\n        \"m\": <macro m>,\n        \"messages\": [\n            {\n                'role': 'user',\n                'content': '  Hello World  ',\n            },\n            {\n                'role': 'assistant',\n                'content': 'x',\n            },\n        ],\n        \"neg\": -3,\n        \"now\": 1753790400,\n        \"s\": 'Hello, World',\n        \"tools\": [\n            {\n                'type': 'function',\n                'function': {\n                    'name': 'GetWeather',\n                    'description': 'Get the weather of the location.',\n                    'parameters': {\n                        'type': 'object',\n                        'properties': {\n                            'location': {\n                                'type': 'string',\n                                'description': 'The location to get the weather for.',\n                            },\n                        },\n                        'required': [\n                            'location',\n                        ],\n                    },\n                },\n            },\n        ],\n        \"val\": None,\n    },\n    env: Environment {\n        globals: {\n            \"debug\": minijinja::functions::builtins::debug,\n            \"dict\": minijinja::functions::builtins::dict,\n            \"namespace\": minijinja::functions::builtins::namespace,\n            \"raise_exception\": minijinja_template::raise_exception,\n            \"range\": minijinja::functions::builtins::range,\n            \"strftime_now\": minijinja_template::strftime_now,\n        },\n        tests: [\n            \"!=\",\n            \"<\",\n            \"<=\",\n            \"==\",\n            \">\",\n            \">=\",\n            \"boolean\",\n            \"defined\",\n            \"divisibleby\",\n            \"endingwith\",\n            \"eq\",\n            \"equalto\",\n            \"escaped\",\n            \"even\",\n            \"false\",\n            \"filter\",\n            \"float\",\n            \"ge\",\n            \"greaterthan\",\n            \"gt\",\n            \"in\",\n            \"int\",\n            \"integer\",\n            \"iterable\",\n            \"le\",\n            \"lessthan\",\n            \"lower\",\n            \"lt\",\n            \"mapping\",\n            \"ne\",\n            \"none\",\n            \"number\",\n            \"odd\",\n            \"safe\",\n            \"sameas\",\n            \"sequence\",\n            \"startingwith\",\n            \"string\",\n            \"test\",\n            \"true\",\n            \"undefined\",\n            \"upper\",\n        ],\n        filters: [\n            \"abs\",\n            \"attr\",\n            \"batch\",\n            \"bool\",\n            \"capitalize\",\n            \"chain\",\n            \"count\",\n            \"d\",\n            \"default\",\n            \"dictsort\",\n            \"e\",\n            \"escape\",\n            \"first\",\n            \"float\",\n            \"format\",\n            \"groupby\",\n            \"indent\",\n            \"int\",\n            \"items\",\n            \"join\",\n            \"last\",\n            \"length\",\n            \"lines\",\n            \"list\",\n            \"lower\",\n            \"lstrip\",\n            \"map\",\n            \"max\",\n            \"min\",\n            \"pprint\",\n            \"reject\",\n            \"rejectattr\",\n            \"replace\",\n            \"reverse\",\n            \"round\",\n            \"rstrip\",\n            \"safe\",\n            \"select\",\n            \"selectattr\",\n            \"slice\",\n            \"sort\",\n            \"split\",\n            \"string\",\n            \"sum\",\n            \"title\",\n            \"tojson\",\n            \"trim\",\n            \"unique\",\n            \"upper\",\n            \"zip\",\n        ],\n        templates: [\n            \"template\",\n        ],\n    },\n}",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:debug_state_block",
+   "source": "{% block body %}{% autoescape true %}{{ debug() }}{% endautoescape %}{% endblock %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "State {\n    name: &quot;template&quot;,\n    current_block: Some(\n        &quot;body&quot;,\n    ),\n    auto_escape: Html,\n    ctx: {\n        &quot;add_generation_prompt&quot;: True,\n        &quot;big&quot;: 12345678901234567890,\n        &quot;bos_token&quot;: &#x27;&#x27;,\n        &quot;d&quot;: {\n            &#x27;a&#x27;: 1,\n            &#x27;b&#x27;: [\n                1,\n                2,\n            ],\n            &#x27;c&#x27;: {\n                &#x27;x&#x27;: None,\n            },\n        },\n        &quot;empty&quot;: &#x27;&#x27;,\n        &quot;eos_token&quot;: &#x27;&#x27;,\n        &quot;f&quot;: 1.5,\n        &quot;flag&quot;: False,\n        &quot;items&quot;: [\n            1,\n            2,\n        ],\n        &quot;messages&quot;: [\n            {\n                &#x27;role&#x27;: &#x27;user&#x27;,\n                &#x27;content&#x27;: &#x27;  Hello World  &#x27;,\n            },\n            {\n                &#x27;role&#x27;: &#x27;assistant&#x27;,\n                &#x27;content&#x27;: &#x27;x&#x27;,\n            },\n        ],\n        &quot;neg&quot;: -3,\n        &quot;now&quot;: 1753790400,\n        &quot;s&quot;: &#x27;Hello, World&#x27;,\n        &quot;tools&quot;: [\n            {\n                &#x27;type&#x27;: &#x27;function&#x27;,\n                &#x27;function&#x27;: {\n                    &#x27;name&#x27;: &#x27;GetWeather&#x27;,\n                    &#x27;description&#x27;: &#x27;Get the weather of the location.&#x27;,\n                    &#x27;parameters&#x27;: {\n                        &#x27;type&#x27;: &#x27;object&#x27;,\n                        &#x27;properties&#x27;: {\n                            &#x27;location&#x27;: {\n                                &#x27;type&#x27;: &#x27;string&#x27;,\n                                &#x27;description&#x27;: &#x27;The location to get the weather for.&#x27;,\n                            },\n                        },\n                        &#x27;required&#x27;: [\n                            &#x27;location&#x27;,\n                        ],\n                    },\n                },\n            },\n        ],\n        &quot;val&quot;: None,\n    },\n    env: Environment {\n        globals: {\n            &quot;debug&quot;: minijinja::functions::builtins::debug,\n            &quot;dict&quot;: minijinja::functions::builtins::dict,\n            &quot;namespace&quot;: minijinja::functions::builtins::namespace,\n            &quot;raise_exception&quot;: minijinja_template::raise_exception,\n            &quot;range&quot;: minijinja::functions::builtins::range,\n            &quot;strftime_now&quot;: minijinja_template::strftime_now,\n        },\n        tests: [\n            &quot;!=&quot;,\n            &quot;&lt;&quot;,\n            &quot;&lt;=&quot;,\n            &quot;==&quot;,\n            &quot;&gt;&quot;,\n            &quot;&gt;=&quot;,\n            &quot;boolean&quot;,\n            &quot;defined&quot;,\n            &quot;divisibleby&quot;,\n            &quot;endingwith&quot;,\n            &quot;eq&quot;,\n            &quot;equalto&quot;,\n            &quot;escaped&quot;,\n            &quot;even&quot;,\n            &quot;false&quot;,\n            &quot;filter&quot;,\n            &quot;float&quot;,\n            &quot;ge&quot;,\n            &quot;greaterthan&quot;,\n            &quot;gt&quot;,\n            &quot;in&quot;,\n            &quot;int&quot;,\n            &quot;integer&quot;,\n            &quot;iterable&quot;,\n            &quot;le&quot;,\n            &quot;lessthan&quot;,\n            &quot;lower&quot;,\n            &quot;lt&quot;,\n            &quot;mapping&quot;,\n            &quot;ne&quot;,\n            &quot;none&quot;,\n            &quot;number&quot;,\n            &quot;odd&quot;,\n            &quot;safe&quot;,\n            &quot;sameas&quot;,\n            &quot;sequence&quot;,\n            &quot;startingwith&quot;,\n            &quot;string&quot;,\n            &quot;test&quot;,\n            &quot;true&quot;,\n            &quot;undefined&quot;,\n            &quot;upper&quot;,\n        ],\n        filters: [\n            &quot;abs&quot;,\n            &quot;attr&quot;,\n            &quot;batch&quot;,\n            &quot;bool&quot;,\n            &quot;capitalize&quot;,\n            &quot;chain&quot;,\n            &quot;count&quot;,\n            &quot;d&quot;,\n            &quot;default&quot;,\n            &quot;dictsort&quot;,\n            &quot;e&quot;,\n            &quot;escape&quot;,\n            &quot;first&quot;,\n            &quot;float&quot;,\n            &quot;format&quot;,\n            &quot;groupby&quot;,\n            &quot;indent&quot;,\n            &quot;int&quot;,\n            &quot;items&quot;,\n            &quot;join&quot;,\n            &quot;last&quot;,\n            &quot;length&quot;,\n            &quot;lines&quot;,\n            &quot;list&quot;,\n            &quot;lower&quot;,\n            &quot;lstrip&quot;,\n            &quot;map&quot;,\n            &quot;max&quot;,\n            &quot;min&quot;,\n            &quot;pprint&quot;,\n            &quot;reject&quot;,\n            &quot;rejectattr&quot;,\n            &quot;replace&quot;,\n            &quot;reverse&quot;,\n            &quot;round&quot;,\n            &quot;rstrip&quot;,\n            &quot;safe&quot;,\n            &quot;select&quot;,\n            &quot;selectattr&quot;,\n            &quot;slice&quot;,\n            &quot;sort&quot;,\n            &quot;split&quot;,\n            &quot;string&quot;,\n            &quot;sum&quot;,\n            &quot;title&quot;,\n            &quot;tojson&quot;,\n            &quot;trim&quot;,\n            &quot;unique&quot;,\n            &quot;upper&quot;,\n            &quot;zip&quot;,\n        ],\n        templates: [\n            &quot;template&quot;,\n        ],\n    },\n}",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:urlencode",
+   "source": "{{ 'a b' | urlencode }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "unknown filter: filter urlencode is unknown (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:autoescape_html",
+   "source": "{% autoescape true %}{{ s }}|{{ '<a href=\"/x\">' }}|{{ '<b>' | safe }}|{{ 1 }}|{{ 1.5 }}|{{ none }}|{{ true }}|{{ nope }}|{{ ['<', 1] }}|{{ d }}|{{ '<' | e }}|{{ '<' | escape | e }}|{{ \"'&\" }}|{{ '12' }}|{{ big }}{% endautoescape %}|{{ '<' }}|{{ '<' | e }}|{{ ('<' | e) is safe }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "Hello, World|&lt;a href=&quot;&#x2f;x&quot;&gt;|<b>|1|1.5|None|True||[&#x27;&lt;&#x27;, 1]|{&#x27;a&#x27;: 1, &#x27;b&#x27;: [1, 2], &#x27;c&#x27;: {&#x27;x&#x27;: None}}|&lt;|&lt;|&#x27;&amp;|12|12345678901234567890|<|&lt;|True",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "big",
+    "d",
+    "nope",
+    "s"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:autoescape_captures",
+   "source": "{% autoescape 'html' %}{% set x %}<{{ '<' }}{% endset %}{{ x }}|{{ x is safe }}{% macro m() %}<{{ '&' }}{% endmacro %}|{{ m() }}|{{ m() is safe }}|{% filter upper %}<i>{{ '<' }}{% endfilter %}|{% set y | upper %}<{{ '<' }}{% endset %}{{ y }}{% endautoescape %}|{{ m() is safe }}|{{ m() }}|{{ x }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "<&lt;|True|<&amp;|True|<I>&LT;|<&LT;|False|<&|<&lt;",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "x"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:autoescape_concat",
+   "source": "{% autoescape true %}{{ ('<b>' | safe) ~ '<i>' }}|{{ '<i>' ~ ('<b>' | safe) }}|{{ ('<b>' | safe) + '<i>' }}|{{ (('<b>' | safe) ~ '<i>') is safe }}|{{ ('<a>' | safe) ~ ('<b>' | safe) }}|{{ '<' ~ '>' }}|{{ ('<b>' | safe) ~ 1 }}|{{ (('a' | safe) + ('b' | safe)) is safe }}|{{ ('<b>' | safe) ~ none }}|{{ ('<b>' | safe) ~ [1, '<'] }}{% endautoescape %}|{{ (('<b>' | safe) ~ '<i>') is safe }}|{{ ('<b>' | safe) ~ '<i>' }}|{{ (('a' | safe) ~ ('b' | safe)) is safe }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "<b>&lt;i&gt;|&lt;i&gt;<b>|<b>&lt;i&gt;|True|<a><b>|&lt;&gt;|<b>1|True|<b>None|<b>[1, &#x27;&lt;&#x27;]|False|<b><i>|True",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:autoescape_join",
+   "source": "{% autoescape true %}{{ ['<a>', '<b>'] | join(', ') }}|{{ ['<a>', '<b>' | safe] | join('<br>') }}|{{ ['<a>', '<b>'] | join('<br>' | safe) }}|{{ (['<a>'] | join) is safe }}|{{ (['<a>' | safe] | join) is safe }}|{{ [1, none, '&'] | join('&') }}|{{ [{'x': '<'}] | join(attribute='x') }}|{{ [{'x': '<' | safe}, {'x': '>'}] | join(attribute='x') }}{% endautoescape %}|{{ ['<a>', '<b>' | safe] | join('<br>') }}|{{ (['<a>' | safe] | join) is safe }}|{{ (['<a>'] | join('x' | safe)) is safe }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "&lt;a&gt;, &lt;b&gt;|&lt;a&gt;&lt;br&gt;<b>|&lt;a&gt;<br>&lt;b&gt;|False|True|1&amp;None&amp;&amp;|&lt;|<&gt;|<a><br><b>|False|False",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:autoescape_replace",
+   "source": "{% autoescape true %}{{ '<a>' | replace('a', '<b>') }}|{{ ('<a>' | safe) | replace('a', '<b>') }}|{{ ('<a>' | safe | replace('a', '<b>')) is safe }}|{{ '<a>' | replace('a', '<b>' | safe) }}|{{ '<a>' | replace('<' | safe, '[') }}|{{ ('<a>' | safe) | replace('<', '&', 1) }}{% endautoescape %}|{{ ('<a>' | safe | replace('a', '<b>')) is safe }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "&lt;&lt;b&gt;&gt;|<&lt;b&gt;>|True|&lt;<b>&gt;|&lt;a&gt;|&amp;a>|False",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:autoescape_json",
+   "source": "{% autoescape 'json' %}{{ s }}|{{ d }}|{{ items }}|{{ none }}|{{ nope }}|{{ 1.5 }}|{{ '<b>' | safe }}|{{ 'a\\nb\\u0001\"\\\\' }}|{{ '<' | e }}|{{ [1.0, 1e20, big, -0.0, 1e-7] }}{% set x %}{{ 'q' }}{% endset %}|{{ x }}|{{ x is safe }}|{{ ('a' | safe) ~ 'b' }}|{{ true }}|{{ (1, 'x') }}|{{ {1: 'a', true: 'b'} }}|{{ ['a'] | join('<') }}{% endautoescape %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "\"Hello, World\"|{\"a\":1,\"b\":[1,2],\"c\":{\"x\":null}}|[1,2]|null|null|1.5|<b>|\"a\\nb\\u0001\\\"\\\\\"|\"<\"|[1.0,1e+20,12345678901234567890,-0.0,1e-7]|\"q\"|true|a\"b\"|true|[1,\"x\"]|{\"1\":\"b\"}|\"a\"",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "big",
+    "d",
+    "items",
+    "nope",
+    "s"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:autoescape_json_bad_key",
+   "source": "{% autoescape 'json' %}{{ {none: 1} }}{% endautoescape %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "could not serialize to value: unable to format to JSON (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:autoescape_values",
+   "source": "{% autoescape false %}{{ '<' }}{% endautoescape %}|{% autoescape 'none' %}{{ '<' }}{% endautoescape %}|{% autoescape 1 %}{{ '<' }}{% endautoescape %}|{% autoescape 0 %}{{ '<' }}{% endautoescape %}|{% autoescape none %}{{ '<' }}{% endautoescape %}|{% autoescape nope %}{{ '<' }}{% endautoescape %}|{% autoescape [] %}{{ '<' }}{% endautoescape %}|{% autoescape true %}{% autoescape false %}{{ '<' }}{% endautoescape %}{{ '<' }}{% autoescape true %}{{ '<' }}{% endautoescape %}{% endautoescape %}|{% autoescape 1.0 %}{{ '<' }}{% endautoescape %}|{% autoescape 'json' %}{% autoescape true %}{{ '<' }}{% endautoescape %}{% endautoescape %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "<|<|&lt;|<|<|<|<|<&lt;&lt;|&lt;|&lt;",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:autoescape_invalid",
+   "source": "{% autoescape 'xml' %}x{% endautoescape %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: invalid value to autoescape tag (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:autoescape_tojson",
+   "source": "{% autoescape true %}{{ d | tojson }}|{{ s | tojson }}|{{ (s | tojson) is safe }}{% endautoescape %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "{&quot;a&quot;: 1, &quot;b&quot;: [1, 2], &quot;c&quot;: {&quot;x&quot;: null}}|&quot;Hello, World&quot;|False",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "d",
+    "s"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:autoescape_filters",
+   "source": "{% autoescape true %}{{ '<A>' | lower }}|{{ ('<A>' | safe | lower) }}|{{ '<a b>' | title }}|{{ ('<a b>' | safe) | capitalize }}|{{ ('<a>' | safe) | trim }}|{{ ('<a>,<b>' | safe) | split(',') | list }}|{{ ('<a>' | safe) | first }}|{{ ('<a>' | safe) | reverse }}|{{ ('<a>' | safe) | string }}|{{ ('<a>' | safe) | indent(first=true) }}|{{ ('<a>' | safe) | format() }}|{{ '%s' | format('<a>') }}|{{ '%s' | safe | format('<a>') }}|{{ ('<a>\\n<b>' | safe) | lines | list }}|{{ ('<a>' | safe) | lstrip }}|{{ ('<a>' | safe) | upper | lower }}|{{ ['<a>' | safe] | map('upper') | list }}{% endautoescape %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "&lt;a&gt;|<a>|&lt;A B&gt;|<a b>|<a>|[&#x27;&lt;a&gt;&#x27;, &#x27;&lt;b&gt;&#x27;]|&lt;|>a<|<a>|    <a>|<a>|&lt;a&gt;|&lt;a&gt;|[&#x27;&lt;a&gt;&#x27;, &#x27;&lt;b&gt;&#x27;]|&lt;a&gt;|<a>|[&#x27;&lt;A&gt;&#x27;]",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:autoescape_loop_recursive",
+   "source": "{% autoescape true %}{% for item in [{'n': '<1>', 'c': [{'n': '<2>', 'c': []}]}] recursive %}<{{ item.n }}{{ loop(item.c) }}>{% endfor %}{% endautoescape %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "<&lt;1&gt;<&lt;2&gt;>>",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:autoescape_call",
+   "source": "{% macro wrap() %}[{{ caller() }}]{% endmacro %}{% autoescape true %}{% call wrap() %}<{{ '<' }}>{% endcall %}{% endautoescape %}|{% call wrap() %}<{{ '<' }}>{% endcall %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "[<&lt;>]|[<<>]",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:autoescape_mul",
+   "source": "{% autoescape true %}{{ ('<b>' | safe) * 2 }}|{{ (('<b>' | safe) * 2) is safe }}|{{ '<' * 2 }}{% endautoescape %}|{{ (('<b>' | safe) * 2) is safe }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "<b><b>|True|&lt;&lt;|True",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:autoescape_undeclared",
+   "source": "{% autoescape flag %}{{ inner }}{% endautoescape %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "inner"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:include_missing",
+   "source": "{% include 'nope' %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "template not found: tried to include non-existing template 'nope' (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:include_choices",
+   "source": "{% include ['a', 'b'] %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "template not found: tried to include one of multiple templates, none of which existed ['a', 'b'] (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:include_ignore",
+   "source": "a{% include 'nope' ignore missing %}b{% include ['x', 'y'] ignore missing with context %}c{% include 'nope' without context ignore missing %}d{% include [] %}e",
+   "scenario": "base",
+   "ok": true,
+   "content": "abcde",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:include_none",
+   "source": "{% include none %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: template name was not a string (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:include_number_choice",
+   "source": "{% include ['nope', 42] %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: template name was not a string (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:include_self",
+   "source": "{% if ns is not defined %}{% set ns = namespace(n=0) %}{% endif %}{% set ns.n = ns.n + 1 %}<{{ ns.n }}{% if ns.n < 3 %}{% include 'template' %}{% endif %}>",
+   "scenario": "base",
+   "ok": true,
+   "content": "<1<2<3>>>",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "ns"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:include_self_choice",
+   "source": "{% if g is not defined %}{% set g = 1 %}[{% include ['nope', 'template'] %}]{% else %}inner{% endif %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "[inner]",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "g"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:include_self_recursion",
+   "source": "{% include 'template' %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "could not render include: error in \"template\" (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:include_error_inside",
+   "source": "{% if x is not defined %}{% set x = 1 %}{% include 'template' %}{% else %}{{ 1 / 0 }}{% endif %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "could not render include: error in \"template\" (in template:1)",
+   "single_turn": false,
+   "undeclared": [
+    "x"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:include_bad_syntax",
+   "source": "{% include 'x' ignore %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "Template creation failed: syntax error: unexpected end of block, expected missing keyword (in <string>:1)",
+   "single_turn": false,
+   "undeclared": null,
+   "edited_source": null
+  },
+  {
+   "name": "snippet:import_self",
+   "source": "{% macro hello(n) %}Hello {{ n }}!{% endmacro %}{% set _private = 1 %}{% set pub = 2 %}{% if g is not defined %}{% set g = 1 %}{% import 'template' as m %}{{ m.hello('x') }}|{{ m.pub }}|[{{ m._private }}]|{{ m }}|{{ m.g }}{% endif %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "Hello x!|2|[]||",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "g"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:from_import_self",
+   "source": "{% macro hello(n) %}Hello {{ n }}!{% endmacro %}{% set v = 5 %}{% if g is not defined %}{% set g = 1 %}{% from 'template' import hello, v as w with context %}{{ hello('y') }}{{ w }}{% from 'template' import nope %}[{{ nope }}]{% endif %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "Hello y!5[]",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "g"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:from_import_private",
+   "source": "{% from 'template' import _x %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "Template creation failed: syntax error: names starting with an underline can not be imported (in <string>:1)",
+   "single_turn": false,
+   "undeclared": null,
+   "edited_source": null
+  },
+  {
+   "name": "snippet:import_missing",
+   "source": "{% import 'nope' as m %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "template not found: tried to include non-existing template 'nope' (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:from_import_missing",
+   "source": "{% from 'nope' import a %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "template not found: tried to include non-existing template 'nope' (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:extends_self",
+   "source": "{% extends 'template' %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: cycle in template inheritance. \"template\" was referenced more than once (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:extends_missing",
+   "source": "{% extends 'nope' %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "template not found: template \"nope\" does not exist (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:extends_not_string",
+   "source": "{% extends 42 %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: template name was not a string (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:extends_guarded",
+   "source": "{% if g is not defined %}{% set g = 1 %}{% extends 'template' %}{% endif %}[{% block b %}B{{ g }}{% endblock %}]",
+   "scenario": "base",
+   "ok": true,
+   "content": "[B1]",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "g"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:block_super",
+   "source": "{% block b %}x{{ super() }}{% endblock %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: no parent block exists (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:super_outside",
+   "source": "{{ super() }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: cannot super outside of block (in template:1)",
+   "single_turn": false,
+   "undeclared": [
+    "super"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:block_twice",
+   "source": "{% block b %}{% endblock %}{% block b %}{% endblock %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "Template creation failed: syntax error: block 'b' defined twice (in <string>:1)",
+   "single_turn": false,
+   "undeclared": null,
+   "edited_source": null
+  },
+  {
+   "name": "snippet:block_required",
+   "source": "a{% block b required %}{% endblock %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "invalid operation: Required block 'b' not found (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:block_required_body",
+   "source": "{% block b required %}x{% endblock %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "Template creation failed: syntax error: Required blocks can only contain comments or whitespace (in <string>:1)",
+   "single_turn": false,
+   "undeclared": null,
+   "edited_source": null
+  },
+  {
+   "name": "snippet:block_scoped",
+   "source": "{% block b scoped %}y{% endblock %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "y",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:block_in_macro",
+   "source": "{% macro m() %}{% block b %}{% endblock %}{% endmacro %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "Template creation failed: syntax error: block tags in macros are not allowed (in <string>:1)",
+   "single_turn": false,
+   "undeclared": null,
+   "edited_source": null
+  },
+  {
+   "name": "snippet:loop_controls",
+   "source": "{% for x in [1] %}{% break %}{% endfor %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "Template creation failed: syntax error: unknown statement break (in <string>:1)",
+   "single_turn": false,
+   "undeclared": null,
+   "edited_source": null
+  },
+  {
+   "name": "snippet:function_values",
+   "source": "{{ range }}|{{ strftime_now }}|{{ [range, raise_exception] }}|{{ range is defined }}|{{ range is mapping }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "minijinja::functions::builtins::range|minijinja_template::strftime_now|[minijinja::functions::builtins::range, minijinja_template::raise_exception]|True|False",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:macro_attrs",
+   "source": "{% macro m(a, b=1) %}{{ caller() }}{% endmacro %}{% macro n() %}{% endmacro %}{{ m.name }}|{{ m.arguments }}|{{ m.caller }}|{{ n.caller }}|{{ m['name'] }}|{% call m(1) %}c{% endcall %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "m|['a', 'b']|True|False|m|c",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:macro_caller_kwarg",
+   "source": "{% macro m() %}x{% endmacro %}{{ m(caller=1) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "too many arguments: unknown keyword argument `caller` (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:macro_duplicate_arg",
+   "source": "{% macro m(a) %}x{% endmacro %}{{ m(1, a=2) }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "too many arguments: duplicate argument `a` (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:macro_defaults_order",
+   "source": "{% set a = 'outer' %}{% macro m(a, b=a) %}{{ a }}-{{ b }}{% endmacro %}{{ m('x') }}|{{ m('x', 'y') }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "x-|x-y",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:macro_closure_debug",
+   "source": "{% set x = 1 %}{% macro m() %}{{ x }}{% endmacro %}{% set x = 2 %}{% set y = 3 %}{{ m() }}{% for i in [1] %}{% set x = 4 %}{{ m() }}{% endfor %}",
+   "scenario": "base",
+   "ok": true,
+   "content": "22",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:self_block",
+   "source": "{% block title %}T{{ s }}{% endblock %}|{{ self.title() }}|{{ self.title(1, 2) }}",
+   "scenario": "base",
+   "ok": true,
+   "content": "THello, World|THello, World|THello, World",
+   "error": "",
+   "single_turn": false,
+   "undeclared": [
+    "s"
+   ],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:self_block_missing",
+   "source": "{{ self.nope() }}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "unknown block: block 'nope' not found (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:unpack_string",
+   "source": "{% for a, b in ['ab'] %}{{ a }}{% endfor %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "cannot unpack: value is not iterable (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
+  },
+  {
+   "name": "snippet:unpack_none",
+   "source": "{% set a, b = none %}",
+   "scenario": "base",
+   "ok": false,
+   "content": "",
+   "error": "cannot unpack: value is not iterable (in template:1)",
+   "single_turn": false,
+   "undeclared": [],
+   "edited_source": null
   }
  ]
 }

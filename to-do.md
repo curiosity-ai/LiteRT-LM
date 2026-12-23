@@ -83,10 +83,32 @@ add discovered work. See `CLAUDE.md` for conventions.
   `tools/golden/jinja_golden` (upstream's Rust environment built against minijinja 3.1.0): all 23 chat templates in
   the repository under 8 conversations each plus 86 feature snippets render identically, including error messages and
   undeclared variables (`tests/golden/jinja`); `prompt_template_test.cc` is ported and passes.
-- [ ] Jinja leftovers: `groupby`, `indent`, `format`, `pprint`, `urlencode`, `debug`; auto-escaping inside
-  `{% autoescape %}` blocks; `{% include %}` / `{% import %}` (a single template has nothing to load). No template in
-  the repository uses them.
-- [ ] Noop prompt template (`prompt_template_noop.cc`, builds without Rust)
+- [x] Jinja leftovers, ported from minijinja 3.1.0 with the features upstream compiles (json, preserve_order, serde +
+  defaults; no urlencode, so `urlencode` stays an unknown filter like upstream): `groupby` (GroupTuple with
+  grouper / list), `indent`, `format` (formatting.rs printf style, `JinjaFormat.cs`: exact Rust float / integer
+  formatting with round half to even), `pprint` / `debug` (`{:#?}` with PadAdapter, debug() dumps the State like
+  upstream, function type names as in crate `minijinja_template`), auto escaping (`JinjaAutoEscape`: the template
+  name's default_auto_escape_callback, `{% autoescape %}`, write_escaped html / json with json.rs's writer
+  `JinjaJson.cs`, safe captures of set / filter blocks, macros, call blocks, recursive loops and super(), markup
+  concatenation for `~` / `+`, safety-aware join / replace / escape / format), multi-template tags over the
+  environment's template store (`include` with choices / ignore missing, `import`, `from ... import`, `extends` with
+  block stacks, `super()`, `self.block()`, required / scoped blocks; PromptTemplate's environment holds "template",
+  which can include, import or extend itself). Validated by new goldens (`tools/golden/make_jinja_golden.py`, 99 new
+  snippets) and by minijinja's own test_vm inputs (`tests/golden/jinja/minijinja_engine.json`: 196 of its 212
+  `tests/inputs` with their refs/ templates rendered by upstream's environment; 16 skipped: strict undefined,
+  line statements, test_vm's get_args / one_shot_iterator), plus tests/test_format_filter.rs (16 tests) and the
+  indent / safety / groupby / format cases of tests/test_filters.rs (`JinjaFormatFilterTests`, `JinjaFilterTests`)
+- [x] Port bugs the engine tests found and fixed: integers are now exact in i128::MIN..=u128::MAX (WideInt; was
+  Int128), macros take closures like minijinja (enclosed values at definition, the frame's later stores; `caller`
+  only for macros that reference it; `name` / `arguments` / `caller` attributes; arguments assigned last to first;
+  duplicate argument and backticked unknown-kwarg errors), unpacking errors (`cannot unpack`, strings / none don't
+  unpack), loop recursion over non-iterables, title / capitalize (final sigma, titlecase mappings), round (ties to
+  even on the exact value, directed rounding, negative precisions), int / float string parsing (Rust's grammar,
+  inf / nan), divisibleby by zero, the arity of tests, expression descriptions in call block errors
+- [x] Noop prompt template (`prompt_template_noop.cc`: `PromptTemplate.CreateNoop`, Unimplemented Apply /
+  GetUndeclaredVariables, unedited source) and prompt_template_noop_test.cc (`PromptTemplateNoopTests`; the move /
+  moved-from steps have no counterpart). Not ported: Conversation's fallback for templates that are Unimplemented
+  (conversation.cc, conversation_lite_test.cc)
 - [x] `ModelResources` (`Components/ModelResources*.cs`: the base class with the model type wire strings, litert_lm,
       task, hf_dir with `ModelResourcesRegistry`, streaming) over the ported `LitertLmLoader`,
       `ModelAssetBundleResources` (zip central directory read by the port), `ModelAssets`, `ScopedFile` /
