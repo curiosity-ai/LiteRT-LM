@@ -12,6 +12,11 @@
 //   streamed chunks are compared after merging consecutive chunks of the same kind (text content or one channel).
 // - Upstream's parameters (constrained decoding, prefill_preface_on_init) only matter with a preface or tools; the cases
 //   whose behavior depends on them are theories over them, the others run with the defaults.
+// - ~Conversation is Dispose. The cases whose MockSession's WaitUntilDone fails (WaitUntilDonePropagatesSessionError, the
+//   SendMessage / Create timeouts, the Destroy* cases) run on the engine's ExecutionManager.TimeoutForTesting seam (the
+//   waits get the mock's status; the waits, cancellations and the release are recorded). The
+//   ConversationAsyncLifecycleTest cases destroy the conversation in the end-of-turn chunk of a stream (synchronous and
+//   asynchronous) and in the continuation of a cancelled dependent SendMessageAsync.
 //
 // Not ported (see to-do.md):
 // - SendMessageArrayFails, SendMessageAsyncArrayFails and CountTokens' array message: the port's messages are
@@ -19,12 +24,6 @@
 // - CountTokensWithImage, CountTokensWithImageInPreface, SendMessageWithPrefaceAndImage,
 //   FilterChannelContentRewindWithImageInPreface: they need a vision executor (MockEngine's GetVisionExecutorProperties);
 //   the fake engine has none (the multimodal goldens cover image prompts and counts).
-// - WaitUntilDonePropagatesSessionError, SendMessageTimeoutCancelsAndAvoidsStackUseAfterFree,
-//   DestroyCancelsWhenWaitUntilDoneFails, DestroyAfterWaitTimeoutSkipsSecondWaitAndCancels,
-//   CreatePrefacePrefillTimeoutSkipsSecondWaitInDestructor, DestroyWhileDecodeInFlightWithChannelFilteringDoesNotCrash and
-//   the ConversationAsyncLifecycleTest cases that destroy a conversation in its callback: they need a session whose
-//   WaitUntilDone fails or times out on demand, or ~Conversation (the port's Conversation has no destructor; its turns
-//   run synchronously).
 // - CancelGroupWithRunTextScoringAsync: its mock task controller is cancelled while the scoring is pending; the port's
 //   RunTextScoringAsync returns when the scoring is done (like upstream's, whose clone's destructor waits for it).
 // - SendMessageAsyncWithChannelContentFilteringRefillError and the refill cases of
@@ -405,7 +404,7 @@ public class ConversationTests
             Assert.NotEmpty(content);
             Assert.Equal("text", (string?)content[0]!["type"]);
             Assert.False(string.IsNullOrEmpty((string?)content[0]!["text"]));
-            conversation.Session.Close();
+            conversation.Dispose();
         }
     }
 
@@ -858,6 +857,129 @@ public class ConversationTests
         Assert.True(settledTokens > 0);
         Assert.Equal(settledTokens, callbackTokens);
         conversation.SendMessage(userMessage, new OptionalArgs { MaxOutputTokens = 8 });
+    }
+
+    /// <summary>A turn on <paramref name="conversation"/> that must end with an end-of-turn message.</summary>
+    private static void AssertTurnCompletes(ConversationT conversation, JsonObject userMessage)
+    {
+        bool done = false;
+        conversation.SendMessageStream(userMessage, m =>
+        {
+            if (EndOfTurn.IsEndOfTurnMessage(m)) done = true;
+        });
+        Assert.True(done);
+    }
+
+    /// <summary>ConversationAsyncLifecycleTest's Close*InTerminalCallback cases: the conversation is disposed in its
+    /// terminal callback (the end-of-turn message of a synchronous stream, then of an asynchronous one), and the next
+    /// conversation on the engine completes its turn.</summary>
+    private static async Task CloseConversationInTerminalCallback(Engine.Engine engine, ConversationConfig config)
+    {
+        var userMessage = User("Hello world!");
+
+        // Turn 1: a single-use conversation disposed inside its terminal callback (on the engine's thread, inside the turn).
+        var conv1 = ConversationT.Create(engine, config);
+        bool conv1Done = false;
+        conv1.SendMessageStream(userMessage, m =>
+        {
+            if (!EndOfTurn.IsEndOfTurnMessage(m)) return;
+            conv1.Dispose();
+            conv1Done = true;
+        });
+        Assert.True(conv1Done);
+        Assert.True(conv1.Session.IsClosed);
+
+        // The same with the asynchronous stream: the consumer disposes it when it sees the end-of-turn message.
+        var conv2 = ConversationT.Create(engine, config);
+        bool conv2Done = false;
+        await foreach (var m in conv2.SendMessageStreamAsync(userMessage))
+        {
+            if (!EndOfTurn.IsEndOfTurnMessage(m)) continue;
+            conv2.Dispose();
+            conv2Done = true;
+        }
+        Assert.True(conv2Done);
+        Assert.True(conv2.Session.IsClosed);
+
+        // Turn 2: a later conversation on the same engine completes normally.
+        using var conv3 = ConversationT.Create(engine, config);
+        AssertTurnCompletes(conv3, userMessage);
+    }
+
+    [Fact]
+    public async Task CloseConversationInTerminalCallbackDoesNotBlockNextTurn()
+    {
+        using var engine = CreateTestLmEngine(10);
+        await CloseConversationInTerminalCallback(engine, ConversationConfig.CreateDefault(engine));
+    }
+
+    [Fact]
+    public async Task CloseConversationInTerminalCallbackWithChannelFilteringDoesNotDeadlock()
+    {
+        const string promptTemplateWithOpenChannel = """
+
+            {%- for message in messages -%}
+              {{- '<start_of_turn>' + message.role + '\n' -}}
+              {%- if message.content is string -%}
+                {{- message.content -}}
+              {%- else -%}
+                {%- for item in message.content -%}
+                  {{- item.text -}}
+                {%- endfor -%}
+              {%- endif -%}
+              {{- '<end_of_turn>\n' -}}
+            {%- endfor -%}
+            {%- if add_generation_prompt -%}
+              {{- '<start_of_turn>assistant\n<|channel>thought\n' -}}
+            {%- endif -%}
+            """;
+        using var engine = CreateTestLmEngine(32);
+        // Closing the conversation inside the terminal callback with filter_channel_content_from_kv_cache (whose refill
+        // runs right before the end-of-turn message) must not deadlock.
+        var config = new ConversationConfig
+        {
+            OverwritePromptTemplate = new PromptTemplate(promptTemplateWithOpenChannel),
+            FilterChannelContentFromKvCache = true,
+            Channels = [ChannelThought],
+        }.Build(engine);
+        await CloseConversationInTerminalCallback(engine, config);
+    }
+
+    [Fact]
+    public async Task CloseConversationInDependentCancelledCallbackDoesNotDeadlock()
+    {
+        using var engine = CreateTestLmEngine(15);
+        var config = ConversationConfig.CreateDefault(engine);
+        var conv1 = ConversationT.Create(engine, config);
+        var userMessage = User("Hello world!");
+        Task? closed = null;
+        Task<JsonObject>? dependentTurn = null;
+        try
+        {
+            await foreach (var m in conv1.SendMessageStreamAsync(userMessage))
+            {
+                if (EndOfTurn.IsEndOfTurnMessage(m) || dependentTurn is not null) continue;
+                // The first turn's decode is running (it waits for this consumer): queue a dependent turn whose failure
+                // disposes the conversation, then cancel the conversation.
+                dependentTurn = conv1.SendMessageAsync(userMessage);
+                closed = dependentTurn.ContinueWith(t =>
+                {
+                    if (!t.IsCompletedSuccessfully) conv1.Dispose();
+                }, TaskScheduler.Default);
+                conv1.CancelProcess();
+            }
+        }
+        catch (LiteRtLmException e) when (e.Code == StatusCode.Cancelled)
+        {
+        }
+        Assert.NotNull(closed);
+        await closed!.WaitAsync(Timeout);
+        AssertStatus(await Assert.ThrowsAnyAsync<LiteRtLmException>(() => dependentTurn!), StatusCode.Cancelled);
+        Assert.True(conv1.Session.IsClosed);
+
+        // A later conversation on the same engine completes normally.
+        using var conv2 = ConversationT.Create(engine, config);
+        AssertTurnCompletes(conv2, userMessage);
     }
 
     [Fact]
@@ -1939,5 +2061,146 @@ public class ConversationTests
         var e = await Assert.ThrowsAnyAsync<LiteRtLmException>(() => turn);
         Assert.Equal(StatusCode.Cancelled, e.Code);
         Assert.Empty(conversation.History);
+    }
+
+    // ---- ~Conversation and the session's wait failures (upstream's MockSession WaitUntilDone expectations) ----
+    //
+    // Upstream's mock session returns the status of WaitUntilDone and counts CancelProcess. Here the session is real and
+    // its engine's ExecutionManager.TimeoutForTesting seam gives the waits that status (without running or waiting for
+    // tasks) and records the waits ("WaitedSessions"), the cancellations and the release. The conversation's
+    // CancelProcess is the session's (one "cancel"); unlike upstream's mock, the session itself also cancels and releases
+    // when the conversation closes it (~SessionAdvanced), without waiting again once a wait timed out.
+
+    /// <summary>A conversation on the scripted engine whose waits fail with "Session stalled".</summary>
+    private (Engine.Engine Engine, ConversationT Conversation, ExecutionManager.TimeoutForTesting Em) CreateStalledConversation(
+        ConversationConfig? config = null, ScriptedLlmExecutor? executor = null)
+    {
+        var engine = CreateFakeEngine(executor ?? CreateExecutor());
+        var em = new ExecutionManager.TimeoutForTesting { WaitStatus = new LiteRtLmException(StatusCode.DeadlineExceeded, "Session stalled") };
+        engine.ExecutionManager.Timeout = em;
+        return (engine, ConversationT.Create(engine, config ?? CreateConfig()), em);
+    }
+
+    [Fact]
+    public void WaitUntilDonePropagatesSessionError()
+    {
+        var (engine, conversation, em) = CreateStalledConversation();
+        em.WaitStatus = LiteRtLmException.Internal("session failed");
+        AssertStatus(Assert.ThrowsAny<LiteRtLmException>(conversation.WaitUntilDone), StatusCode.Internal, "session failed");
+        Assert.Equal([conversation.Session.SessionId], em.WaitedSessions);
+        engine.ExecutionManager.Timeout = null;
+        conversation.Dispose();
+    }
+
+    [Fact]
+    public void SendMessageTimeoutCancelsAndAvoidsStackUseAfterFree()
+    {
+        var executor = CreateExecutor().AddReply("Hi");
+        var (engine, conversation, em) = CreateStalledConversation(executor: executor);
+        int sessionId = conversation.Session.SessionId;
+        AssertStatus(Assert.ThrowsAny<LiteRtLmException>(() => conversation.SendMessage(User("Hello"))), StatusCode.DeadlineExceeded);
+        // The wait of the prefill timed out: the conversation cancelled the session.
+        Assert.Equal([sessionId], em.WaitedSessions);
+        Assert.Equal(["cancel"], em.Events);
+        Assert.Empty(conversation.History);
+
+        // SendMessage has returned; the late callback of the cancelled prefill (the held task, run once the seam is
+        // removed) must not touch its state.
+        engine.ExecutionManager.Timeout = null;
+        engine.WaitUntilDone(Timeout);
+        Assert.Empty(executor.Prefills);
+        Assert.Empty(conversation.History);
+
+        // ~Conversation cancels again without waiting (the wait timed out), and so does ~SessionAdvanced.
+        var em2 = new ExecutionManager.TimeoutForTesting();
+        engine.ExecutionManager.Timeout = em2;
+        conversation.Dispose();
+        Assert.Empty(em2.WaitedSessions);
+        Assert.Equal(["cancel", "cancel", "release"], em2.Events);
+    }
+
+    [Fact]
+    public async Task DestroyWhileDecodeInFlightWithChannelFilteringDoesNotCrash()
+    {
+        var executor = CreateExecutor().AddReply("<|channel>thought\nhmm<channel|>Beijing");
+        using var decodeStarted = new ManualResetEventSlim();
+        using var releaseDecode = new ManualResetEventSlim();
+        executor.OnDecode = step =>
+        {
+            if (step != 0) return;
+            decodeStarted.Set();
+            Assert.True(releaseDecode.Wait(Timeout));
+        };
+        var conversation = CreateConversation(executor, ChannelFilteringConfig(TestJinjaPromptTemplate, enableRewinding: true));
+        var turn = conversation.SendMessageAsync(User("How about China?"));
+        Assert.True(decodeStarted.Wait(Timeout));
+        // Disposing while the decode is in flight waits, so that the completion (the checkpoint rewind and the KV-cache
+        // refill) finishes while the session is alive.
+        conversation.OnDisposeWaitForTesting = releaseDecode.Set;
+        conversation.Dispose();
+        Assert.True(conversation.Session.IsClosed);
+        Assert.Equal(2, conversation.History.Count);
+        Assert.Equal("hmm", (string?)conversation.History[1]["channels"]?["thought"]);
+        Assert.Equal([$"SetCurrentStep({executor.Prefills[0].Length})"], executor.ContextOps);
+        Assert.Equal(2, executor.Prefills.Count);
+        Assert.Contains("Beijing", PrefilledText(executor, 1));
+        Assert.Equal("Beijing", Text(await turn));
+        // A turn after the conversation was closed fails.
+        AssertStatus(Assert.ThrowsAny<LiteRtLmException>(() => conversation.SendMessage(User("Hello"))), StatusCode.FailedPrecondition);
+    }
+
+    [Fact]
+    public void DestroyCancelsWhenWaitUntilDoneFails()
+    {
+        var (_, conversation, em) = CreateStalledConversation();
+        conversation.Dispose();
+        // One wait (~Conversation's), which failed: cancelled (CancelProcess), then ~SessionAdvanced cancels and releases
+        // without waiting again.
+        Assert.Equal([conversation.Session.SessionId], em.WaitedSessions);
+        Assert.Equal(["cancel", "cancel", "release"], em.Events);
+    }
+
+    [Fact]
+    public void DestroyAfterWaitTimeoutSkipsSecondWaitAndCancels()
+    {
+        // Case 1: WaitUntilDone times out -> Dispose skips WaitUntilDone and cancels directly.
+        {
+            var (_, conversation, em) = CreateStalledConversation();
+            AssertStatus(Assert.ThrowsAny<LiteRtLmException>(conversation.WaitUntilDone), StatusCode.DeadlineExceeded);
+            conversation.Dispose();
+            Assert.Equal([conversation.Session.SessionId], em.WaitedSessions);
+            Assert.Equal(["cancel", "cancel", "release"], em.Events);
+        }
+
+        // Case 2: a later WaitUntilDone succeeds -> Dispose waits normally and doesn't cancel.
+        {
+            var (_, conversation, em) = CreateStalledConversation();
+            int sessionId = conversation.Session.SessionId;
+            AssertStatus(Assert.ThrowsAny<LiteRtLmException>(conversation.WaitUntilDone), StatusCode.DeadlineExceeded);
+            em.WaitStatus = null;
+            conversation.WaitUntilDone();
+            conversation.Dispose();
+            // The two explicit waits, then ~Conversation's and ~SessionAdvanced's.
+            Assert.Equal([sessionId, sessionId, sessionId, sessionId], em.WaitedSessions);
+            Assert.Empty(em.CancelledSessions);
+            Assert.Equal(["release"], em.Events);
+        }
+    }
+
+    [Fact]
+    public void CreatePrefacePrefillTimeoutSkipsSecondWaitInDestructor()
+    {
+        var engine = CreateFakeEngine(CreateExecutor());
+        var em = new ExecutionManager.TimeoutForTesting { WaitStatus = new LiteRtLmException(StatusCode.DeadlineExceeded, "Preface prefill stalled") };
+        engine.ExecutionManager.Timeout = em;
+        var config = CreateConfig();
+        config.Preface = new JsonPreface { Messages = new JsonArray(Message("system", "You are a helpful assistant.")) };
+        config.PrefillPrefaceOnInit = true;
+        AssertStatus(Assert.ThrowsAny<LiteRtLmException>(() => ConversationT.Create(engine, config)), StatusCode.DeadlineExceeded);
+        // The only wait is the preface prefill's (RunPrefill, which cancels the session when it fails); the destroyed
+        // conversation cancels without waiting again, and so does ~SessionAdvanced.
+        int sessionId = Assert.Single(em.WaitedSessions);
+        Assert.Equal(["cancel", "cancel", "cancel", "release"], em.Events);
+        Assert.Equal([sessionId], em.ReleasedSessions);
     }
 }

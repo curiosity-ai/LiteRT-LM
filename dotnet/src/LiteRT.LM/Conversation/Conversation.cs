@@ -1,11 +1,16 @@
 // Port of runtime/conversation/conversation.{h,cc}: ConversationConfig (CreateInternal), OptionalArgs and Conversation
 // (Create, SendMessage / SendMessageAsync, the single-turn and full-history prompt rendering, channel-content
 // filtering from the KV cache, RenderMessageIntoString, RenderPrefaceIntoString, CountTokens, RunTextScoring,
-// WaitUntilDone, AccessHistory).
+// WaitUntilDone, AccessHistory, CancelProcess, CancelGroup and ~Conversation as Dispose / Close).
 //
 // Port notes:
 // - The engine runs one session at a time on the calling thread, so SendMessageAsync's prefill / decode tasks run
 //   synchronously: SendMessage returns when the turn is done and SendMessageStream calls back on the calling thread.
+//   A turn (SendMessage*, sync or async) is queued on the engine's gate, so the conversation also counts its turns in
+//   flight: WaitUntilDone and Dispose wait for them (upstream's session tasks of a queued turn exist at once, so the
+//   session's WaitUntilDone covers them). Dispose from inside a turn (e.g. in its callback, or after the end-of-turn
+//   chunk of a synchronous stream) completes when that turn returns, since the turn holds the engine and the
+//   conversation's queued turns cannot run before.
 // - Not ported yet: the fallback for templates that fail with Unimplemented (only the noop template does).
 using System.Text.Json.Nodes;
 using Litert.Lm.Proto;
@@ -157,9 +162,31 @@ public sealed class ConversationConfig
 }
 
 /// <summary>A multi-turn conversation with a model (Conversation).</summary>
-public sealed class Conversation
+public sealed class Conversation : IDisposable
 {
     private const string ChannelContentCheckpoint = "channel_content_checkpoint";
+
+    /// <summary>The turn running on this thread (inside the engine's gate) and the conversations disposed during it.</summary>
+    private sealed class TurnScope
+    {
+        public List<Conversation>? Deferred;
+    }
+
+    [ThreadStatic] private static TurnScope? t_turnScope;
+
+    // Guards the count of turns in flight and the disposal state.
+    private readonly object _turnLock = new();
+    /// <summary>The turns that are queued or running.</summary>
+    private int _turnsInFlight;
+    private bool _disposed;
+    /// <summary>Set once Dispose has waited: a turn that starts later fails with FailedPrecondition.</summary>
+    private volatile bool _closed;
+    /// <summary>Cancelled when the conversation is disposed: the streams then drop the chunks their consumer does not
+    /// read, rather than blocking the turn that Dispose waits for.</summary>
+    private readonly CancellationTokenSource _closing = new();
+    /// <summary>Set when WaitUntilDone times out, so that Dispose cancels without waiting a second
+    /// <see cref="Engine.Engine.DefaultTimeout"/> (wait_timed_out_).</summary>
+    private volatile bool _waitTimedOut;
 
     private readonly Engine.Engine _engine;
     private readonly Session _session;
@@ -199,8 +226,162 @@ public sealed class Conversation
     /// <summary>Port of <c>AccessHistory</c>: runs <paramref name="visitor"/> on the history without copying it.</summary>
     public void AccessHistory(Action<IReadOnlyList<JsonObject>> visitor) => visitor(_history);
 
-    /// <summary>Port of <c>WaitUntilDone</c>: waits for the session's pending tasks.</summary>
-    public void WaitUntilDone() => _session.WaitUntilDone();
+    /// <summary>Port of <c>WaitUntilDone</c>: waits for the conversation's turns in flight and the session's pending
+    /// tasks. A DeadlineExceeded (the session's stall timeout) makes <see cref="Dispose"/> cancel without waiting again;
+    /// a wait that succeeds clears that.</summary>
+    /// <remarks>Port note: called inside a turn (a callback), it does not wait for the conversation's other turns, which
+    /// cannot run before the turn returns.</remarks>
+    public void WaitUntilDone()
+    {
+        if (t_turnScope is null) WaitForTurns();
+        WaitForSession();
+    }
+
+    /// <summary>The session's WaitUntilDone, which records whether it timed out (the body of upstream's
+    /// WaitUntilDone).</summary>
+    private void WaitForSession()
+    {
+        try
+        {
+            _session.WaitUntilDone();
+            _waitTimedOut = false;
+        }
+        catch (LiteRtLmException e) when (e.Code == StatusCode.DeadlineExceeded)
+        {
+            _waitTimedOut = true;
+            throw;
+        }
+    }
+
+    /// <summary>Waits until the conversation has no turn queued or running.</summary>
+    private void WaitForTurns()
+    {
+        lock (_turnLock)
+        {
+            while (_turnsInFlight > 0) Monitor.Wait(_turnLock);
+        }
+    }
+
+    /// <summary>Test seam: called when <see cref="Dispose"/> starts waiting (e.g. to release a decode it waits
+    /// for).</summary>
+    internal Action? OnDisposeWaitForTesting { get; set; }
+
+    /// <summary>Port of <c>~Conversation</c>: waits for the turns in flight and the session's tasks, cancelling them if
+    /// that fails (e.g. on the stall timeout), or, if a wait already timed out, cancels them without waiting again; then
+    /// closes the session. Later turns fail with FailedPrecondition. Disposing twice does nothing.</summary>
+    /// <remarks>Port note: inside a turn of the engine (e.g. in a callback of the conversation's turn), the disposal runs
+    /// when that turn returns (see the file header).</remarks>
+    public void Dispose()
+    {
+        if (t_turnScope is { } scope)
+        {
+            var deferred = scope.Deferred ??= [];
+            if (!deferred.Contains(this)) deferred.Add(this);
+            return;
+        }
+        DisposeCore();
+    }
+
+    /// <summary><see cref="Dispose"/>.</summary>
+    public void Close() => Dispose();
+
+    private void DisposeCore()
+    {
+        lock (_turnLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+        }
+        OnDisposeWaitForTesting?.Invoke();
+        _closing.Cancel();
+        if (_waitTimedOut)
+        {
+            System.Diagnostics.Trace.TraceWarning("Session already timed out waiting for in-flight tasks; cancelling in ~Conversation() without waiting again.");
+            CancelProcess();
+        }
+        else
+        {
+            WaitForTurns();
+            try
+            {
+                _session.WaitUntilDone();
+            }
+            catch (LiteRtLmException e)
+            {
+                System.Diagnostics.Trace.TraceWarning($"Waiting for in-flight tasks during ~Conversation() failed: {e.Message}");
+                CancelProcess();
+            }
+            catch (Exception e)
+            {
+                // A callback's exception (port only) is the caller's to observe, not the disposal's.
+                System.Diagnostics.Trace.TraceWarning($"A callback of the conversation failed: {e.Message}");
+            }
+        }
+        _closed = true;
+        _session.Close();
+    }
+
+    private TurnScope EnterTurn()
+    {
+        lock (_turnLock) _turnsInFlight++;
+        return new TurnScope();
+    }
+
+    /// <summary>Ends a turn (after it released the engine's gate) and runs the disposals requested inside it.</summary>
+    private void ExitTurn(TurnScope scope)
+    {
+        lock (_turnLock)
+        {
+            _turnsInFlight--;
+            Monitor.PulseAll(_turnLock);
+        }
+        if (scope.Deferred is { } deferred)
+            foreach (var conversation in deferred) conversation.DisposeCore();
+    }
+
+    private static T InTurn<T>(TurnScope scope, Func<T> work)
+    {
+        var previous = t_turnScope;
+        t_turnScope = scope;
+        try
+        {
+            return work();
+        }
+        finally
+        {
+            t_turnScope = previous;
+        }
+    }
+
+    /// <summary>Runs a synchronous turn on the engine.</summary>
+    private T RunTurn<T>(Func<T> work)
+    {
+        var scope = EnterTurn();
+        try
+        {
+            return _engine.RunSerialized(() => InTurn(scope, work));
+        }
+        finally
+        {
+            ExitTurn(scope);
+        }
+    }
+
+    /// <summary>Queues an asynchronous turn on the engine (counted at once); <paramref name="linked"/> is its
+    /// cancellation, disposed when the turn ends.</summary>
+    private async Task<T> RunTurnAsync<T>(Func<T> work, CancellationTokenSource linked)
+    {
+        var scope = EnterTurn();
+        try
+        {
+            return await _engine.RunSerializedAsync(() => InTurn(scope, work), linked.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            linked.Dispose();
+            ExitTurn(scope);
+        }
+    }
 
     /// <summary>Port of <c>RunTextScoring</c>: scores <paramref name="targetText"/> after the conversation so far, on a
     /// clone of the session (the history and the context stay as they are). The texts are scored raw, without prompt
@@ -261,36 +442,68 @@ public sealed class Conversation
         if (!config.Built) config.Build(engine);
         PromptUtils.ValidatePreface(config.ResolvedPreface);
         var session = engine.CreateSession(config.ResolvedSessionConfig);
-        var processor = ModelDataProcessorFactory.CreateModelDataProcessor(config.ResolvedProcessorConfig, config.ResolvedPreface, engine.Tokenizer,
-            session.Config.StopTokenIds, config.EnableConstrainedDecoding);
-        processor.ReturnErrorOnParseFailure = config.ReturnErrorOnParseFailure;
-        IConstraintProvider? constraintProvider = config.ConstraintProviderConfig is { } cpc
-            ? ConstraintProviderFactory.CreateConstraintProvider(cpc, engine.Tokenizer, session.Config.StopTokenIds)
-            : null;
-        var conversation = new Conversation(engine, session, processor, config, constraintProvider);
+        Conversation conversation;
+        try
+        {
+            var processor = ModelDataProcessorFactory.CreateModelDataProcessor(config.ResolvedProcessorConfig, config.ResolvedPreface, engine.Tokenizer,
+                session.Config.StopTokenIds, config.EnableConstrainedDecoding);
+            processor.ReturnErrorOnParseFailure = config.ReturnErrorOnParseFailure;
+            IConstraintProvider? constraintProvider = config.ConstraintProviderConfig is { } cpc
+                ? ConstraintProviderFactory.CreateConstraintProvider(cpc, engine.Tokenizer, session.Config.StopTokenIds)
+                : null;
+            conversation = new Conversation(engine, session, processor, config, constraintProvider);
+        }
+        catch
+        {
+            // The session's unique_ptr is destroyed (~SessionAdvanced).
+            session.Close();
+            throw;
+        }
+        try
+        {
+            conversation.Initialize(startTime);
+        }
+        catch (LiteRtLmException e)
+        {
+            // A preface prefill that timed out was cancelled: ~Conversation cancels without waiting again.
+            if (e.Code == StatusCode.DeadlineExceeded) conversation._waitTimedOut = true;
+            conversation.Dispose();
+            throw;
+        }
+        catch
+        {
+            conversation.Dispose();
+            throw;
+        }
+        return conversation;
+    }
+
+    /// <summary>The rest of Conversation::Create: the preface prefill (with prefill_preface_on_init) and the benchmark's
+    /// init phase.</summary>
+    private void Initialize(long startTime)
+    {
+        var config = _config;
         if (config.PrefillPrefaceOnInit && !IsEmptyPreface(config.ResolvedPreface))
         {
             string text;
-            if (conversation._promptTemplate.Capabilities.SupportsSingleTurn)
+            if (_promptTemplate.Capabilities.SupportsSingleTurn)
             {
                 JsonObject? extra = config.ThinkingConfig is null ? null : new JsonObject { ["enable_thinking"] = config.ThinkingConfig.EnableThinking };
-                text = PromptUtils.RenderSingleTurnTemplate(processor, [], config.ResolvedPreface, null, conversation._promptTemplate, false, false, extra).Text;
+                text = PromptUtils.RenderSingleTurnTemplate(_processor, [], config.ResolvedPreface, null, _promptTemplate, false, false, extra).Text;
             }
             else
             {
                 var input = new PromptTemplateInput();
-                PromptUtils.FillPrefaceForPromptTemplateInput(config.ResolvedPreface, processor, input);
+                PromptUtils.FillPrefaceForPromptTemplateInput(config.ResolvedPreface, _processor, input);
                 if (config.ThinkingConfig is not null) PromptUtils.SetExtra(input, "enable_thinking", config.ThinkingConfig.EnableThinking);
                 input.AddGenerationPrompt = false;
-                text = conversation.ApplyTemplate(input);
+                text = ApplyTemplate(input);
             }
-            var inputs = processor.ToInputDataVector(text, config.ResolvedPreface.Messages as JsonArray ?? [], new DataProcessorArguments());
-            if (inputs.Count > 0) session.RunPrefill(inputs);
+            var inputs = _processor.ToInputDataVector(text, config.ResolvedPreface.Messages as JsonArray ?? [], new DataProcessorArguments());
+            if (inputs.Count > 0) _session.RunPrefill(inputs);
         }
-        if (engine.Settings.IsBenchmarkEnabled)
-            conversation.GetMutableBenchmarkInfo().InitPhaseRecord(BenchmarkInfo.InitPhase.Conversation,
-                System.Diagnostics.Stopwatch.GetElapsedTime(startTime));
-        return conversation;
+        if (_engine.Settings.IsBenchmarkEnabled)
+            GetMutableBenchmarkInfo().InitPhaseRecord(BenchmarkInfo.InitPhase.Conversation, System.Diagnostics.Stopwatch.GetElapsedTime(startTime));
     }
 
     /// <summary>Conversation::Clone: a conversation on a clone of the session, with a fresh data processor and a copy of
@@ -298,19 +511,30 @@ public sealed class Conversation
     public Conversation Clone()
     {
         var session = _session.Clone();
-        var processor = ModelDataProcessorFactory.CreateModelDataProcessor(_config.ResolvedProcessorConfig, _config.ResolvedPreface, _engine.Tokenizer,
-            session.Config.StopTokenIds, _config.EnableConstrainedDecoding);
-        processor.ReturnErrorOnParseFailure = _config.ReturnErrorOnParseFailure;
+        ModelDataProcessor processor;
+        IConstraintProvider? constraintProvider;
         try
         {
-            processor.CloneState(_processor);
+            processor = ModelDataProcessorFactory.CreateModelDataProcessor(_config.ResolvedProcessorConfig, _config.ResolvedPreface, _engine.Tokenizer,
+                session.Config.StopTokenIds, _config.EnableConstrainedDecoding);
+            processor.ReturnErrorOnParseFailure = _config.ReturnErrorOnParseFailure;
+            try
+            {
+                processor.CloneState(_processor);
+            }
+            catch (LiteRtLmException e) when (e.Code == StatusCode.Unimplemented)
+            {
+            }
+            constraintProvider = _config.ConstraintProviderConfig is { } cpc
+                ? ConstraintProviderFactory.CreateConstraintProvider(cpc, _engine.Tokenizer, session.Config.StopTokenIds)
+                : null;
         }
-        catch (LiteRtLmException e) when (e.Code == StatusCode.Unimplemented)
+        catch
         {
+            // The cloned session's unique_ptr is destroyed (~SessionAdvanced).
+            session.Close();
+            throw;
         }
-        IConstraintProvider? constraintProvider = _config.ConstraintProviderConfig is { } cpc
-            ? ConstraintProviderFactory.CreateConstraintProvider(cpc, _engine.Tokenizer, session.Config.StopTokenIds)
-            : null;
         var clone = new Conversation(_engine, session, processor, _config, constraintProvider) { _isAppendingMessage = _isAppendingMessage };
         foreach (var m in _history) clone._history.Add((JsonObject)m.DeepClone());
         return clone;
@@ -428,14 +652,15 @@ public sealed class Conversation
 
     /// <summary>SendMessage: sends a message and returns the reply (or the end-of-turn message of an appended message).</summary>
     public JsonObject SendMessage(JsonObject message, OptionalArgs? args = null) =>
-        _engine.RunSerialized(() => SendMessageCore(message, args, CancellationToken.None));
+        RunTurn(() => SendMessageCore(message, args, CancellationToken.None));
 
     /// <summary>SendMessageAsync: like <see cref="SendMessage"/>, run after the engine's other work. Cancelling fails the
     /// turn with Cancelled and removes it from the history, like <c>CancelProcess</c>.</summary>
     public Task<JsonObject> SendMessageAsync(JsonObject message, OptionalArgs? args = null, CancellationToken cancellation = default)
     {
         var linked = Link(cancellation, args?.TaskGroupId);
-        return Track(_engine.RunSerializedAsync(() => SendMessageCore(message, args, linked.Token), linked.Token), linked);
+        var token = linked.Token;
+        return RunTurnAsync(() => SendMessageCore(message, args, token), linked);
     }
 
     /// <summary>SendMessageAsync with streaming: yields the reply's chunks and finally the end-of-turn message.</summary>
@@ -451,21 +676,25 @@ public sealed class Conversation
         });
         var linked = Link(cancellation, args?.TaskGroupId);
         var token = linked.Token;
-        var run = Track(_engine.RunSerializedAsync(() =>
+        var run = RunTurnAsync(() =>
         {
+            // The writes also stop blocking when the conversation is disposed (its consumer may be the one disposing it).
+            using var writeCancellation = CancellationTokenSource.CreateLinkedTokenSource(token, _closing.Token);
+            var writeToken = writeCancellation.Token;
             SendMessageStreamCore(message, m =>
             {
                 try
                 {
-                    channel.Writer.WriteAsync(m, token).AsTask().GetAwaiter().GetResult();
+                    channel.Writer.WriteAsync(m, writeToken).AsTask().GetAwaiter().GetResult();
                 }
                 catch (OperationCanceledException)
                 {
-                    // The decoder sees the cancelled token at its next check and fails the turn with Cancelled.
+                    // The decoder sees the cancelled token at its next check and fails the turn with Cancelled (or, when
+                    // the conversation is being disposed, the chunk is dropped).
                 }
             }, args, token);
             return true;
-        }, token), linked);
+        }, linked);
         _ = run.ContinueWith(t => channel.Writer.TryComplete(t.Exception?.InnerException), TaskScheduler.Default);
         bool finished = false;
         try
@@ -519,25 +748,15 @@ public sealed class Conversation
         g.Cancel();
     }
 
-    private static async Task<T> Track<T>(Task<T> task, CancellationTokenSource linked)
-    {
-        try
-        {
-            return await task.ConfigureAwait(false);
-        }
-        finally
-        {
-            linked.Dispose();
-        }
-    }
-
-    /// <summary>CancelProcess: cancels the conversation's running and queued messages.</summary>
+    /// <summary>CancelProcess: cancels the conversation's running and queued messages and the session's tasks
+    /// (session_->CancelProcess()).</summary>
     public void CancelProcess()
     {
         var old = _cancelAll;
         _cancelAll = new CancellationTokenSource();
         old.Cancel();
         old.Dispose();
+        _session.CancelProcess();
     }
 
     private JsonObject SendMessageCore(JsonObject message, OptionalArgs? args, CancellationToken cancellation)
@@ -562,7 +781,7 @@ public sealed class Conversation
     /// <summary>SendMessageAsync, run synchronously: <paramref name="callback"/> receives the streamed chunks and finally
     /// the end-of-turn message.</summary>
     public void SendMessageStream(JsonObject message, Action<JsonObject> callback, OptionalArgs? args = null) =>
-        _engine.RunSerialized(() =>
+        RunTurn(() =>
         {
             SendMessageStreamCore(message, callback, args, CancellationToken.None);
             return true;
@@ -571,6 +790,7 @@ public sealed class Conversation
     private void SendMessageStreamCore(JsonObject message, Action<JsonObject> callback, OptionalArgs? args, CancellationToken cancellation)
     {
         args ??= new OptionalArgs();
+        if (_closed) throw LiteRtLmException.FailedPrecondition("The conversation is closed.");
         ValidateVisualTokenBudgetForEngine(args);
         bool prevIsAppending = _isAppendingMessage;
         string singleTurnText = GetSingleTurnText(message, args);
@@ -579,88 +799,119 @@ public sealed class Conversation
         _history.Add((JsonObject)message.DeepClone());
         bool isAppending = _isAppendingMessage;
 
+        bool turnRemoved = false;
         void RemoveTurnFromHistory()
         {
+            if (turnRemoved) return;
+            turnRemoved = true;
             if (_history.Count > 0) _history.RemoveAt(_history.Count - 1);
             _isAppendingMessage = prevIsAppending;
             _checkpointMessageIndex = null;
             _checkpointAfterUserPrefill = false;
         }
 
-        if (_config.ResolvedFilterChannelContentFromKvCache && Channels.Count > 0 && !isAppending && openChannelName is not null)
+        // SendMessage's WaitUntilDone (here: each wait of the turn): if it fails (e.g. on the stall timeout), the
+        // session's tasks are cancelled; the cancelled turn is not part of the conversation (upstream's late callbacks of
+        // the cancelled tasks remove it).
+        bool waitFailed = false;
+        bool messageCompleted = false;
+        void WaitForTurnTasks()
         {
-            SaveCheckpoint();
-            _checkpointMessageIndex = _history.Count - 1;
-            _checkpointAfterUserPrefill = false;
-        }
-
-        var messagesForConversion = BuildMessagesForConversion(_preface, [message], wasHistoryEmpty && !_config.PrefillPrefaceOnInit);
-        var processorArgs = args.Args ?? new DataProcessorArguments();
-        var sessionInputs = _processor.ToInputDataVector(singleTurnText, messagesForConversion, processorArgs);
-
-        // An empty message that closes an appended turn only prefills the closing prompt template tokens. Prefill them as
-        // token ids so that a benchmark with num_prefill_tokens > 0 does not pad them to that many tokens and record them
-        // as an extra full-size prefill turn.
-        if (prevIsAppending && !args.HasPendingMessage && _engine.Settings.BenchmarkParams is { NumPrefillTokens: > 0 } && HasEmptyContent(message))
-            ConvertRawTextInputsToTokenIds(_engine.Tokenizer, sessionInputs);
-
-        if (isAppending)
-        {
-            if (sessionInputs.Count > 0) PrefillAppendedTurn(sessionInputs, cancellation, RemoveTurnFromHistory);
-            callback(EndOfTurn.CreateEndOfTurnMessage(FinishReason.Appended, executorStats: null));
-            return;
-        }
-
-        int? maxOutputTokens = args.MaxOutputTokens;
-        var thinking = ResolveThinkingConfig(args);
-        var decodeConfig = CreateDecodeConfig(args, maxOutputTokens, thinking, openChannelName);
-
-        void CompleteMessage(JsonObject complete)
-        {
-            _history.Add(complete);
-            if (!_config.ResolvedFilterChannelContentFromKvCache || !complete.ContainsKey(ChannelUtil.ChannelsKey))
+            try
             {
-                _checkpointMessageIndex = null;
-                _checkpointAfterUserPrefill = false;
-                return;
+                WaitForSession();
             }
-            var refill = RewindAndGetInputDataVector(args);
-            if (refill.Count > 0) Refill(refill);
-        }
-
-        var internalCallback = new InternalCallback(_processor, processorArgs, Channels, callback, RemoveTurnFromHistory, CompleteMessage,
-            openChannelName, _config.ReturnErrorOnMaxTokensReached, _config.StreamToolCalls, _config.StreamToolCallsChannelName);
-
-        if (cancellation.IsCancellationRequested)
-        {
-            // The execution manager does not start a cancelled task (TaskState kCancelled): the turn is removed.
-            RemoveTurnFromHistory();
-            throw new LiteRtLmException(StatusCode.Cancelled, "Task cancelled");
-        }
-        if (sessionInputs.Count > 0)
-        {
-            PrefillTurn(sessionInputs, cancellation, RemoveTurnFromHistory, internalCallback);
-            if (_config.ResolvedFilterChannelContentFromKvCache && Channels.Count > 0 && openChannelName is null)
+            catch (LiteRtLmException)
             {
-                SaveCheckpoint();
-                _checkpointMessageIndex = _history.Count;
-                _checkpointAfterUserPrefill = true;
+                waitFailed = true;
+                CancelProcess();
+                throw;
             }
         }
-        OnDecodeConfigForTesting?.Invoke(decodeConfig);
-        Responses final;
+
         try
         {
-            final = _session.RunDecode(decodeConfig, internalCallback.OnResponses, cancellation);
+            if (_config.ResolvedFilterChannelContentFromKvCache && Channels.Count > 0 && !isAppending && openChannelName is not null)
+            {
+                SaveCheckpoint();
+                _checkpointMessageIndex = _history.Count - 1;
+                _checkpointAfterUserPrefill = false;
+            }
+
+            var messagesForConversion = BuildMessagesForConversion(_preface, [message], wasHistoryEmpty && !_config.PrefillPrefaceOnInit);
+            var processorArgs = args.Args ?? new DataProcessorArguments();
+            var sessionInputs = _processor.ToInputDataVector(singleTurnText, messagesForConversion, processorArgs);
+
+            // An empty message that closes an appended turn only prefills the closing prompt template tokens. Prefill them as
+            // token ids so that a benchmark with num_prefill_tokens > 0 does not pad them to that many tokens and record them
+            // as an extra full-size prefill turn.
+            if (prevIsAppending && !args.HasPendingMessage && _engine.Settings.BenchmarkParams is { NumPrefillTokens: > 0 } && HasEmptyContent(message))
+                ConvertRawTextInputsToTokenIds(_engine.Tokenizer, sessionInputs);
+
+            if (isAppending)
+            {
+                if (sessionInputs.Count > 0) PrefillAppendedTurn(sessionInputs, cancellation, RemoveTurnFromHistory, WaitForTurnTasks);
+                callback(EndOfTurn.CreateEndOfTurnMessage(FinishReason.Appended, executorStats: null));
+                return;
+            }
+
+            int? maxOutputTokens = args.MaxOutputTokens;
+            var thinking = ResolveThinkingConfig(args);
+            var decodeConfig = CreateDecodeConfig(args, maxOutputTokens, thinking, openChannelName);
+
+            void CompleteMessage(JsonObject complete)
+            {
+                _history.Add(complete);
+                messageCompleted = true;
+                if (!_config.ResolvedFilterChannelContentFromKvCache || !complete.ContainsKey(ChannelUtil.ChannelsKey))
+                {
+                    _checkpointMessageIndex = null;
+                    _checkpointAfterUserPrefill = false;
+                    return;
+                }
+                var refill = RewindAndGetInputDataVector(args);
+                if (refill.Count > 0) Refill(refill, WaitForTurnTasks);
+            }
+
+            var internalCallback = new InternalCallback(_processor, processorArgs, Channels, callback, RemoveTurnFromHistory, CompleteMessage,
+                openChannelName, _config.ReturnErrorOnMaxTokensReached, _config.StreamToolCalls, _config.StreamToolCallsChannelName);
+
+            if (cancellation.IsCancellationRequested)
+            {
+                // The execution manager does not start a cancelled task (TaskState kCancelled): the turn is removed.
+                RemoveTurnFromHistory();
+                throw new LiteRtLmException(StatusCode.Cancelled, "Task cancelled");
+            }
+            if (sessionInputs.Count > 0)
+            {
+                PrefillTurn(sessionInputs, cancellation, RemoveTurnFromHistory, internalCallback, WaitForTurnTasks);
+                if (_config.ResolvedFilterChannelContentFromKvCache && Channels.Count > 0 && openChannelName is null)
+                {
+                    SaveCheckpoint();
+                    _checkpointMessageIndex = _history.Count;
+                    _checkpointAfterUserPrefill = true;
+                }
+            }
+            OnDecodeConfigForTesting?.Invoke(decodeConfig);
+            Responses final;
+            try
+            {
+                final = _session.RunDecode(decodeConfig, internalCallback.OnResponses, cancellation, WaitForTurnTasks);
+            }
+            catch (LiteRtLmException e) when (e.Code == StatusCode.Cancelled)
+            {
+                // The internal callback's cancel callback: a cancelled turn is not part of the conversation.
+                RemoveTurnFromHistory();
+                throw;
+            }
+            // The terminal response, with the executor stats of the decode (the turn's).
+            internalCallback.OnResponses(new Responses(final.TaskState) { ExecutorStats = final.ExecutorStats });
         }
-        catch (LiteRtLmException e) when (e.Code == StatusCode.Cancelled)
+        catch (LiteRtLmException) when (waitFailed && !messageCompleted)
         {
-            // The internal callback's cancel callback: a cancelled turn is not part of the conversation.
             RemoveTurnFromHistory();
             throw;
         }
-        // The terminal response, with the executor stats of the decode (the turn's).
-        internalCallback.OnResponses(new Responses(final.TaskState) { ExecutorStats = final.ExecutorStats });
     }
 
     /// <summary>Port of <c>HasEmptyContent</c>: whether the message has no content, or only empty texts.</summary>
@@ -796,12 +1047,13 @@ public sealed class Conversation
     /// turn; another error fails the turn and leaves the message in the history (a cancellation removes it, through the
     /// internal callback's cancel callback); an end state other than kDone goes to the internal callback (kDependentTaskFailed
     /// removes the turn first).</summary>
-    private void PrefillTurn(List<InputData> inputs, CancellationToken cancellation, Action removeTurnFromHistory, InternalCallback internalCallback)
+    private void PrefillTurn(List<InputData> inputs, CancellationToken cancellation, Action removeTurnFromHistory, InternalCallback internalCallback,
+        Action wait)
     {
         StatusOr<Responses> responses;
         try
         {
-            responses = _session.RunPrefillAndGetFinalStatus(inputs, cancellation);
+            responses = _session.RunPrefillAndGetFinalStatus(inputs, cancellation, wait);
         }
         catch (LiteRtLmException e) when (IsEmptyInputError(e))
         {
@@ -830,12 +1082,12 @@ public sealed class Conversation
 
     /// <summary>The prefill of an appended message, as upstream's RunPrefillAsync callback for appended messages
     /// handles it.</summary>
-    private void PrefillAppendedTurn(List<InputData> inputs, CancellationToken cancellation, Action removeTurnFromHistory)
+    private void PrefillAppendedTurn(List<InputData> inputs, CancellationToken cancellation, Action removeTurnFromHistory, Action wait)
     {
         StatusOr<Responses> responses;
         try
         {
-            responses = _session.RunPrefillAndGetFinalStatus(inputs, cancellation);
+            responses = _session.RunPrefillAndGetFinalStatus(inputs, cancellation, wait);
         }
         catch (LiteRtLmException e) when (IsEmptyInputError(e))
         {
@@ -887,12 +1139,12 @@ public sealed class Conversation
     /// RunPrefillAsync). It is not part of the message's task group. An error that prevents it from being queued fails
     /// the turn (no end-of-turn message); a refill that fails is logged, and fails the turn only with
     /// <see cref="ConversationConfig.WaitForChannelContentRefill"/>.</summary>
-    private void Refill(List<InputData> inputs)
+    private void Refill(List<InputData> inputs, Action wait)
     {
         StatusOr<Responses> responses;
         try
         {
-            responses = _session.RunPrefillAndGetFinalStatus(inputs, CancellationToken.None);
+            responses = _session.RunPrefillAndGetFinalStatus(inputs, CancellationToken.None, wait);
         }
         catch (LiteRtLmException e) when (IsEmptyInputError(e))
         {

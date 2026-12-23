@@ -59,7 +59,7 @@ public sealed class MultiSessionGoldenTests
             if (turn["close"] is JsonValue closed)
             {
                 int i = (int)closed!;
-                convs[i].Session.Close();
+                convs[i].Dispose();
                 convs.Remove(i);
                 continue;
             }

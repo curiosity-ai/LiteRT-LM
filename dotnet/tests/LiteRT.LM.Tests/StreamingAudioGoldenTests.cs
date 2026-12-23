@@ -69,7 +69,7 @@ public sealed class StreamingAudioGoldenTests
             string at = $"{name} step {stepIndex++}";
             if (step["close"] is JsonValue close)
             {
-                conversations[(string)close!].Session.Close();
+                conversations[(string)close!].Dispose();
                 conversations.Remove((string)close!);
                 continue;
             }

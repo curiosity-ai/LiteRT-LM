@@ -44,7 +44,7 @@ settings.BenchmarkParams = new Litert.Lm.Proto.BenchmarkParams();
 try
 {
     using var engine = Engine.Create(settings);
-    var conversation = Conversation.Create(engine);
+    using var conversation = Conversation.Create(engine);
     Console.WriteLine($"input_prompt: {prompt}");
     var optional = new OptionalArgs();
     int maxOutput = IntFlag("max_output_tokens", 0);

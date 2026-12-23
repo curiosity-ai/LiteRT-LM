@@ -12,8 +12,13 @@
 // - The cases with an external sampler (*WithExternalSampler, SetUseExternalSampler): the port's tasks have none.
 // - PrefillPreprocessedContentsExecutionManagerUnavailable: the port's sessions hold their engine, so its execution
 //   manager can't expire (a weak_ptr in upstream).
-// - The cases that need a fake ExecutionManager or Engine (the *TimeoutCancelsAndAvoidsStackUseAfterFree cases, the
-//   destructor waits, GetEnvironment*, ClonedSessionPreservesEngine).
+// - The cases that need a fake Engine (GetEnvironment*, ClonedSessionPreservesEngine).
+// - DestroyWhenExecutionManagerExpiredDoesNotCrash: the port's sessions hold their engine (see above).
+//
+// The cases on upstream's TimeoutExecutionManager (the *TimeoutCancelsAndAvoidsStackUseAfterFree and Destroy* cases) run
+// on the engine's ExecutionManager.TimeoutForTesting seam, which gives its waits a set status, holds the queued tasks and
+// records the waits, cancellations and releases; ~SessionAdvanced is Session.Dispose. Their "late callback" is the held
+// task, run once the seam is removed.
 // - The benchmark cases, which BenchmarkInfoTests ports.
 using LiteRT;
 using LiteRT.LM.Components.ConstrainedDecoding;
@@ -1501,5 +1506,158 @@ public class SessionAdvancedTests
         Assert.Equal(10, session.CurrentStep);
         session.RunPrefill(Inputs("Hello World!"));
         Assert.Equal("s it going?", Assert.Single(session.RunDecode().Texts));
+    }
+
+    // ---- The TimeoutExecutionManager cases ----
+
+    /// <summary>A session on an engine whose execution manager has the timeout seam (upstream's TimeoutExecutionManager,
+    /// whose waits fail with "Session stalled" until the case says otherwise).</summary>
+    private (Engine.Engine Engine, Session Session, ExecutionManager.TimeoutForTesting Em) CreateTimeoutSession()
+    {
+        var engine = Engine.Engine.CreateForTesting(_tokenizer, CreateFakeLlmExecutor([], []));
+        var em = new ExecutionManager.TimeoutForTesting { WaitStatus = new LiteRtLmException(StatusCode.DeadlineExceeded, "Session stalled") };
+        engine.ExecutionManager.Timeout = em;
+        return (engine, engine.CreateSessionAdvanced(SessionConfig.CreateDefault()), em);
+    }
+
+    /// <summary>The "late callback": the held tasks run (as cancelled tasks) once the seam is removed.</summary>
+    private static void RunHeldTasks(Engine.Engine engine)
+    {
+        engine.ExecutionManager.Timeout = null;
+        engine.WaitUntilDone(Timeout);
+    }
+
+    [Fact]
+    public void RunPrefillTimeoutCancelsAndAvoidsStackUseAfterFree()
+    {
+        var (engine, session, em) = CreateTimeoutSession();
+        ThrowsStatus(StatusCode.DeadlineExceeded, () => session.RunPrefill(Inputs("Hello")));
+        Assert.Equal([session.SessionId], em.CancelledSessions);
+        // The late callback after RunPrefill has returned.
+        RunHeldTasks(engine);
+        // ~SessionAdvanced: the wait timed out, so the session is cancelled and released without waiting again.
+        em.WaitStatus = null;
+        em.WaitedSessions.Clear();
+        em.Events.Clear();
+        engine.ExecutionManager.Timeout = em;
+        session.Dispose();
+        Assert.Empty(em.WaitedSessions);
+        Assert.Equal(["cancel", "release"], em.Events);
+    }
+
+    [Fact]
+    public void RunDecodeTimeoutCancelsAndAvoidsStackUseAfterFree()
+    {
+        var (engine, session, em) = CreateTimeoutSession();
+        // Transition the session to Prefilled before invoking RunDecode.
+        em.WaitStatus = null;
+        session.RunPrefill(Inputs("Hello"));
+        em.WaitStatus = new LiteRtLmException(StatusCode.DeadlineExceeded, "Session stalled");
+        ThrowsStatus(StatusCode.DeadlineExceeded, () => session.RunDecode());
+        Assert.Equal([session.SessionId], em.CancelledSessions);
+        // The streaming and terminal callbacks after RunDecode has returned (the held tasks were cancelled).
+        RunHeldTasks(engine);
+        Assert.False(session.IsClosed);
+    }
+
+    [Fact]
+    public void RunTextScoringTimeoutCancelsAndAvoidsStackUseAfterFree()
+    {
+        var (engine, session, em) = CreateTimeoutSession();
+        ThrowsStatus(StatusCode.DeadlineExceeded, () => session.RunTextScoring(["world"], storeTokenLengths: false));
+        Assert.Equal([session.SessionId], em.CancelledSessions);
+        RunHeldTasks(engine);
+    }
+
+    [Fact]
+    public void CloneTimeoutCancelsAndAvoidsStackUseAfterFree()
+    {
+        var (engine, session, em) = CreateTimeoutSession();
+        ThrowsStatus(StatusCode.DeadlineExceeded, () => session.Clone());
+        // The cloned session was cancelled on timeout and closed (~SessionAdvanced) without waiting a second
+        // Engine.DefaultTimeout.
+        int clonedSessionId = session.SessionId + 1;
+        Assert.Equal([clonedSessionId], em.WaitedSessions);
+        Assert.Contains(clonedSessionId, em.CancelledSessions);
+        Assert.Equal([clonedSessionId], em.ReleasedSessions);
+        RunHeldTasks(engine);
+    }
+
+    [Fact]
+    public void DestroyWithActiveTasksWaitsAndCancelsOnWaitTimeout()
+    {
+        var (engine, session, em) = CreateTimeoutSession();
+        em.HasActiveTasks = true;
+        // Case 1: the wait succeeds -> released without cancelling.
+        em.WaitStatus = null;
+        session.Dispose();
+        Assert.Empty(em.CancelledSessions);
+        Assert.Equal([session.SessionId], em.ReleasedSessions);
+
+        // Case 2: the wait times out -> cancelled before releasing.
+        em.Events.Clear();
+        em.CancelledSessions.Clear();
+        em.ReleasedSessions.Clear();
+        em.WaitStatus = new LiteRtLmException(StatusCode.DeadlineExceeded, "Session stalled");
+        var session2 = engine.CreateSessionAdvanced(SessionConfig.CreateDefault());
+        session2.Dispose();
+        Assert.Equal(["cancel", "release"], em.Events);
+        Assert.Equal([session2.SessionId], em.CancelledSessions);
+        Assert.Equal([session2.SessionId], em.ReleasedSessions);
+    }
+
+    [Fact]
+    public void DestroyAfterWaitTimeoutCancelsAndReleasesWithoutWaitingAgain()
+    {
+        var (engine, session, em) = CreateTimeoutSession();
+        // Case 1: WaitUntilDone times out -> Dispose cancels and releases without waiting a second
+        // Engine.DefaultTimeout.
+        ThrowsStatus(StatusCode.DeadlineExceeded, session.WaitUntilDone);
+        session.Dispose();
+        Assert.Equal([session.SessionId], em.WaitedSessions);
+        Assert.Equal(["cancel", "release"], em.Events);
+
+        // Case 2: a later successful WaitUntilDone clears the timeout state, so Dispose waits normally.
+        em.WaitedSessions.Clear();
+        em.Events.Clear();
+        var session2 = engine.CreateSessionAdvanced(SessionConfig.CreateDefault());
+        ThrowsStatus(StatusCode.DeadlineExceeded, session2.WaitUntilDone);
+        em.WaitStatus = null;
+        session2.WaitUntilDone();
+        session2.Dispose();
+        Assert.Equal([session2.SessionId, session2.SessionId, session2.SessionId], em.WaitedSessions);
+        Assert.Equal(["release"], em.Events);
+    }
+
+    [Fact]
+    public void DestroyAfterTaskControllerDefaultTimeoutSkipsSecondWait()
+    {
+        // Case 1: a short poll timeout (< Engine.DefaultTimeout) does not suppress the wait of Dispose.
+        {
+            var (_, session, em) = CreateTimeoutSession();
+            var controller = session.RunPrefillAsync(Inputs("Hello"), _ => { });
+            em.WaitStatus = new LiteRtLmException(StatusCode.DeadlineExceeded, "Short poll");
+            ThrowsStatus(StatusCode.DeadlineExceeded, () => controller.WaitUntilDone(TimeSpan.FromSeconds(1)));
+            em.WaitStatus = null;
+            session.Dispose();
+            Assert.Equal([session.SessionId], em.WaitedSessions);
+            Assert.Equal(["release"], em.Events);
+        }
+
+        // Case 2: a full Engine.DefaultTimeout through the task controller marks the session timed out, so Dispose
+        // cancels and releases without waiting again.
+        {
+            var (_, session, em) = CreateTimeoutSession();
+            var controller = session.RunPrefillAsync(Inputs("Hello"), _ => { });
+            em.WaitStatus = new LiteRtLmException(StatusCode.DeadlineExceeded, "Prefill stalled");
+            ThrowsStatus(StatusCode.DeadlineExceeded, () => controller.WaitUntilDone(Engine.Engine.DefaultTimeout));
+            // Completing another task controller wait must not clear the session-wide timeout flag (only
+            // Session.WaitUntilDone confirms the whole session is idle).
+            em.WaitStatus = null;
+            controller.WaitUntilDone(TimeSpan.FromSeconds(1));
+            session.Dispose();
+            Assert.Empty(em.WaitedSessions);
+            Assert.Equal(["cancel", "release"], em.Events);
+        }
     }
 }

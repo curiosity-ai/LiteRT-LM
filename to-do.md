@@ -227,8 +227,11 @@ add discovered work. See `CLAUDE.md` for conventions.
       candidate 0); Tasks::Score scores several multi-token targets as output candidates (was Unimplemented);
       SessionAdvanced applies the session config's suppress tokens when the decode config sets none, keeps its state
       after a prefill that doesn't fit (ForgetPrefillIfInputDoesNotFit), lends its random state to prefills, and has
-      `RewindToStep`. Not ported: the external sampler cases, the fake execution manager / engine cases (timeouts,
-      GetEnvironment), PrefillPreprocessedContentsExecutionManagerUnavailable (the port's sessions hold their engine)
+      `RewindToStep`. The TimeoutExecutionManager cases (the four *TimeoutCancelsAndAvoidsStackUseAfterFree, the three
+      Destroy* waits) run on `ExecutionManager.TimeoutForTesting` (waits with a set status, held tasks, recorded waits /
+      cancels / releases). Not ported: the external sampler cases, the fake engine cases (GetEnvironment,
+      ClonedSessionPreservesEngine), PrefillPreprocessedContentsExecutionManagerUnavailable and
+      DestroyWhenExecutionManagerExpiredDoesNotCrash (the port's sessions hold their engine)
 - [x] Async session API (`Engine/ExecutionManager.cs`, port of ThreadedExecutionManager's task graph: task states,
       dependencies, following tasks, cancellation flags, Created / Queued / Processing / streamed / end-state callbacks,
       DependentTaskFailed / DependentTaskCancelled / MaxNumTokensReached propagation, WaitUntilDone / WaitUntilSessionDone
@@ -332,11 +335,21 @@ add discovered work. See `CLAUDE.md` for conventions.
       kept), the cancelled prefill is dropped from the session's task dependencies like a token-cancelled decode
       (`Session.RunPrefillAndGetFinalStatus`); a failed KV-cache refill after channel filtering is only logged unless
       `WaitForChannelContentRefill` (it failed the turn), like upstream's detached refill. Not ported: array messages
-      (the port's messages are JsonObjects), the image cases (no vision executor on the fake engine), the cases that
-      need a session whose WaitUntilDone fails / times out or `~Conversation`, CancelGroupWithRunTextScoringAsync (the
+      (the port's messages are JsonObjects), the image cases (no vision executor on the fake engine), CancelGroupWithRunTextScoringAsync (the
       scoring is done when RunTextScoringAsync returns, as upstream's clone destructor waits), refills whose
       RunPrefillAsync itself fails, the Gemma3Async / Gemma4Async duplicates of the sync append cases, GPU Artisan
-- [ ] Conversation: `~Conversation` / a Close (upstream's destructor waits for, or cancels, the session's tasks)
+- [x] Conversation lifetime: `Conversation : IDisposable` (`Dispose` / `Close` = `~Conversation`): waits for the turns in
+      flight and the session (`CancelProcess` if that fails), or, after a wait that timed out (`wait_timed_out_`, also set
+      by a timed-out preface prefill in `Create`), cancels without waiting again; then closes the session. A Dispose
+      inside a turn (its callback) runs when that turn returns; later turns fail with FailedPrecondition. `Session :
+      IDisposable` (`Dispose` = `Close` = `~SessionAdvanced`, now with the active-tasks warning). Fixed: `Create` /
+      `Clone` close the session when they fail (it leaked; `Session.Clone` also closes a clone whose wait or clone task
+      failed), `Conversation.CancelProcess` also cancels the session's tasks (session_->CancelProcess(), e.g. a refill),
+      a failed wait of a turn cancels and removes the turn (SendMessage's WaitUntilDone), `Conversation.WaitUntilDone`
+      waits for queued turns, and the session's synchronous calls cancel on any failed wait (not only DeadlineExceeded).
+      Ported: conversation_test.cc's WaitUntilDonePropagatesSessionError, SendMessageTimeout…, DestroyWhileDecodeInFlight…,
+      DestroyCancelsWhenWaitUntilDoneFails, DestroyAfterWaitTimeout…, CreatePrefacePrefillTimeout… and the
+      ConversationAsyncLifecycleTest Close* cases; session_advanced_test.cc's timeout / destructor cases (see above)
 - [x] Benchmark (`tools/benchmark/benchmark.cs`, measured like upstream's `litert_lm.Benchmark`): on fake_gemma4
   with 4 threads (upstream's CPU default), runs interleaved with upstream's engine on this shared 4-core machine give
   prefill 14-18k vs 15-19k tok/s (96 tokens) and decode 606-696 vs 616-651 tok/s: on par within the noise. Decode

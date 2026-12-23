@@ -71,6 +71,27 @@ internal sealed class ExecutionManager(Engine engine)
     /// <summary>The first exception a callback threw that no wait rethrew yet.</summary>
     private Exception? _unobservedCallbackError;
 
+    /// <summary>Test seam, a port of session_advanced_test's <c>TimeoutExecutionManager</c>: while set, the waits
+    /// (WaitUntilDone, WaitUntilSessionDone, WaitUntilAllDone) return <see cref="TimeoutForTesting.WaitStatus"/> at once
+    /// without running any task, queued tasks are held (not run), HasActiveTasks returns
+    /// <see cref="TimeoutForTesting.HasActiveTasks"/>, and the waited, cancelled and released sessions are recorded. The
+    /// cancellations and releases still take effect.</summary>
+    internal sealed class TimeoutForTesting
+    {
+        /// <summary>The status of every wait: null for OK, else the exception it throws.</summary>
+        public LiteRtLmException? WaitStatus { get; set; }
+        public bool HasActiveTasks { get; set; }
+        /// <summary>The session ids of the WaitUntilSessionDone calls.</summary>
+        public List<int> WaitedSessions { get; } = [];
+        public List<int> CancelledSessions { get; } = [];
+        public List<int> ReleasedSessions { get; } = [];
+        /// <summary>"cancel" (CancelAllTasksInSession) and "release" (ReleaseSession), in order.</summary>
+        public List<string> Events { get; } = [];
+    }
+
+    /// <summary>See <see cref="TimeoutForTesting"/>.</summary>
+    internal TimeoutForTesting? Timeout { get; set; }
+
     /// <summary>Port of <c>GetNewTaskId</c>.</summary>
     public int GetNewTaskId() => Interlocked.Increment(ref _nextTaskId) - 1;
 
@@ -363,7 +384,7 @@ internal sealed class ExecutionManager(Engine engine)
     private void Schedule(Action task)
     {
         _executionQueue.Enqueue(task);
-        if (!_pumping && !_pumpScheduled)
+        if (!_pumping && !_pumpScheduled && Timeout is null)
         {
             _pumpScheduled = true;
             ThreadPool.UnsafeQueueUserWorkItem(static m => m.PoolPump(), this, preferLocal: false);
@@ -420,7 +441,7 @@ internal sealed class ExecutionManager(Engine engine)
     private void ReleasePump()
     {
         _pumping = false;
-        if (_executionQueue.Count > 0 && !_pumpScheduled)
+        if (_executionQueue.Count > 0 && !_pumpScheduled && Timeout is null)
         {
             _pumpScheduled = true;
             ThreadPool.UnsafeQueueUserWorkItem(static m => m.PoolPump(), this, preferLocal: false);
@@ -534,6 +555,11 @@ internal sealed class ExecutionManager(Engine engine)
     /// callback return) within <paramref name="timeout"/>.</summary>
     public void WaitUntilDone(int taskId, TimeSpan timeout)
     {
+        if (Timeout is { } seam)
+        {
+            if (seam.WaitStatus is { } status) throw status;
+            return;
+        }
         var context = t_activeCallbackContext;
         bool isReentrantTaskCallback = context?.Runner == this && context.TaskIds.Contains(taskId);
         bool TaskDone() => _taskLookup.TryGetValue(taskId, out var info) && TaskStates.IsTaskEndState(info.TaskState) &&
@@ -554,6 +580,12 @@ internal sealed class ExecutionManager(Engine engine)
     /// DeadlineExceeded only if no task made progress for <paramref name="stallTimeout"/>.</summary>
     public void WaitUntilSessionDone(Session session, TimeSpan stallTimeout)
     {
+        if (Timeout is { } seam)
+        {
+            seam.WaitedSessions.Add(session.SessionId);
+            if (seam.WaitStatus is { } status) throw status;
+            return;
+        }
         var context = t_activeCallbackContext;
         bool isReentrantSessionCallback = context?.Runner == this && context.Sessions.Exists(s => ReferenceEquals(s, session));
         bool SessionDone() => !session.IsReleased && session.ActiveTasks.Count == 0 &&
@@ -574,6 +606,11 @@ internal sealed class ExecutionManager(Engine engine)
     /// <summary>Port of <c>WaitUntilAllDone</c>: waits until no task is queued or running and no callback pending.</summary>
     public void WaitUntilAllDone(TimeSpan timeout)
     {
+        if (Timeout is { } seam)
+        {
+            if (seam.WaitStatus is { } status) throw status;
+            return;
+        }
         var context = t_activeCallbackContext;
         bool AllDone() => _executionQueue.Count == 0 && (!_pumping || t_pumpOf == this) &&
                           _activeCallbackTaskIds.Count <= (context?.Runner == this ? context.TaskIds.Count : 0);
@@ -595,6 +632,11 @@ internal sealed class ExecutionManager(Engine engine)
     /// <summary>Port of <c>CancelAllTasksInSession</c>: sets the cancellation flags of the session's active tasks.</summary>
     public void CancelAllTasksInSession(Session session)
     {
+        if (Timeout is { } seam)
+        {
+            seam.Events.Add("cancel");
+            seam.CancelledSessions.Add(session.SessionId);
+        }
         List<CancellationTokenSource> flags = [];
         lock (_lock)
         {
@@ -619,6 +661,7 @@ internal sealed class ExecutionManager(Engine engine)
     /// <summary>Port of <c>HasActiveTasks</c>.</summary>
     public bool HasActiveTasks(Session session)
     {
+        if (Timeout is { } seam) return seam.HasActiveTasks;
         var context = t_activeCallbackContext;
         int currentCallbackCount = context?.Runner == this ? context.Sessions.Count(s => ReferenceEquals(s, session)) : 0;
         lock (_lock)
@@ -632,6 +675,11 @@ internal sealed class ExecutionManager(Engine engine)
     /// <summary>The bookkeeping of <c>ReleaseSession</c>: marks the session released and drops its tasks.</summary>
     public void ReleaseSession(Session session)
     {
+        if (Timeout is { } seam)
+        {
+            seam.Events.Add("release");
+            seam.ReleasedSessions.Add(session.SessionId);
+        }
         lock (_lock)
         {
             if (session.IsReleased) throw LiteRtLmException.InvalidArgument($"{SessionName(session)} not found in session list.");

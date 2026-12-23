@@ -615,8 +615,8 @@ public class TaskController
 /// callbacks that see every state of a task (Created, Queued, Processing, the streamed responses, the end state or the
 /// error); the port keeps that callback API (<see cref="StatusOr{T}"/>) rather than Tasks, whose single completion
 /// cannot carry those calls. The synchronous methods are the asynchronous ones followed by <see cref="WaitUntilDone()"/>,
-/// like upstream.</remarks>
-public class Session
+/// like upstream. Upstream's destructor (~SessionAdvanced) is <see cref="Close"/> (or <see cref="Dispose"/>).</remarks>
+public class Session : IDisposable
 {
     /// <summary>Port of <c>SessionAdvanced::SessionState</c>.</summary>
     private enum SessionState { Fresh, Prefilled, Decoded }
@@ -651,6 +651,8 @@ public class Session
     private HashSet<int> _lastTaskIds = [];
     /// <summary>Set when WaitUntilDone times out, so that Close cancels and releases at once.</summary>
     private volatile bool _waitTimedOut;
+    /// <summary>Set by the first <see cref="Close"/>.</summary>
+    private int _closeStarted;
 
     // ---- SessionInfo (the execution manager's state of the session) ----
 
@@ -810,8 +812,11 @@ public class Session
     /// <remarks>Port note: upstream's Conversation reads the prefill's end state in RunPrefillAsync's callback; the
     /// port's synchronous Conversation reads it from here. Like a decode cancelled through RunDecode's token, a prefill
     /// cancelled through <paramref name="cancellation"/> is then dropped from the session's task dependencies, so that
-    /// the session's next tasks run (upstream's CancelProcess leaves a session that is not meant to be reused).</remarks>
-    internal StatusOr<Responses> RunPrefillAndGetFinalStatus(IReadOnlyList<InputData> contents, CancellationToken cancellation)
+    /// the session's next tasks run (upstream's CancelProcess leaves a session that is not meant to be reused).
+    /// <paramref name="wait"/>, if given, replaces the wait (WaitUntilDone, then CancelProcess if it fails): the
+    /// conversation's turns wait like upstream's SendMessage.</remarks>
+    internal StatusOr<Responses> RunPrefillAndGetFinalStatus(IReadOnlyList<InputData> contents, CancellationToken cancellation,
+        Action? wait = null)
     {
         StatusOr<Responses> status = new Responses(TaskState.Unknown);
         HashSet<int> taskIdsBeforePrefill;
@@ -831,7 +836,7 @@ public class Session
         {
             // Waits on the session, whose timeout restarts on progress, rather than on the task, whose timeout is a total
             // deadline.
-            WaitOrCancel();
+            (wait ?? WaitOrCancel)();
         }
         if (cancellation.IsCancellationRequested && status.Ok && status.Value.TaskState == TaskState.Cancelled)
         {
@@ -852,14 +857,15 @@ public class Session
 
     public void RunPrefill(string text) => RunPrefill([new InputText(text)]);
 
-    /// <summary>Waits until the session is done; if that fails, cancels its tasks and rethrows.</summary>
+    /// <summary>Waits until the session is done; if that fails (e.g. on the stall timeout), cancels its tasks and
+    /// rethrows.</summary>
     private void WaitOrCancel()
     {
         try
         {
             WaitUntilDone();
         }
-        catch (LiteRtLmException e) when (e.Code == StatusCode.DeadlineExceeded)
+        catch (LiteRtLmException)
         {
             CancelProcess();
             throw;
@@ -924,7 +930,13 @@ public class Session
     /// whose <paramref name="onStep"/> throws ends before its next step with that exception; either is then, like a
     /// prefill that doesn't fit, dropped from the session's task dependencies, so that the session's next tasks run (a
     /// decode cancelled by <see cref="CancelProcess"/> returns its Cancelled state like upstream).</remarks>
-    public Responses RunDecode(DecodeConfig decodeConfig, Action<Responses>? onStep = null, CancellationToken cancellation = default)
+    public Responses RunDecode(DecodeConfig decodeConfig, Action<Responses>? onStep = null, CancellationToken cancellation = default) =>
+        RunDecode(decodeConfig, onStep, cancellation, wait: null);
+
+    /// <summary><see cref="RunDecode(DecodeConfig, Action{Responses}?, CancellationToken)"/> that waits for the session
+    /// with <paramref name="wait"/> (the conversation's wait, which cancels on its own) instead of WaitUntilDone and
+    /// CancelProcess.</summary>
+    internal Responses RunDecode(DecodeConfig decodeConfig, Action<Responses>? onStep, CancellationToken cancellation, Action? wait)
     {
         int numCandidates = Config.NumOutputCandidates;
         var collected = new Responses(TaskState.Created)
@@ -997,7 +1009,7 @@ public class Session
             RunDecodeAsyncLocked(DecodeSyncCallback, decodeConfig, decodeCancellation.Token);
             decodeTaskId = _lastTaskIds.Single();
         }
-        WaitOrCancel();
+        (wait ?? WaitOrCancel)();
         void ForgetDecode()
         {
             lock (_mutex)
@@ -1182,6 +1194,7 @@ public class Session
     /// <summary>Port of <c>SessionAdvanced::Clone</c>: <see cref="CloneAsync"/>, then waits until the clone is done.</summary>
     /// <remarks>Port note: the clone is serialized with the engine's other work (like a conversation turn), so that it
     /// doesn't fall between the prefill and decode of a turn running on another thread.</remarks>
+    /// <remarks>Port note: like upstream's unique_ptr, a clone that is not returned is closed (~SessionAdvanced).</remarks>
     public Session Clone() => _engine.RunSerialized(() =>
     {
         Exception? error = null;
@@ -1191,12 +1204,17 @@ public class Session
         {
             clone.WaitUntilDone();
         }
-        catch (LiteRtLmException e) when (e.Code == StatusCode.DeadlineExceeded)
+        catch (LiteRtLmException)
         {
             clone.CancelProcess();
+            clone.Close();
             throw;
         }
-        if (error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+        if (error is not null)
+        {
+            clone.Close();
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+        }
         return clone;
     });
 
@@ -1226,15 +1244,22 @@ public class Session
         return clone;
     }
 
-    /// <summary>Closes the session (~SessionAdvanced): waits for its tasks (cancels them if that times out, or if a wait
-    /// timed out before), then releases it; its context is dropped.</summary>
+    /// <summary>Closes the session (~SessionAdvanced): waits for its tasks (cancels them if that fails, e.g. on the
+    /// stall timeout), or, if a wait for the session already timed out, cancels them without waiting again; then releases
+    /// it; its context is dropped. Closing a closed session does nothing.</summary>
     public void Close()
     {
-        if (IsClosed) return;
+        if (Interlocked.Exchange(ref _closeStarted, 1) != 0) return;
         var executionManager = ExecutionManager;
-        if (_waitTimedOut) executionManager.CancelAllTasksInSession(this);
+        if (_waitTimedOut)
+        {
+            System.Diagnostics.Trace.TraceWarning($"Session {SessionId} already timed out waiting for in-flight tasks; cancelling and releasing without waiting again.");
+            executionManager.CancelAllTasksInSession(this);
+        }
         else
         {
+            if (executionManager.HasActiveTasks(this))
+                System.Diagnostics.Trace.TraceWarning($"Session {SessionId} destroyed before in-flight tasks finished; waiting for completion before releasing the session.");
             try
             {
                 executionManager.WaitUntilSessionDone(this, Engine.DefaultTimeout);
@@ -1253,6 +1278,13 @@ public class Session
         executionManager.ReleaseSession(this);
         lock (_engine.ExecutorLock) _engine.Release(this);
         IsClosed = true;
+    }
+
+    /// <summary><see cref="Close"/>.</summary>
+    public void Dispose()
+    {
+        Close();
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>Port of <c>GetCurrentStep</c>.</summary>
