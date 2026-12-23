@@ -2333,6 +2333,9 @@ public sealed class Parser
         return copy;
     }
 
+    /// <summary>test_trigger_lexer_error: panics ("synthetic error") while the shared lexer is borrowed.</summary>
+    public void TestTriggerLexerError() => WithShared<int>(_ => throw new InvalidOperationException("synthetic error"));
+
     public void InvalidateBiasCache() => _state.InvalidateBiasCache();
 
     internal int TokenIdx => _state.TokenIdx;

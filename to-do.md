@@ -528,8 +528,16 @@ Stage 2 — llguidance 1.9.1 itself (done):
   panics become `InvalidOperationException` and are reported as `panic: ...` where upstream catches them (no
   `<backtrace>`); lexer / grammar tables are shared between clones (Rust `Arc`); the lark lexer DFA is built once and
   cloned per grammar; `json_validation.rs` (feature-gated `jsonschema` crate) and `ffi_par.rs` (rayon) are not ported
-- [ ] Not ported 1:1: the crate's tests/test_json_*.rs, test_raw_parser.rs, test_stop.rs, test_bias_cache.rs
-      (rstest harnesses; JSON-schema behaviour is covered by the wheel goldens instead) and cancellation.rs tests
+- [x] The crate's tests/test_json_*.rs (arrays, enum_const, objects, primitives, schema_combinations, string_format,
+      x_guidance), test_raw_parser.rs, test_stop.rs and test_bias_cache.rs, case for case (`LlgCrate*Tests.cs`; rstest
+      cases / values as xUnit InlineData, 1435 test cases), over a port of their helpers (`LlgTestUtils.cs`:
+      llg_test_utils' acceptance helpers and the Phi-3.5-mini-instruct token env of toktrie_hf_tokenizers' ByteTokenizer,
+      n_vocab 35000). The tokenizer.json is checked in (`tests/golden/llguidance/phi35_tokenizer.json.gz`, MIT); the
+      env's token bytes and tokenizations match the 1.9.1 wheel's LLTokenizer (`phi35_tok_env.json`,
+      `tools/golden/make_llguidance_crate_test_data.py`). Port note: test_raw_parser's Llama-3.1 factory runs over the
+      Phi-3.5 env (no assertion depends on Llama's ids). Added for them: `Matcher.TestTriggerLexerError`
+      (test_trigger_lexer_error)
+- [ ] Not ported: cancellation.rs tests
 - [ ] Perf: per-node cost of the trie walk with the Earley recognizer (~18 ns/node in string lexemes) and
       derivative computation on cold lexer states are the remaining gaps to upstream
 
@@ -594,4 +602,7 @@ Stage 3 — integration (done):
       logits; the executor now masks float16 logits instead of failing). Port bug fixed: a negative vocabulary size made
       BitmapLogitMask.Apply throw (upstream disallows every logit). The masking graphs (force_graph_on_host) are not
       ported, so those cases run on the host path
-- [ ] Perf: avoid the per-token llg clone (a state pool or in-place commit when the old state is dropped)
+- [ ] Perf: avoid the per-token llg clone (a state pool or in-place commit when the old state is dropped). Measured
+      (PerTokenOverhead128kVocabulary, 128000-token JSON walk): the clone is ~6 us and 36 KB of ~117 us and 148 KB per
+      token, so it would need an API change (consuming ComputeNext) for ~5%; the rest of the allocation is the per-state
+      mask buffer and llguidance's mask

@@ -174,6 +174,13 @@ public sealed class Matcher
         return 0;
     });
 
+    /// <summary>test_trigger_lexer_error: puts the matcher into an error state with a synthetic panic.</summary>
+    public void TestTriggerLexerError() => WithInner(p =>
+    {
+        p.Parser.TestTriggerLexerError();
+        return 0;
+    });
+
     public void Reset() => WithInner(p =>
     {
         p.Reset();
