@@ -244,9 +244,9 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] Several sessions on one engine: `Engine.EnsureActive` ports the resource manager's context switching
       (`CloneContext` / `RestoreContext` with the KV state, processed tokens and runtime config); a closed session's
       context is dropped. Interleaved conversations match the engine (`tools/golden/make_multi_session_golden.py`)
-- [x] Async API: `Conversation.SendMessageAsync` / `SendMessageStreamAsync` (IAsyncEnumerable) / `CancelProcess`, with
-      the engine's work serialized like upstream's execution manager; cancelling fails the turn with Cancelled
-      ("Process cancelled." while decoding, "Task cancelled" before it starts) and removes it from the history
+- [x] Async API: `Conversation.SendMessageAsync` (upstream's callback form, plus a Task form) / `SendMessageStreamAsync`
+      (IAsyncEnumerable) / `CancelProcess`, with the engine's work serialized by the execution manager; cancelling fails
+      the turn with Cancelled ("Task cancelled") and removes it from the history
 - [x] `Session.Clone` / `Conversation.Clone` (AddCloneSessionTask: context, config, session and random state; the
       clone's turns match the engine's) and task groups (`OptionalArgs.TaskGroupId`, `Conversation.CancelGroup`).
       Sampled multi-session turns that differ from the engine are checked to be single-conversation near-ties (the
@@ -307,8 +307,29 @@ add discovered work. See `CLAUDE.md` for conventions.
       kDependentTaskCancelled to Cancelled and kDependentTaskFailed to `DependentTaskFailedError` (it threw
       FailedPrecondition). Tests: conversation_test's two `*DependentTaskFailedRemovesTurnFromHistory` cases on a
       session whose earlier prefill failed
-- [ ] Conversation on the async session API (upstream's conversation.cc is callback based; the port's runs turns
-      synchronously)
+- [x] Conversation on the async session API: SendMessageAsync is upstream's callback chain (RunPrefillAsync, whose
+      callback saves the channel checkpoint and queues RunDecodeAsync with the internal callback, whose complete message
+      callback commits the reply and queues the detached KV-cache refill; the end-of-turn message is held for the refill
+      only with `WaitForChannelContentRefill`), task controllers per task group (`AddTaskController`, `CancelGroup`
+      cancels them, the refill is in no group), `SendMessage` = SendMessageAsync + WaitUntilDone (CancelProcess when it
+      fails), the history guarded by a lock and updated in the callbacks (the message at once, the reply when complete,
+      a cancelled / unprefilled turn removed by its callbacks), `RunTextScoringAsync` adds its controller to the group,
+      `Dispose` = ~Conversation (the session's wait, which runs the remaining tasks even from a callback; no deferral).
+      The internal callback takes upstream's `StatusOr` responses and reports errors to the user callback (`failed`
+      flag; later responses still processed). The Task / IAsyncEnumerable forms and their CancellationToken stay port
+      additions: a token-cancelled turn is dropped from the session's task dependencies (`Session.RunPrefillAsync` /
+      `RunDecodeAsync` with a token), so the conversation can be used again, while after CancelProcess / CancelGroup the
+      next turn depends on the cancelled tasks like upstream. `Session.Clone` no longer takes the engine's gate.
+      Port deviation: a wait for a session that is released while it waits ends (a conversation disposed in a callback of
+      its synchronous SendMessage / SendMessageStream; upstream waits until the stall timeout). Ported:
+      internal_callback_util_test's OnError; conversation_test's Gemma3Async / Gemma4Async (`AppendMessageGemma*Async`),
+      CancelGroupWithRunTextScoringAsync, SendMessageAsyncWithChannelContentFilteringRefillError and the synchronous
+      RunPrefillAsync failure of WaitForChannelContentRefillPropagatesRefillErrors (a tokenizer that fails the refill),
+      the detached refill of WaitForChannelContentRefillDefersEndOfTurnUntilRefillDone, the ConversationAsyncLifecycleTest
+      cases with upstream's callbacks. Changed to upstream's behaviour: the next turn after CancelGroup fails with
+      Cancelled (`CancelGroupWithSendMessageAsync`, `ConversationAsyncTests.CancelGroupCancelsOnlyThatGroup`), a
+      cancelled decode fails with "Task cancelled" (was the sync RunDecode's "Process cancelled."), a timed-out
+      SendMessage's turn leaves the history when its late callback runs
 - [x] Executor stats in the end-of-turn message: `ExecutorStats` brought up to upstream (`MetricValue` int64 / double
       variant, substats, optional `GetLatency` / `GetMetric`, `GetMetricAsInt64` / `GetMetricAsDouble`, empty module
       name by default, deep `Snapshot`, substats in `Subtract` matched by module name, `ToString` = `operator<<`,
@@ -322,8 +343,7 @@ add discovered work. See `CLAUDE.md` for conventions.
       `SpeculativeGoldenTests` now compares the end-of-turn message's stats, like the golden. Not ported: the C API's
       `litert_lm_stream_chunk_get_executor_stats_json` (no C API in the port); vision / audio / embedding executors'
       `latency_stats_` (the port's executors record none yet)
-- [x] Ported `internal_callback_util_test.cc` (`InternalCallbackTests`, all cases but OnError: the port's sessions throw
-      their errors to the conversation, which removes a cancelled turn itself). Fixed on the way: nothing is sent after
+- [x] Ported `internal_callback_util_test.cc` (`InternalCallbackTests`, all cases). Fixed on the way: nothing is sent after
       the first error (upstream's `failed` flag: later responses were still streamed); a turn cut off with
       `return_error_on_max_tokens_reached` failed with a plain ResourceExhausted instead of `ContextLimitReachedError`
       (`ExecutorUtils.IsContextLimitReachedError` added)
@@ -387,16 +407,14 @@ add discovered work. See `CLAUDE.md` for conventions.
       session), `ConversationConfig.WaitForChannelContentRefill`. Fixed: the prefills of a turn follow upstream's
       RunPrefillAsync callbacks (`IsContextWindowFull`, `IgnoreEmptyInputError`, end states through the internal
       callback); `CancelProcess` / `CancelGroup` now cancel a running prefill (an appended message was prefilled and
-      kept), the cancelled prefill is dropped from the session's task dependencies like a token-cancelled decode
-      (`Session.RunPrefillAndGetFinalStatus`); a failed KV-cache refill after channel filtering is only logged unless
+      kept); a failed KV-cache refill after channel filtering is only logged unless
       `WaitForChannelContentRefill` (it failed the turn), like upstream's detached refill. Not ported: array messages
-      (the port's messages are JsonObjects), the image cases (no vision executor on the fake engine), CancelGroupWithRunTextScoringAsync (the
-      scoring is done when RunTextScoringAsync returns, as upstream's clone destructor waits), refills whose
-      RunPrefillAsync itself fails, the Gemma3Async / Gemma4Async duplicates of the sync append cases, GPU Artisan
+      (the port's messages are JsonObjects), the image cases (no vision executor on the fake engine), the mock-only refill
+      events (callbacks inside RunPrefillAsync, kFailed, an empty refill input), GPU Artisan
 - [x] Conversation lifetime: `Conversation : IDisposable` (`Dispose` / `Close` = `~Conversation`): waits for the turns in
       flight and the session (`CancelProcess` if that fails), or, after a wait that timed out (`wait_timed_out_`, also set
-      by a timed-out preface prefill in `Create`), cancels without waiting again; then closes the session. A Dispose
-      inside a turn (its callback) runs when that turn returns; later turns fail with FailedPrecondition. `Session :
+      by a timed-out preface prefill in `Create`), cancels without waiting again; then closes the session. Later
+      turns fail with FailedPrecondition. `Session :
       IDisposable` (`Dispose` = `Close` = `~SessionAdvanced`, now with the active-tasks warning). Fixed: `Create` /
       `Clone` close the session when they fail (it leaked; `Session.Clone` also closes a clone whose wait or clone task
       failed), `Conversation.CancelProcess` also cancels the session's tasks (session_->CancelProcess(), e.g. a refill),

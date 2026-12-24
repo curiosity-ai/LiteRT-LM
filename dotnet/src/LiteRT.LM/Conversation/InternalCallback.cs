@@ -2,9 +2,9 @@
 // (plain text, channel text, tool calls) and, at the end of the turn, into the complete message and the end-of-turn
 // message.
 //
-// Port note: upstream reports failures through StatusOr callbacks and stops delivering after the first error; the port
-// throws LiteRtLmException out of OnResponses, which stops the turn the same way, and ignores the responses that come
-// after it (upstream's `failed` flag).
+// An error ends the stream for the user: nothing is sent to the user callback after the first error (upstream's
+// `failed` flag), while the responses that follow are still processed (e.g. a later cancellation still calls the cancel
+// callback).
 using System.Text.Json.Nodes;
 using LiteRT.LM.Engine;
 
@@ -19,7 +19,7 @@ internal sealed class InternalCallback
     private readonly ModelDataProcessor _processor;
     private readonly DataProcessorArguments _args;
     private readonly IReadOnlyList<Channel> _channels;
-    private readonly Action<JsonObject> _userCallback;
+    private readonly Action<StatusOr<JsonObject>> _userCallback;
     private readonly Action? _cancelCallback;
     private readonly Action<JsonObject>? _completeMessageCallback;
     private readonly string? _openChannelName;
@@ -42,13 +42,20 @@ internal sealed class InternalCallback
     private bool _failed;
 
     public InternalCallback(ModelDataProcessor processor, DataProcessorArguments args, IReadOnlyList<Channel> customChannels,
-        Action<JsonObject> userCallback, Action? cancelCallback, Action<JsonObject>? completeMessageCallback, string? openChannelName,
+        Action<StatusOr<JsonObject>> userCallback, Action? cancelCallback, Action<JsonObject>? completeMessageCallback, string? openChannelName,
         bool returnErrorOnMaxTokensReached, bool streamToolCalls, string toolCallChannelName)
     {
         _processor = processor;
         _args = args;
         _channels = customChannels;
-        _userCallback = userCallback;
+        // An error ends the stream for the user: the caller can free its state on it. Decoding goes on after a tool call
+        // fails to parse, and parsing the complete text at the end fails again, so nothing is sent after the first error.
+        _userCallback = message =>
+        {
+            if (_failed) return;
+            _failed = !message.Ok;
+            userCallback(message);
+        };
         _cancelCallback = cancelCallback;
         _completeMessageCallback = completeMessageCallback;
         _openChannelName = openChannelName;
@@ -84,9 +91,24 @@ internal sealed class InternalCallback
     private void SendMessage(string text)
     {
         if (text.Length == 0) return;
-        var message = _processor.ToMessage(new Responses(TaskState.Processing) { Texts = [text] }, _args);
-        if (!HasStreamingPayload(message)) return;
+        StatusOr<JsonObject> message = ToMessage(new Responses(TaskState.Processing) { Texts = [text] });
+        // Non-empty text can still produce a message with no content or tool calls (just {"role": "assistant"}) when
+        // ToMessage strips a tool-call fence whose body is empty or parses to zero tool calls.
+        if (message.Ok && !HasStreamingPayload(message.Value)) return;
         _userCallback(message);
+    }
+
+    /// <summary>The processor's ToMessage, with its failure as the error.</summary>
+    private StatusOr<JsonObject> ToMessage(Responses responses)
+    {
+        try
+        {
+            return _processor.ToMessage(responses, _args);
+        }
+        catch (LiteRtLmException e)
+        {
+            return e;
+        }
     }
 
     private void SendMessageToChannel(string text, string channelName)
@@ -112,10 +134,29 @@ internal sealed class InternalCallback
             else if (flushAsPlainText) SendPlainTextMessage(rest);
             else SendMessage(rest);
         }
+        // An error already ended this turn for the user, possibly during the flush above: do not parse the complete text
+        // again or record it in the history.
+        if (_failed) return;
         var responses = new Responses(TaskState.Processing) { Texts = [_accumulated] };
+        // Exclude the tool call channel (an empty channel name) from the extraction so that ToMessage parses it.
         var custom = _channels.Where(c => c.ChannelName.Length > 0).ToList();
-        var extracted = ChannelUtil.ExtractChannelContent(custom, responses, _openChannelName);
-        var complete = _processor.ToMessage(responses, _args);
+        List<(string Name, string Content)> extracted;
+        try
+        {
+            extracted = ChannelUtil.ExtractChannelContent(custom, responses, _openChannelName);
+        }
+        catch (LiteRtLmException e)
+        {
+            _userCallback(e);
+            return;
+        }
+        var completeMessage = ToMessage(responses);
+        if (!completeMessage.Ok)
+        {
+            _userCallback(completeMessage);
+            return;
+        }
+        var complete = completeMessage.Value;
         ChannelUtil.InsertChannelContentIntoMessage(extracted, complete, custom);
         _completeMessageCallback?.Invoke(complete);
         _userCallback(EndOfTurn.CreateEndOfTurnMessage(finishReason, executorStats));
@@ -176,38 +217,34 @@ internal sealed class InternalCallback
         }
     }
 
-    /// <summary>Handles one decode response (the callback CreateInternalCallback returns).</summary>
-    public void OnResponses(Responses responses)
+    /// <summary>Handles one response of the turn's tasks (the callback CreateInternalCallback returns).</summary>
+    public void OnResponses(StatusOr<Responses> result)
     {
-        // An error ends the stream for the user. Decoding goes on after a tool call fails to parse, and parsing the
-        // complete text at the end fails again, so nothing is sent after the first error.
-        if (_failed) return;
-        try
+        if (!result.Ok)
         {
-            HandleResponses(responses);
+            // A cancellation triggers the cancel callback, which removes the turn from the history.
+            if (result.Code == StatusCode.Cancelled) _cancelCallback?.Invoke();
+            _userCallback(result.Error!);
+            return;
         }
-        catch (LiteRtLmException)
-        {
-            _failed = true;
-            throw;
-        }
-    }
-
-    private void HandleResponses(Responses responses)
-    {
+        var responses = result.Value;
         switch (responses.TaskState)
         {
             case TaskState.Cancelled:
             case TaskState.DependentTaskCancelled:
                 _cancelCallback?.Invoke();
-                throw new LiteRtLmException(StatusCode.Cancelled, "Task cancelled");
+                _userCallback(new LiteRtLmException(StatusCode.Cancelled, "Task cancelled"));
+                return;
             case TaskState.DependentTaskFailed:
-                throw LiteRtLmException.DependentTaskFailedError($"Task failed with state: {(int)responses.TaskState}");
+                _userCallback(LiteRtLmException.DependentTaskFailedError($"Task failed with state: {(int)responses.TaskState}"));
+                return;
             case TaskState.Failed:
-                throw LiteRtLmException.Internal($"Task failed with state: {(int)responses.TaskState}");
+                _userCallback(LiteRtLmException.Internal($"Task failed with state: {(int)responses.TaskState}"));
+                return;
             case TaskState.MaxNumTokensReached when _returnErrorOnMaxTokensReached:
                 _cancelCallback?.Invoke();
-                throw LiteRT.LM.Executor.ExecutorUtils.ContextLimitReachedError("Max number of tokens reached, context window out of bounds");
+                _userCallback(LiteRT.LM.Executor.ExecutorUtils.ContextLimitReachedError("Max number of tokens reached, context window out of bounds"));
+                return;
         }
         if (responses.TaskState is TaskState.Done or TaskState.MaxNumTokensReached)
         {

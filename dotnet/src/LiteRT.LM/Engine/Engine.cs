@@ -457,31 +457,9 @@ public sealed class Engine : IDisposable
     /// <summary>Port of <c>ResourceManager::AcquireExecutorWithContextHandler</c>: gives the executor to
     /// <paramref name="s"/>, saving the context of the session that had it (unless it was closed) and restoring
     /// <paramref name="s"/>'s.</summary>
-    /// <summary>Serializes the work of the engine's sessions, like upstream's execution manager runs one task at a
-    /// time on the shared executor.</summary>
+    /// <summary>Serializes the work that runs on the caller's thread outside the execution manager's tasks (the audio
+    /// session's encoder calls).</summary>
     internal SemaphoreSlim Gate { get; } = new(1, 1);
-
-    /// <summary>Runs <paramref name="work"/> on the thread pool once the engine is free. Cancelling while the work
-    /// waits fails it with Cancelled ("Task cancelled") before it starts.</summary>
-    internal async Task<T> RunSerializedAsync<T>(Func<T> work, CancellationToken cancellation)
-    {
-        try
-        {
-            await Gate.WaitAsync(cancellation).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw new LiteRtLmException(StatusCode.Cancelled, "Task cancelled");
-        }
-        try
-        {
-            return await Task.Run(work, CancellationToken.None).ConfigureAwait(false);
-        }
-        finally
-        {
-            Gate.Release();
-        }
-    }
 
     internal T RunSerialized<T>(Func<T> work)
     {
@@ -833,55 +811,17 @@ public class Session : IDisposable
 
     /// <summary>RunPrefill that returns the prefill's last response: an OK prefill can still end in a state other than
     /// kDone, such as kDependentTaskFailed when an earlier task of the session failed.</summary>
-    /// <remarks>Port note: upstream's Conversation reads that state from RunPrefillAsync's callback; the port's
-    /// synchronous Conversation reads it from here.</remarks>
-    internal Responses RunPrefillAndGetFinalResponses(IReadOnlyList<InputData> contents) =>
-        RunPrefillAndGetFinalStatus(contents, CancellationToken.None).Value;
-
-    /// <summary>RunPrefillAsync, then waits until the session is done: the prefill's last response or its error (an
-    /// error of RunPrefillAsync itself, such as an empty input, is thrown). <paramref name="cancellation"/> cancels the
-    /// prefill task (TaskState kCancelled).</summary>
-    /// <remarks>Port note: upstream's Conversation reads the prefill's end state in RunPrefillAsync's callback; the
-    /// port's synchronous Conversation reads it from here. Like a decode cancelled through RunDecode's token, a prefill
-    /// cancelled through <paramref name="cancellation"/> is then dropped from the session's task dependencies, so that
-    /// the session's next tasks run (upstream's CancelProcess leaves a session that is not meant to be reused).
-    /// <paramref name="wait"/>, if given, replaces the wait (WaitUntilDone, then CancelProcess if it fails): the
-    /// conversation's turns wait like upstream's SendMessage.</remarks>
-    internal StatusOr<Responses> RunPrefillAndGetFinalStatus(IReadOnlyList<InputData> contents, CancellationToken cancellation,
-        Action? wait = null)
+    internal Responses RunPrefillAndGetFinalResponses(IReadOnlyList<InputData> contents)
     {
         StatusOr<Responses> status = new Responses(TaskState.Unknown);
-        HashSet<int> taskIdsBeforePrefill;
-        SessionState stateBeforePrefill;
-        TaskController controller;
-        lock (_mutex)
+        RunPrefillAsync(contents, r =>
         {
-            taskIdsBeforePrefill = _lastTaskIds;
-            stateBeforePrefill = _state;
-            controller = RunPrefillAsync(contents, r =>
-            {
-                if (!r.Ok || TaskStates.IsTaskEndState(r.Value.TaskState)) status = r;
-            });
-        }
-        int prefillTaskId = ((AdvancedTaskController)controller).TaskId;
-        using (cancellation.Register(controller.Cancel))
-        {
-            // Waits on the session, whose timeout restarts on progress, rather than on the task, whose timeout is a total
-            // deadline.
-            (wait ?? WaitOrCancel)();
-        }
-        if (cancellation.IsCancellationRequested && status.Ok && status.Value.TaskState == TaskState.Cancelled)
-        {
-            lock (_mutex)
-            {
-                if (_lastTaskIds.Count == 1 && _lastTaskIds.Contains(prefillTaskId))
-                {
-                    _lastTaskIds = taskIdsBeforePrefill;
-                    _state = stateBeforePrefill;
-                }
-            }
-        }
-        return status;
+            if (!r.Ok || TaskStates.IsTaskEndState(r.Value.TaskState)) status = r;
+        });
+        // Waits on the session, whose timeout restarts on progress, rather than on the task, whose timeout is a total
+        // deadline.
+        WaitOrCancel();
+        return status.Value;
     }
 
     /// <summary>RunPrefill of raw texts.</summary>
@@ -906,7 +846,16 @@ public class Session : IDisposable
 
     /// <summary>Port of <c>RunPrefillAsync</c>: queues the prefill of <paramref name="contents"/> and returns at once;
     /// <paramref name="callback"/> receives the task's states and finally its end state or error.</summary>
-    public TaskController RunPrefillAsync(IReadOnlyList<InputData> contents, Action<StatusOr<Responses>>? callback)
+    public TaskController RunPrefillAsync(IReadOnlyList<InputData> contents, Action<StatusOr<Responses>>? callback) =>
+        RunPrefillAsync(contents, callback, default);
+
+    /// <summary><see cref="RunPrefillAsync(IReadOnlyList{InputData}, Action{StatusOr{Responses}}?)"/> that
+    /// <paramref name="cancellation"/> cancels like the task controller.</summary>
+    /// <remarks>Port note: the port's CancellationToken of the conversation's turns. A prefill that it cancelled is, like a
+    /// prefill that doesn't fit, dropped from the session's task dependencies when no task follows it yet, so that the
+    /// session's next tasks run (a task cancelled through its controller or <see cref="CancelProcess"/> leaves its
+    /// dependents cancelled, like upstream).</remarks>
+    internal TaskController RunPrefillAsync(IReadOnlyList<InputData> contents, Action<StatusOr<Responses>>? callback, CancellationToken cancellation)
     {
         if (contents.Count == 0) throw LiteRtLmException.InvalidArgument("Input is empty.");
         lock (_mutex)
@@ -926,12 +875,73 @@ public class Session : IDisposable
                 preprocessedContents = PreprocessContents(ApplyPromptTemplates(contents, contentType, isFirstTurn));
             }
             int taskId = executionManager.GetNewTaskId();
+            var registration = new CancellationRegistrationHolder();
             executionManager.AddPrefillTask(this, taskId, preprocessedContents, _lastTaskIds, cancelled,
-                ForgetPrefillIfInputDoesNotFit(taskId, callback));
+                ForgetPrefillIfInputDoesNotFit(taskId, ForgetIfCancelledBy(cancellation, taskId, registration, callback)));
             _state = SessionState.Prefilled;
             _lastTaskIds = [taskId];
-            return new AdvancedTaskController(taskId, cancelled, executionManager, this);
+            var controller = new AdvancedTaskController(taskId, cancelled, executionManager, this);
+            if (cancellation.CanBeCanceled) registration.Set(cancellation.Register(controller.Cancel));
+            return controller;
         }
+    }
+
+    /// <summary>Holds the registration of a task's CancellationToken until the task ends.</summary>
+    private sealed class CancellationRegistrationHolder
+    {
+        private CancellationTokenRegistration _registration;
+        private bool _ended;
+
+        public void Set(CancellationTokenRegistration registration)
+        {
+            bool ended;
+            lock (this)
+            {
+                ended = _ended;
+                if (!ended) _registration = registration;
+            }
+            if (ended) registration.Dispose();
+        }
+
+        public void End()
+        {
+            CancellationTokenRegistration registration;
+            lock (this)
+            {
+                _ended = true;
+                registration = _registration;
+                _registration = default;
+            }
+            registration.Dispose();
+        }
+    }
+
+    /// <summary>The callback of task <paramref name="taskId"/> for a task that <paramref name="cancellation"/> cancels: once
+    /// it ended Cancelled with <paramref name="cancellation"/> cancelled and no task follows it yet, the session goes back to
+    /// the state and the task dependencies it had before the task.</summary>
+    private Action<StatusOr<Responses>>? ForgetIfCancelledBy(CancellationToken cancellation, int taskId, CancellationRegistrationHolder registration,
+        Action<StatusOr<Responses>>? callback)
+    {
+        if (!cancellation.CanBeCanceled) return callback;
+        var stateBeforeTask = _state;
+        var taskIdsBeforeTask = _lastTaskIds;
+        return responses =>
+        {
+            bool isEnd = !responses.Ok || TaskStates.IsTaskEndState(responses.Value.TaskState);
+            if (isEnd) registration.End();
+            if (isEnd && cancellation.IsCancellationRequested && responses.Ok && responses.Value.TaskState == TaskState.Cancelled)
+            {
+                lock (_mutex)
+                {
+                    if (_lastTaskIds.Count == 1 && _lastTaskIds.Contains(taskId))
+                    {
+                        _state = stateBeforeTask;
+                        _lastTaskIds = taskIdsBeforeTask;
+                    }
+                }
+            }
+            callback?.Invoke(responses);
+        };
     }
 
     /// <summary>Port of <c>PrefillPreprocessedContents</c>: like <see cref="RunPrefillAsync"/>, for contents that are
@@ -962,13 +972,7 @@ public class Session : IDisposable
     /// whose <paramref name="onStep"/> throws ends before its next step with that exception; either is then, like a
     /// prefill that doesn't fit, dropped from the session's task dependencies, so that the session's next tasks run (a
     /// decode cancelled by <see cref="CancelProcess"/> returns its Cancelled state like upstream).</remarks>
-    public Responses RunDecode(DecodeConfig decodeConfig, Action<Responses>? onStep = null, CancellationToken cancellation = default) =>
-        RunDecode(decodeConfig, onStep, cancellation, wait: null);
-
-    /// <summary><see cref="RunDecode(DecodeConfig, Action{Responses}?, CancellationToken)"/> that waits for the session
-    /// with <paramref name="wait"/> (the conversation's wait, which cancels on its own) instead of WaitUntilDone and
-    /// CancelProcess.</summary>
-    internal Responses RunDecode(DecodeConfig decodeConfig, Action<Responses>? onStep, CancellationToken cancellation, Action? wait)
+    public Responses RunDecode(DecodeConfig decodeConfig, Action<Responses>? onStep = null, CancellationToken cancellation = default)
     {
         int numCandidates = Config.NumOutputCandidates;
         var collected = new Responses(TaskState.Created)
@@ -1041,7 +1045,7 @@ public class Session : IDisposable
             RunDecodeAsyncLocked(DecodeSyncCallback, decodeConfig, decodeCancellation.Token);
             decodeTaskId = _lastTaskIds.Single();
         }
-        (wait ?? WaitOrCancel)();
+        WaitOrCancel();
         void ForgetDecode()
         {
             lock (_mutex)
@@ -1072,7 +1076,24 @@ public class Session : IDisposable
         lock (_mutex) return RunDecodeAsyncLocked(callback, decodeConfig ?? new DecodeConfig(), default);
     }
 
-    private TaskController RunDecodeAsyncLocked(Action<StatusOr<Responses>>? callback, DecodeConfig decodeConfig, CancellationToken extraCancellation)
+    /// <summary><see cref="RunDecodeAsync(Action{StatusOr{Responses}}?, DecodeConfig?)"/> that
+    /// <paramref name="cancellation"/> cancels like the task controller.</summary>
+    /// <remarks>Port note: see <see cref="RunPrefillAsync(IReadOnlyList{InputData}, Action{StatusOr{Responses}}?, CancellationToken)"/>:
+    /// a decode that <paramref name="cancellation"/> cancelled is dropped from the session's task dependencies (its tokens
+    /// stay in the context).</remarks>
+    internal TaskController RunDecodeAsync(Action<StatusOr<Responses>>? callback, DecodeConfig decodeConfig, CancellationToken cancellation)
+    {
+        lock (_mutex)
+        {
+            var registration = new CancellationRegistrationHolder();
+            var controller = RunDecodeAsyncLocked(callback, decodeConfig, default, cancellation, registration);
+            if (cancellation.CanBeCanceled) registration.Set(cancellation.Register(controller.Cancel));
+            return controller;
+        }
+    }
+
+    private TaskController RunDecodeAsyncLocked(Action<StatusOr<Responses>>? callback, DecodeConfig decodeConfig, CancellationToken extraCancellation,
+        CancellationToken forgetCancellation = default, CancellationRegistrationHolder? registration = null)
     {
         if (_state != SessionState.Prefilled) throw LiteRtLmException.Internal("Session is not prefilled yet.");
         var cancelled = new CancellationTokenSource();
@@ -1097,6 +1118,7 @@ public class Session : IDisposable
             decodeConfig = decodeConfig.Clone();
             decodeConfig.SuppressTokensConfig = new SuppressTokensConfig(Config.SuppressTokens);
         }
+        if (registration is not null) callback = ForgetIfCancelledBy(forgetCancellation, taskId, registration, callback);
         executionManager.AddDecodeTask(this, taskId, _lastTaskIds, decodeConfig, decodeConfig.MaxOutputTokens ?? Config.MaxOutputTokens, cancelled,
             callback, extraCancellation);
         _lastTaskIds = [taskId];
@@ -1224,10 +1246,8 @@ public class Session : IDisposable
     }
 
     /// <summary>Port of <c>SessionAdvanced::Clone</c>: <see cref="CloneAsync"/>, then waits until the clone is done.</summary>
-    /// <remarks>Port note: the clone is serialized with the engine's other work (like a conversation turn), so that it
-    /// doesn't fall between the prefill and decode of a turn running on another thread.</remarks>
     /// <remarks>Port note: like upstream's unique_ptr, a clone that is not returned is closed (~SessionAdvanced).</remarks>
-    public Session Clone() => _engine.RunSerialized(() =>
+    public Session Clone()
     {
         Exception? error = null;
         Session clone;
@@ -1248,7 +1268,7 @@ public class Session : IDisposable
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
         }
         return clone;
-    });
+    }
 
     /// <summary>Port of <c>CloneAsync</c>: a new session on the same engine that gets, once this session's queued tasks
     /// are done (AddCloneSessionTask), this session's processed context (shared, CloneContextHandler), copies of its

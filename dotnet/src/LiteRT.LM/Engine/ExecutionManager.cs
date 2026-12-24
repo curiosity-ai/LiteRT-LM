@@ -588,8 +588,10 @@ internal sealed class ExecutionManager(Engine engine)
         }
         var context = t_activeCallbackContext;
         bool isReentrantSessionCallback = context?.Runner == this && context.Sessions.Exists(s => ReferenceEquals(s, session));
-        bool SessionDone() => !session.IsReleased && session.ActiveTasks.Count == 0 &&
-                              (isReentrantSessionCallback || !_pendingCallbackSessions.ContainsKey(session));
+        // Port note: a session released while the wait runs (e.g. closed by a conversation disposed in a callback that
+        // this wait runs) ends the wait: its tasks are gone. Upstream waits for it until the stall timeout.
+        bool SessionDone() => session.IsReleased || (session.ActiveTasks.Count == 0 &&
+                              (isReentrantSessionCallback || !_pendingCallbackSessions.ContainsKey(session)));
         if (!Await(SessionDone, stallTimeout, stall: true))
             throw new LiteRtLmException(StatusCode.DeadlineExceeded, $"{SessionName(session)} made no progress for {FormatDuration(stallTimeout)}.");
         lock (_lock)

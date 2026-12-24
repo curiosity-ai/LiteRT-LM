@@ -1,6 +1,8 @@
 // Tests of the asynchronous conversation API (SendMessageAsync / SendMessageStreamAsync / CancelProcess): results
 // match the synchronous API, work on one engine is serialized like upstream's execution manager, and a cancelled
-// turn fails with Cancelled and leaves the history as it was.
+// turn fails with Cancelled and leaves the history as it was. A turn cancelled through the port's CancellationToken is
+// dropped from the session's task dependencies (the conversation can be used again); one cancelled through
+// CancelProcess / CancelGroup leaves the next turn depending on it, like upstream.
 using System.Text.Json.Nodes;
 using LiteRT.LM.Conversation;
 using LiteRT.LM.Engine;
@@ -88,7 +90,8 @@ public sealed class ConversationAsyncTests
             await foreach (var _ in c.SendMessageStreamAsync(User("Tell me a long story."), Args(40), cts.Token)) cts.Cancel();
         });
         Assert.Equal(StatusCode.Cancelled, e.Code);
-        Assert.Equal("Process cancelled.", e.Message);
+        // The internal callback's error for a cancelled decode.
+        Assert.Equal("Task cancelled", e.Message);
         Assert.Equal(2, c.History.Count);
         Assert.True(c.GetTokenCount() > tokens);
     }
@@ -151,8 +154,13 @@ public sealed class ConversationAsyncTests
         await a;
         Assert.Equal(2, c0.History.Count);
         Assert.Empty(c1.History);
-        // A cancelled group's id can be used again.
-        await c1.SendMessageAsync(User("Hello"), new OptionalArgs { MaxOutputTokens = 8, ExtraContext = [], TaskGroupId = "b" });
-        Assert.Equal(2, c1.History.Count);
+        // A cancelled group's id can be used again, but, like upstream, c1's next turn depends on the cancelled prefill
+        // and is cancelled too (DependentTaskCancelled).
+        var again = c1.SendMessageAsync(User("Hello"), new OptionalArgs { MaxOutputTokens = 8, ExtraContext = [], TaskGroupId = "b" });
+        Assert.Equal(StatusCode.Cancelled, (await Assert.ThrowsAnyAsync<LiteRtLmException>(() => again)).Code);
+        Assert.Empty(c1.History);
+        // A turn of group "b" on c0 is not affected.
+        await c0.SendMessageAsync(User("Hello"), new OptionalArgs { MaxOutputTokens = 8, ExtraContext = [], TaskGroupId = "b" });
+        Assert.Equal(4, c0.History.Count);
     }
 }

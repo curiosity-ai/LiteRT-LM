@@ -1,11 +1,4 @@
 // Port of runtime/conversation/internal_callback_util_test.cc.
-//
-// Port notes:
-// - The user callback receives messages; the internal callback reports errors by throwing out of OnResponses (see
-//   InternalCallback.cs). The fixture's Call feeds a response like upstream's `callback(...)` and records a thrown
-//   error as the status the user callback would have received (and as one user callback call).
-// - Not ported: OnError (an error status fed into the callback). The port's sessions throw their errors to the
-//   conversation, which removes a cancelled turn itself; the internal callback only sees responses.
 using System.Text.Json.Nodes;
 using Litert.Lm.Proto;
 using Channel = LiteRT.LM.Conversation.Channel;
@@ -64,11 +57,18 @@ public class InternalCallbackTests
         }
         """;
 
-    /// <summary>CreateUserMessageCallback: appends content chunks to the output, and on the end of the turn sets done
-    /// and the end-of-turn message.</summary>
-    private void UserCallback(JsonObject message)
+    /// <summary>CreateUserMessageCallback: appends content chunks to the output, on the end of the turn sets done and the
+    /// end-of-turn message, and on an error sets done and the status.</summary>
+    private void UserCallback(StatusOr<JsonObject> result)
     {
         _numCalls++;
+        if (!result.Ok)
+        {
+            _done = true;
+            _status = result.Error;
+            return;
+        }
+        var message = result.Value;
         if (EndOfTurn.IsEndOfTurnMessage(message))
         {
             _done = true;
@@ -86,20 +86,8 @@ public class InternalCallbackTests
         new(processor ?? _modelDataProcessor, _processorArgs, channels ?? _channels, UserCallback, cancelCallback, completeMessageCallback,
             openChannelName, returnErrorOnMaxTokensReached, streamToolCalls, toolCallChannelName: "tool_call");
 
-    /// <summary>Feeds <paramref name="responses"/>; an error ends the turn for the user like upstream's error status.</summary>
-    private void Call(InternalCallback callback, Responses responses)
-    {
-        try
-        {
-            callback.OnResponses(responses);
-        }
-        catch (LiteRtLmException e)
-        {
-            _numCalls++;
-            _done = true;
-            _status ??= e;
-        }
-    }
+    /// <summary>Feeds <paramref name="responses"/> (upstream's <c>callback(...)</c>).</summary>
+    private static void Call(InternalCallback callback, StatusOr<Responses> responses) => callback.OnResponses(responses);
 
     private void Call(InternalCallback callback, string text) => Call(callback, new Responses(TaskState.Processing) { Texts = [text] });
 
@@ -123,6 +111,19 @@ public class InternalCallbackTests
     {
         var e = Assert.IsAssignableFrom<LiteRtLmException>(_status);
         Assert.Equal(code, e.Code);
+    }
+
+    [Fact]
+    public void OnError()
+    {
+        var callback = CreateInternalCallback();
+
+        Call(callback, LiteRtLmException.Internal("error"));
+
+        Assert.Empty(_output);
+        Assert.True(_done);
+        AssertStatus(StatusCode.Internal);
+        Assert.Equal("error", _status!.Message);
     }
 
     [Fact]

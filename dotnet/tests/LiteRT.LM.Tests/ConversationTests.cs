@@ -14,9 +14,10 @@
 //   whose behavior depends on them are theories over them, the others run with the defaults.
 // - ~Conversation is Dispose. The cases whose MockSession's WaitUntilDone fails (WaitUntilDonePropagatesSessionError, the
 //   SendMessage / Create timeouts, the Destroy* cases) run on the engine's ExecutionManager.TimeoutForTesting seam (the
-//   waits get the mock's status; the waits, cancellations and the release are recorded). The
-//   ConversationAsyncLifecycleTest cases destroy the conversation in the end-of-turn chunk of a stream (synchronous and
-//   asynchronous) and in the continuation of a cancelled dependent SendMessageAsync.
+//   waits get the mock's status; the waits, cancellations and the release are recorded).
+// - Upstream's mocks call the callbacks of RunPrefillAsync / RunDecodeAsync at will; here the session's tasks run them,
+//   and the cases that need a task to be held (cancellations while it runs, the refill's timing) hold the scripted
+//   executor's prefill or decode on an event (no sleeps).
 //
 // Not ported (see to-do.md):
 // - SendMessageArrayFails, SendMessageAsyncArrayFails and CountTokens' array message: the port's messages are
@@ -24,12 +25,11 @@
 // - CountTokensWithImage, CountTokensWithImageInPreface, SendMessageWithPrefaceAndImage,
 //   FilterChannelContentRewindWithImageInPreface: they need a vision executor (MockEngine's GetVisionExecutorProperties);
 //   the fake engine has none (the multimodal goldens cover image prompts and counts).
-// - CancelGroupWithRunTextScoringAsync: its mock task controller is cancelled while the scoring is pending; the port's
-//   RunTextScoringAsync returns when the scoring is done (like upstream's, whose clone's destructor waits for it).
-// - SendMessageAsyncWithChannelContentFilteringRefillError and the refill cases of
-//   WaitForChannelContentRefillPropagatesRefillErrors whose RunPrefillAsync itself fails: a real session only fails to
-//   queue a refill for an empty input (which is ignored).
-// - Gemma3Async / Gemma4Async: the sync cases with SendMessageAsync, which runs the same turns in the port.
+// - The mock-only refill events of WaitForChannelContentRefillDefersEndOfTurnUntilRefillDone /
+//   WaitForChannelContentRefillPropagatesRefillErrors that a real session cannot produce: a refill whose callback ends
+//   synchronously inside RunPrefillAsync (kDone, kDependentTaskCancelled), a kFailed state (a failed task reports its
+//   error), duplicated kDone events, and a RunPrefillAsync that fails with "Input is empty" (an empty refill is not
+//   queued).
 // - DefaultEnableRewindingByBackend's GPU_ARTISAN part: the port has no GPU Artisan backend.
 using System.Text.Json.Nodes;
 using LiteRT;
@@ -164,6 +164,14 @@ internal sealed class ScriptedLlmExecutor : LlmExecutor
 
     public override ExecutorProcessedContext CreateNewProcessedContext() => new Context(0);
 
+    public override ExecutorProcessedContext CloneProcessedContext() => new Context(_currentStep);
+
+    public override RuntimeConfig GetRuntimeConfig() => new();
+
+    public override RuntimeState GetRuntimeState() => new() { CurrentStep = _currentStep };
+
+    public override void UpdateRuntimeState(RuntimeState runtimeState) { }
+
     public override void RestoreContext(ExecutorProcessedContext? processedContext, RuntimeConfig runtimeConfig, RuntimeState runtimeState) { }
 
     public override ExecutorProcessedContext SaveContext()
@@ -182,6 +190,26 @@ internal sealed class ScriptedLlmExecutor : LlmExecutor
         _currentStep = 0;
         _processedTokens.RollBackToStep(0);
     }
+}
+
+/// <summary>A tokenizer that delegates to another one and fails to encode the texts <see cref="FailOn"/> picks (stands
+/// for a session whose RunPrefillAsync fails synchronously).</summary>
+internal sealed class FailingTokenizer(Tokenizer.Tokenizer tokenizer) : Tokenizer.Tokenizer
+{
+    /// <summary>The error to fail <c>TextToTokenIds(text)</c> with, or null.</summary>
+    public Func<string, Exception?>? FailOn { get; set; }
+
+    public override TokenizerType TokenizerType => tokenizer.TokenizerType;
+
+    public override int[] TextToTokenIds(string text) => FailOn?.Invoke(text) is { } e ? throw e : tokenizer.TextToTokenIds(text);
+
+    public override int TokenToId(string token) => tokenizer.TokenToId(token);
+
+    public override string TokenIdsToText(ReadOnlySpan<int> tokenIds, bool skipSpecialTokens) => tokenizer.TokenIdsToText(tokenIds, skipSpecialTokens);
+
+    public override IReadOnlyList<string> GetTokens() => tokenizer.GetTokens();
+
+    public override int VocabSize => tokenizer.VocabSize;
 }
 
 public class ConversationTests
@@ -287,11 +315,12 @@ public class ConversationTests
         OverwritePromptTemplate = new PromptTemplate(template),
     };
 
-    private Engine.Engine CreateFakeEngine(ScriptedLlmExecutor executor, EngineSettings? settings = null) =>
-        Engine.Engine.CreateForTesting(_tokenizer, executor, settings);
+    private Engine.Engine CreateFakeEngine(ScriptedLlmExecutor executor, EngineSettings? settings = null, Tokenizer.Tokenizer? tokenizer = null) =>
+        Engine.Engine.CreateForTesting(tokenizer ?? _tokenizer, executor, settings);
 
-    private ConversationT CreateConversation(ScriptedLlmExecutor executor, ConversationConfig? config = null, EngineSettings? settings = null) =>
-        ConversationT.Create(CreateFakeEngine(executor, settings), config ?? CreateConfig());
+    private ConversationT CreateConversation(ScriptedLlmExecutor executor, ConversationConfig? config = null, EngineSettings? settings = null,
+        Tokenizer.Tokenizer? tokenizer = null) =>
+        ConversationT.Create(CreateFakeEngine(executor, settings, tokenizer), config ?? CreateConfig());
 
     /// <summary>An engine on test_lm.litertlm (upstream's kTestLlmPath) with <paramref name="maxNumTokens"/>.</summary>
     private static Engine.Engine CreateTestLmEngine(int maxNumTokens, BenchmarkParams? benchmarkParams = null) =>
@@ -843,16 +872,25 @@ public class ConversationTests
             Channels = [ChannelThought],
         });
         var userMessage = User("Hello world!");
+        using var done = new ManualResetEventSlim();
         int? callbackTokens = null;
-        await foreach (var m in conversation.SendMessageStreamAsync(userMessage, new OptionalArgs { MaxOutputTokens = 8, TaskGroupId = "turn1" }))
+        Exception? error = null;
+        conversation.SendMessageAsync(userMessage, m =>
         {
-            if (!EndOfTurn.IsEndOfTurnMessage(m)) continue;
-            callbackTokens = conversation.GetTokenCount();
-            conversation.CancelGroup("turn1");
-        }
+            if (!m.Ok) error ??= m.Error;
+            if ((!m.Ok || EndOfTurn.IsEndOfTurnMessage(m.Value)) && !done.IsSet)
+            {
+                callbackTokens = conversation.GetTokenCount();
+                conversation.CancelGroup("turn1");
+                done.Set();
+            }
+        }, new OptionalArgs { MaxOutputTokens = 8, TaskGroupId = "turn1" });
+        Assert.True(done.Wait(Timeout));
+        Assert.Null(error);
         conversation.WaitUntilDone();
-        Assert.True(conversation.History.Count >= 2);
-        Assert.True(conversation.History[^1].ContainsKey("channels"));
+        var history = conversation.History;
+        Assert.True(history.Count >= 2);
+        Assert.True(history[^1].ContainsKey("channels"));
         int settledTokens = conversation.GetTokenCount();
         Assert.True(settledTokens > 0);
         Assert.Equal(settledTokens, callbackTokens);
@@ -870,40 +908,64 @@ public class ConversationTests
         Assert.True(done);
     }
 
+    /// <summary>A conversation on <paramref name="engine"/> whose turn disposes it in its terminal callback (the
+    /// end-of-turn message or an error).</summary>
+    private static ConversationT SendAndCloseInTerminalCallback(Engine.Engine engine, ConversationConfig config, JsonObject userMessage)
+    {
+        var conversation = ConversationT.Create(engine, config);
+        using var done = new ManualResetEventSlim();
+        Exception? error = null;
+        conversation.SendMessageAsync(userMessage, m =>
+        {
+            if (!m.Ok) error ??= m.Error;
+            if (!m.Ok || EndOfTurn.IsEndOfTurnMessage(m.Value))
+            {
+                conversation.Dispose();
+                done.Set();
+            }
+        });
+        Assert.True(done.Wait(Timeout));
+        Assert.Null(error);
+        Assert.True(conversation.Session.IsClosed);
+        return conversation;
+    }
+
     /// <summary>ConversationAsyncLifecycleTest's Close*InTerminalCallback cases: the conversation is disposed in its
-    /// terminal callback (the end-of-turn message of a synchronous stream, then of an asynchronous one), and the next
-    /// conversation on the engine completes its turn.</summary>
+    /// terminal callback, and the next conversation on the engine completes its turn. Port additions: the same in the
+    /// end-of-turn chunk of a synchronous stream and by the consumer of an asynchronous one.</summary>
     private static async Task CloseConversationInTerminalCallback(Engine.Engine engine, ConversationConfig config)
     {
         var userMessage = User("Hello world!");
 
-        // Turn 1: a single-use conversation disposed inside its terminal callback (on the engine's thread, inside the turn).
-        var conv1 = ConversationT.Create(engine, config);
-        bool conv1Done = false;
-        conv1.SendMessageStream(userMessage, m =>
+        // Turn 1: a single-use conversation destroyed inside its terminal callback.
+        SendAndCloseInTerminalCallback(engine, config, userMessage);
+
+        // Port additions: the end-of-turn chunk of a synchronous stream (whose wait ends when the session is closed), and
+        // the consumer of an asynchronous stream when it sees the end-of-turn message.
+        var syncConversation = ConversationT.Create(engine, config);
+        bool syncDone = false;
+        syncConversation.SendMessageStream(userMessage, m =>
         {
             if (!EndOfTurn.IsEndOfTurnMessage(m)) return;
-            conv1.Dispose();
-            conv1Done = true;
+            syncConversation.Dispose();
+            syncDone = true;
         });
-        Assert.True(conv1Done);
-        Assert.True(conv1.Session.IsClosed);
-
-        // The same with the asynchronous stream: the consumer disposes it when it sees the end-of-turn message.
-        var conv2 = ConversationT.Create(engine, config);
-        bool conv2Done = false;
-        await foreach (var m in conv2.SendMessageStreamAsync(userMessage))
+        Assert.True(syncDone);
+        Assert.True(syncConversation.Session.IsClosed);
+        var asyncConversation = ConversationT.Create(engine, config);
+        bool asyncDone = false;
+        await foreach (var m in asyncConversation.SendMessageStreamAsync(userMessage))
         {
             if (!EndOfTurn.IsEndOfTurnMessage(m)) continue;
-            conv2.Dispose();
-            conv2Done = true;
+            asyncConversation.Dispose();
+            asyncDone = true;
         }
-        Assert.True(conv2Done);
-        Assert.True(conv2.Session.IsClosed);
+        Assert.True(asyncDone);
+        Assert.True(asyncConversation.Session.IsClosed);
 
         // Turn 2: a later conversation on the same engine completes normally.
-        using var conv3 = ConversationT.Create(engine, config);
-        AssertTurnCompletes(conv3, userMessage);
+        using var conv2 = ConversationT.Create(engine, config);
+        AssertTurnCompletes(conv2, userMessage);
     }
 
     [Fact]
@@ -946,35 +1008,40 @@ public class ConversationTests
     }
 
     [Fact]
-    public async Task CloseConversationInDependentCancelledCallbackDoesNotDeadlock()
+    public void CloseConversationInDependentCancelledCallbackDoesNotDeadlock()
     {
         using var engine = CreateTestLmEngine(15);
         var config = ConversationConfig.CreateDefault(engine);
         var conv1 = ConversationT.Create(engine, config);
+        using var firstChunkReceived = new ManualResetEventSlim();
+        using var dependentTurnQueuedAndCancelled = new ManualResetEventSlim();
+        using var conv1Closed = new ManualResetEventSlim();
         var userMessage = User("Hello world!");
-        Task? closed = null;
-        Task<JsonObject>? dependentTurn = null;
-        try
+
+        conv1.SendMessageAsync(userMessage, m =>
         {
-            await foreach (var m in conv1.SendMessageStreamAsync(userMessage))
+            if (m.Ok && !EndOfTurn.IsEndOfTurnMessage(m.Value) && !firstChunkReceived.IsSet)
             {
-                if (EndOfTurn.IsEndOfTurnMessage(m) || dependentTurn is not null) continue;
-                // The first turn's decode is running (it waits for this consumer): queue a dependent turn whose failure
-                // disposes the conversation, then cancel the conversation.
-                dependentTurn = conv1.SendMessageAsync(userMessage);
-                closed = dependentTurn.ContinueWith(t =>
-                {
-                    if (!t.IsCompletedSuccessfully) conv1.Dispose();
-                }, TaskScheduler.Default);
-                conv1.CancelProcess();
+                firstChunkReceived.Set();
+                Assert.True(dependentTurnQueuedAndCancelled.Wait(Timeout));
             }
-        }
-        catch (LiteRtLmException e) when (e.Code == StatusCode.Cancelled)
+        });
+
+        // Wait until the first turn's decode task is actively running, then queue a dependent turn and cancel the session
+        // from this thread so that FinishTask cascades TaskState kDependentTaskCancelled to it.
+        Assert.True(firstChunkReceived.Wait(Timeout));
+        Exception? dependentError = null;
+        conv1.SendMessageAsync(userMessage, m =>
         {
-        }
-        Assert.NotNull(closed);
-        await closed!.WaitAsync(Timeout);
-        AssertStatus(await Assert.ThrowsAnyAsync<LiteRtLmException>(() => dependentTurn!), StatusCode.Cancelled);
+            if (m.Ok) return;
+            dependentError = m.Error;
+            conv1.Dispose();
+            conv1Closed.Set();
+        });
+        conv1.CancelProcess();
+        dependentTurnQueuedAndCancelled.Set();
+        Assert.True(conv1Closed.Wait(Timeout));
+        AssertStatus(dependentError!, StatusCode.Cancelled);
         Assert.True(conv1.Session.IsClosed);
 
         // A later conversation on the same engine completes normally.
@@ -1327,6 +1394,8 @@ public class ConversationTests
         var executor = CreateExecutor().AddReply("<|channel>thought\nhmm<channel|>I am good.").AddReply("Thank you.");
         var conversation = CreateConversation(executor, ChannelFilteringConfig(TestJinjaPromptTemplate, enableRewinding: true));
         await foreach (var _ in conversation.SendMessageStreamAsync(User("How are you?"))) { }
+        // The refill is detached from the turn: it is done once the session is.
+        conversation.WaitUntilDone();
         int afterUserPrefill = executor.Prefills[0].Length;
         Assert.Equal([$"SetCurrentStep({afterUserPrefill})"], executor.ContextOps);
         string refill = PrefilledText(executor, 1);
@@ -1485,6 +1554,8 @@ public class ConversationTests
         var userMessage = User("How are you?");
         var chunks = new List<JsonObject>();
         await foreach (var m in conversation.SendMessageStreamAsync(userMessage)) chunks.Add(m);
+        // The refill of the reply without its channel content is detached from the turn: it is done once the session is.
+        conversation.WaitUntilDone();
         AssertPrefills(executor, "<start_of_turn>user\nHow are you?<end_of_turn>\n", "<start_of_turn>assistant\nHello  World!<end_of_turn>\n");
         Assert.True(EndOfTurn.IsEndOfTurnMessage(chunks[^1]));
         var merged = Coalesce(chunks.SkipLast(1));
@@ -1518,7 +1589,8 @@ public class ConversationTests
 
     /// <summary>conversation_test's CreateRefillHarness: a thought channel filtered from the KV cache with rewinding, a
     /// reply with channel content, and <paramref name="onRefill"/> run at the refill's prefill.</summary>
-    private (ScriptedLlmExecutor Executor, ConversationT Conversation) CreateRefillHarness(bool waitForRefill, Action? onRefill = null)
+    private (ScriptedLlmExecutor Executor, ConversationT Conversation) CreateRefillHarness(bool waitForRefill, Action? onRefill = null,
+        Tokenizer.Tokenizer? tokenizer = null)
     {
         var executor = CreateExecutor().AddReply("<|channel>thought\nplan<channel|>Hello");
         executor.OnPrefill = i =>
@@ -1527,32 +1599,97 @@ public class ConversationTests
         };
         var config = ChannelFilteringConfig(TestJinjaPromptTemplate, enableRewinding: true);
         config.WaitForChannelContentRefill = waitForRefill;
-        return (executor, CreateConversation(executor, config));
+        return (executor, CreateConversation(executor, config, tokenizer: tokenizer));
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void WaitForChannelContentRefillDefersEndOfTurnUntilRefillDone(bool waitForRefill)
+    /// <summary>A tokenizer that fails with <paramref name="error"/> to tokenize the refill of an assistant message (the
+    /// texts that start with the assistant turn of kTestJinjaPromptTemplate).</summary>
+    private FailingTokenizer RefillFailingTokenizer(Exception error) =>
+        new(_tokenizer) { FailOn = text => text.StartsWith("<start_of_turn>assistant", StringComparison.Ordinal) ? error : null };
+
+    [Fact]
+    public void SendMessageAsyncWithChannelContentFilteringRefillError()
     {
-        // Port note: the port's turns run synchronously, so the end of the turn always follows the refill (upstream's
-        // default delivers it while the detached refill runs).
-        var (executor, conversation) = CreateRefillHarness(waitForRefill);
-        int endOfTurnCount = 0;
-        int tokenCount = -1;
-        string? finishReason = null;
-        conversation.SendMessageStream(User("Hi"), m =>
+        // The refill's RunPrefillAsync fails at once: the turn ends with its error and no end-of-turn message.
+        var executor = CreateExecutor().AddReply("<|channel>thought\nhmm<channel|>I am good.");
+        var conversation = CreateConversation(executor, ChannelFilteringConfig(TestJinjaPromptTemplate, enableRewinding: true),
+            tokenizer: RefillFailingTokenizer(LiteRtLmException.Internal("Refill queue failed")));
+        Exception? receivedError = null;
+        bool receivedEndOfTurn = false;
+        conversation.SendMessageAsync(User("How are you?"), m =>
         {
-            if (!EndOfTurn.IsEndOfTurnMessage(m)) return;
-            ++endOfTurnCount;
-            finishReason = (string?)m[EndOfTurn.FinishReasonKey];
-            tokenCount = conversation.GetTokenCount();
-            conversation.CancelGroup("group1");
-        }, new OptionalArgs { TaskGroupId = "group1" });
-        Assert.Equal(1, endOfTurnCount);
-        Assert.Equal("stop", finishReason);
-        Assert.Equal(2, executor.Prefills.Count);
-        Assert.Equal(executor.CurrentStep, tokenCount);
+            if (!m.Ok)
+            {
+                receivedError = m.Error;
+                return;
+            }
+            if (EndOfTurn.IsEndOfTurnMessage(m.Value)) receivedEndOfTurn = true;
+        });
+        conversation.WaitUntilDone();
+        AssertStatus(receivedError!, StatusCode.Internal, "Refill queue failed");
+        Assert.False(receivedEndOfTurn);
+        // The session was rewound to the checkpoint after the user prefill, and the refill was not prefilled.
+        Assert.Equal([$"SetCurrentStep({executor.Prefills[0].Length})"], executor.ContextOps);
+        Assert.Single(executor.Prefills);
+    }
+
+    [Fact]
+    public void WaitForChannelContentRefillDefersEndOfTurnUntilRefillDone()
+    {
+        // Default (false): the end-of-turn message comes at once while the detached refill runs (here: before it is
+        // prefilled), and cancelling the turn's group from there does not cancel the refill.
+        {
+            var (executor, conversation) = CreateRefillHarness(waitForRefill: false);
+            int endOfTurnCount = 0;
+            int prefillsAtEndOfTurn = -1;
+            conversation.SendMessageStream(User("Hi"), m =>
+            {
+                if (!EndOfTurn.IsEndOfTurnMessage(m)) return;
+                ++endOfTurnCount;
+                prefillsAtEndOfTurn = executor.Prefills.Count;
+                conversation.CancelGroup("group1");
+            }, new OptionalArgs { TaskGroupId = "group1" });
+            Assert.Equal(1, endOfTurnCount);
+            Assert.Equal(1, prefillsAtEndOfTurn);
+            Assert.Equal(2, executor.Prefills.Count);
+            Assert.Contains("Hello", PrefilledText(executor, 1));
+        }
+
+        // Wait mode (true): the end-of-turn message waits until the refill is done, and cancelling the turn's group while
+        // the refill runs does not cancel it.
+        {
+            ConversationT? conversationRef = null;
+            var (executor, conversation) = CreateRefillHarness(waitForRefill: true, () => conversationRef!.CancelGroup("group1"));
+            conversationRef = conversation;
+            int endOfTurnCount = 0;
+            int tokenCount = -1;
+            int prefillsAtEndOfTurn = -1;
+            string? finishReason = null;
+            Exception? error = null;
+            using var done = new ManualResetEventSlim();
+            conversation.SendMessageAsync(User("Hi"), m =>
+            {
+                if (!m.Ok)
+                {
+                    error = m.Error;
+                    done.Set();
+                    return;
+                }
+                if (!EndOfTurn.IsEndOfTurnMessage(m.Value)) return;
+                ++endOfTurnCount;
+                finishReason = (string?)m.Value[EndOfTurn.FinishReasonKey];
+                tokenCount = conversation.GetTokenCount();
+                prefillsAtEndOfTurn = executor.Prefills.Count;
+                done.Set();
+            }, new OptionalArgs { TaskGroupId = "group1" });
+            Assert.True(done.Wait(Timeout));
+            conversation.WaitUntilDone();
+            Assert.Null(error);
+            Assert.Equal(1, endOfTurnCount);
+            Assert.Equal("stop", finishReason);
+            Assert.Equal(2, prefillsAtEndOfTurn);
+            Assert.Equal(executor.CurrentStep, tokenCount);
+        }
     }
 
     [Fact]
@@ -1600,6 +1737,17 @@ public class ConversationTests
             var e = Assert.Throws<ContextLimitReachedException>(() =>
                 conversation.SendMessageStream(User("Hi"), m => endOfTurnCount += EndOfTurn.IsEndOfTurnMessage(m) ? 1 : 0));
             Assert.Equal(StatusCode.ResourceExhausted, e.Code);
+            Assert.Equal(0, endOfTurnCount);
+        }
+        // A RunPrefillAsync of the refill that fails at once (here its tokenization) suppresses the end-of-turn message,
+        // with or without waiting for the refill.
+        foreach (bool waitForRefill in new[] { true, false })
+        {
+            var (_, conversation) = CreateRefillHarness(waitForRefill, tokenizer: RefillFailingTokenizer(new LiteRtLmException(StatusCode.Unavailable, "refill failed")));
+            int endOfTurnCount = 0;
+            var e = Assert.Throws<LiteRtLmException>(() =>
+                conversation.SendMessageStream(User("Hi"), m => endOfTurnCount += EndOfTurn.IsEndOfTurnMessage(m) ? 1 : 0));
+            AssertStatus(e, StatusCode.Unavailable, "refill failed");
             Assert.Equal(0, endOfTurnCount);
         }
         // Without waiting for the refill, its failure is only logged: the turn ends normally.
@@ -1655,9 +1803,46 @@ public class ConversationTests
         var e = await Assert.ThrowsAnyAsync<LiteRtLmException>(() => turn);
         Assert.Equal(StatusCode.Cancelled, e.Code);
         Assert.Empty(conversation.History);
-        // The conversation can be used again.
+        // Like upstream, the next turn depends on the cancelled prefill, so it is cancelled too (DependentTaskCancelled).
         executor.OnPrefill = null;
-        conversation.SendMessage(User("How are you?"));
+        AssertStatus(Assert.ThrowsAny<LiteRtLmException>(() => conversation.SendMessage(User("How are you?"))), StatusCode.Cancelled);
+        Assert.Empty(conversation.History);
+        Assert.Single(executor.Prefills);
+    }
+
+    [Fact]
+    public async Task CancelGroupWithRunTextScoringAsync()
+    {
+        // The scoring's task controller is added to the group: CancelGroup cancels the scoring while it waits for the
+        // conversation's decode (held by the executor), so it ends cancelled.
+        var executor = CreateExecutor().AddReply("I am good.");
+        using var decodeStarted = new ManualResetEventSlim();
+        using var releaseDecode = new ManualResetEventSlim();
+        executor.OnDecode = step =>
+        {
+            if (step != 0) return;
+            decodeStarted.Set();
+            Assert.True(releaseDecode.Wait(Timeout));
+        };
+        var conversation = CreateConversation(executor);
+        var turn = conversation.SendMessageAsync(User("How are you?"));
+        Assert.True(decodeStarted.Wait(Timeout));
+        conversation.OnAddTaskControllerForTesting = group =>
+        {
+            conversation.CancelGroup(group);
+            releaseDecode.Set();
+        };
+        var states = new List<TaskState>();
+        Exception? error = null;
+        conversation.RunTextScoringAsync(["I am good."], r =>
+        {
+            if (r.Ok) states.Add(r.Value.TaskState);
+            else error = r.Error;
+        }, new OptionalArgs { TaskGroupId = "group1" });
+        Assert.Null(error);
+        Assert.Equal("I am good.", Text(await turn));
+        Assert.Equal(TaskState.Cancelled, states[^1]);
+        conversation.WaitUntilDone();
         Assert.Equal(2, conversation.History.Count);
     }
 
@@ -1890,6 +2075,70 @@ public class ConversationTests
         AssertJson(AssistantText("I am good."), WithoutEndOfTurnFields(response));
     }
 
+    /// <summary>SendMessageAsync with a callback (AppendMessageTest's *Async cases): waits for the end-of-turn message,
+    /// which it returns, and collects the streamed chunks into <paramref name="chunks"/>.</summary>
+    private static JsonObject SendAsyncAndWait(ConversationT conversation, JsonObject message, OptionalArgs args, List<JsonObject>? chunks = null)
+    {
+        using var done = new ManualResetEventSlim();
+        JsonObject? endOfTurn = null;
+        Exception? error = null;
+        conversation.SendMessageAsync(message, m =>
+        {
+            if (!m.Ok) error = m.Error;
+            else if (EndOfTurn.IsEndOfTurnMessage(m.Value)) endOfTurn = m.Value;
+            else
+            {
+                chunks?.Add(m.Value);
+                return;
+            }
+            done.Set();
+        }, args);
+        Assert.True(done.Wait(Timeout));
+        Assert.Null(error);
+        return endOfTurn!;
+    }
+
+    /// <summary>AppendMessageTest's Gemma3Async / Gemma4Async: four appended messages, then an empty message that closes
+    /// the turn and triggers the decode.</summary>
+    private void AppendMessagesAsync(DataProcessorConfig processorConfig, string templateFile, string[] expectedPrefills)
+    {
+        var executor = CreateExecutor().AddReply("I am good.");
+        var conversation = CreateConversation(executor, AppendConfig(processorConfig, templateFile));
+        var endOfTurn1 = SendAsyncAndWait(conversation, User("Hello world!"), Pending);
+        // An appended message ends its turn without a response or stats.
+        AssertJson(EndOfTurn.CreateEndOfTurnMessage(FinishReason.Appended, null), endOfTurn1);
+        SendAsyncAndWait(conversation, User(" This is a long message."), Pending);
+        SendAsyncAndWait(conversation, User(" continuing..."), Pending);
+        SendAsyncAndWait(conversation, User(" The message is ended."), Pending);
+        // The 5th message (empty) triggers the decode.
+        var chunks = new List<JsonObject>();
+        SendAsyncAndWait(conversation, User(""), new OptionalArgs { HasPendingMessage = false }, chunks);
+        AssertPrefills(executor, expectedPrefills);
+        AssertJson(AssistantText("I am good."), Assert.Single(Coalesce(chunks)));
+    }
+
+    [Fact]
+    public void AppendMessageGemma3Async() =>
+        AppendMessagesAsync(new Gemma3DataProcessorConfig(), "google-gemma-3n-e2b-it-tools-multi-prefill.jinja",
+        [
+            "<start_of_turn>user\nHello world!",
+            " This is a long message.",
+            " continuing...",
+            " The message is ended.",
+            "<end_of_turn>\n<start_of_turn>model\n",
+        ]);
+
+    [Fact]
+    public void AppendMessageGemma4Async() =>
+        AppendMessagesAsync(new Gemma4DataProcessorConfig(), "google-gemma-4-multi-prefill.jinja",
+        [
+            "<|turn>user\nHello world!",
+            " This is a long message.",
+            " continuing...",
+            " The message is ended.",
+            "<turn|>\n<|turn>model\n",
+        ]);
+
     private static JsonObject ToolResponse(string location, int temperature, string weather, bool gemma4) => gemma4
         ? Parse($$"""
             {
@@ -2102,10 +2351,9 @@ public class ConversationTests
         // The wait of the prefill timed out: the conversation cancelled the session.
         Assert.Equal([sessionId], em.WaitedSessions);
         Assert.Equal(["cancel"], em.Events);
-        Assert.Empty(conversation.History);
 
         // SendMessage has returned; the late callback of the cancelled prefill (the held task, run once the seam is
-        // removed) must not touch its state.
+        // removed) must not touch its state, and removes the turn from the history.
         engine.ExecutionManager.Timeout = null;
         engine.WaitUntilDone(Timeout);
         Assert.Empty(executor.Prefills);
