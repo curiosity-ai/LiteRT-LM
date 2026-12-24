@@ -74,7 +74,22 @@ add discovered work. See `CLAUDE.md` for conventions.
       engine on `sentencepiece.model` (unigram + NFKC), `gemma3_sentencepiece.model` (BPE, byte fallback,
       user-defined symbols) and `fake_gemma4.litertlm` (goldens: `tools/golden/make_tokenizer_golden.py`)
 - [x] `SentencePieceTokenizer` + ported `sentencepiece_tokenizer_test.cc`
-- [ ] SentencePiece NBest / sampling encodings, extra options (bos/eos/reverse) — not used by LiteRT-LM
+- [x] SentencePiece NBest / sampling encodings and extra options (2026-12-24), from sentencepiece 0.2.2 (the version
+      upstream pins in WORKSPACE / cmake; the port's earlier files were read from 0.2.3, which matches 0.2.2 in what they
+      port): `SetEncodeExtraOptions` / `SetDecodeExtraOptions` (bos, eos, reverse, unk / unk_piece, in order; also on
+      empty input; an invalid option keeps the ones before it), `NBestEncode` / `NBestEncodeAsPieces` /
+      `NBestEncodeWithScores`, `SampleEncode` / `SampleEncodeAsPieces` (nbest_size < 0: the lattice's
+      forward-filtering backward-sampling, 0 / 1: the best, > 1: one of the n best by exp(alpha * score); BPE-dropout
+      for BPE), `SampleEncodeAndScore` (with and without replacement, include_best), `CalculateEntropy`, `DecodePieces`,
+      the unigram `Lattice` (`UnigramLattice.cs`: Viterbi, forward algorithm, entropy, A* / Gumbel n-best with
+      libstdc++'s priority_queue order, Sample) and `SentencePieceRandom` (SetRandomGeneratorSeed). Goldens from the
+      sentencepiece 0.2.2 wheel (`tools/golden/make_sentencepiece_sampling_golden.py`, `SentencePieceSamplingTests`):
+      extra options, n-best ids / pieces / scores, entropies, BPE with alpha 0 / 1 exactly; sampled distributions
+      against the exact ones (from the n-best enumeration) and the wheel's empirical frequencies; sample scores equal
+      the wheel's for the same segmentation. Deviations: upstream's absl::BitGen is salted per process even when
+      seeded (two wheel runs with the same seed differ), so sampled draws cannot match upstream; the port samples
+      from System.Random, deterministic when seeded (a new seed resets the generators). The SentencePieceText /
+      NBestSentencePieceText protos (surfaces, offsets), serialized-proto and parallel APIs are not ported
 - [x] HuggingFace tokenizer (`Tokenizer/HuggingFaceTokenizer.cs`, `Tokenizer/HuggingFace/`): a port of what upstream
       uses of the Rust `tokenizers` crate 0.21.0 (through mlc-ai's tokenizers-cpp shim): added vocabulary (leftmost-
       longest matching, lstrip / rstrip / single_word / normalized, ids assigned like `add_tokens`), normalizers

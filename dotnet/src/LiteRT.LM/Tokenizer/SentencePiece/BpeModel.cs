@@ -1,4 +1,5 @@
-// Port of SentencePiece src/bpe_model.{h,cc} (Encode = SampleEncode with alpha 0: deterministic merges).
+// Port of SentencePiece src/bpe_model.{h,cc}: SampleEncode (BPE-dropout: each merge is skipped with probability
+// alpha) and Encode = SampleEncode with alpha 0 (deterministic merges).
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Sentencepiece;
@@ -99,7 +100,12 @@ internal sealed class BpeModel : ModelInterface
         h.RemoveAt(last);
     }
 
-    public override List<EncodedPiece> Encode(ReadOnlySpan<byte> normalized)
+    public override bool IsSampleEncodeAvailable => true;
+
+    public override List<EncodedPiece> Encode(ReadOnlySpan<byte> normalized) => SampleEncode(normalized, 0.0f);
+
+    /// <summary>Port of <c>SampleEncode</c>.</summary>
+    public override List<EncodedPiece> SampleEncode(ReadOnlySpan<byte> normalized, float alpha)
     {
         var output = new List<EncodedPiece>();
         if (Status != null || normalized.IsEmpty) return output;
@@ -131,7 +137,11 @@ internal sealed class BpeModel : ModelInterface
             if (IsUnused(id)) AddRevMerge(ref revMerge, piece, normalized, syms[left], syms[right]);
         }
 
-        MakeHeap(agenda);
+        // If alpha is >= 1.0, all merges are dropped, so the merging is skipped.
+        if (alpha < 1.0f) MakeHeap(agenda);
+        else agenda.Clear();
+        bool useDropout = alpha > 0.0f;
+        var randGen = useDropout ? SentencePieceRandom.GetRandomGenerator() : null;
         while (agenda.Count > 0)
         {
             var top = agenda[0];
@@ -144,6 +154,9 @@ internal sealed class BpeModel : ModelInterface
                 continue;
             }
             Pop(agenda);
+            // BPE-dropout (https://arxiv.org/pdf/1910.13267.pdf): the merge is skipped at random, which is equivalent
+            // to dropping it from the precomputed merges.
+            if (useDropout && SentencePieceRandom.Bernoulli(randGen!, alpha)) continue;
             ls.Length += rs.Length;
             ls.Next = rs.Next;
             if (rs.Next >= 0) syms[rs.Next].Prev = (int)top.Left;

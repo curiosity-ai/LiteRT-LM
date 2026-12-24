@@ -115,6 +115,24 @@ internal abstract class ModelInterface
 
     public abstract List<EncodedPiece> Encode(ReadOnlySpan<byte> normalized);
 
+    /// <summary>Port of <c>NBestEncode</c> (not implemented by default: empty).</summary>
+    public virtual List<(List<EncodedPiece> Pieces, float Score)> NBestEncode(ReadOnlySpan<byte> normalized, int nbestSize) => [];
+
+    /// <summary>Port of <c>SampleEncode</c> (not implemented by default: empty).</summary>
+    public virtual List<EncodedPiece> SampleEncode(ReadOnlySpan<byte> normalized, float alpha) => [];
+
+    /// <summary>Port of <c>SampleEncodeAndScore</c> (not implemented by default: one empty result).</summary>
+    public virtual List<(List<EncodedPiece> Pieces, float Score)> SampleEncodeAndScore(ReadOnlySpan<byte> normalized, float alpha, int samples,
+        bool wor, bool includeBest) => [([], 0.0f)];
+
+    /// <summary>Port of <c>CalculateEntropy</c> (not implemented by default: 0).</summary>
+    public virtual float CalculateEntropy(ReadOnlySpan<byte> normalized, float alpha) => 0.0f;
+
+    public virtual bool IsSampleEncodeAvailable => false;
+    public virtual bool IsNBestEncodeAvailable => false;
+    public virtual bool IsSampleEncodeAndScoreAvailable => false;
+    public virtual bool IsCalculateEntropyAvailable => false;
+
     public int PieceToId(ReadOnlySpan<byte> piece)
     {
         if (ReservedIdMap.GetAlternateLookup<ReadOnlySpan<byte>>().TryGetValue(piece, out int id)) return id;
