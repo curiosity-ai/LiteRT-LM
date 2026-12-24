@@ -3,28 +3,13 @@
 // prefill lengths (the position inputs of the prefill signatures) and decode batch size (the logits outputs), and
 // builds the LiteRT environment's magic number configs (magic number -> target number, per signature prefix) and
 // verifications (signatures checked against the test_* signatures of the same shapes) for the executor settings.
-// Port notes: LiteRT's MagicNumberConfigs / MagicNumberVerifications C structs (litert_magic_number_options.h) are
-// the records below, and the environment options that carry them are EnvironmentOption values. The C# LiteRT port
-// has no magic number environment options yet, so the executors do not apply them: models run at the sizes they
-// were exported with. ABSL_LOG warnings are not ported.
+// The options go to the LiteRT environment (LiteRtUtil.CreateEnvironment), whose compiled models replace the magic
+// numbers. Port note: ABSL_LOG warnings are not ported.
 using LiteRT;
 using LiteRT.LM.Components;
 using LlmModelType = Litert.Lm.Proto.LlmMetadata.Types.TfLiteModelType;
 
 namespace LiteRT.LM.Executor;
-
-/// <summary>Port of <c>LiteRtMagicNumberConfig</c>: replace <see cref="MagicNumber"/> by <see cref="TargetNumber"/> in
-/// the signatures whose key starts with <see cref="SignaturePrefix"/> (every signature when null).</summary>
-public sealed record MagicNumberConfig(long MagicNumber, long TargetNumber, string? SignaturePrefix);
-
-/// <summary>Port of <c>LiteRtMagicNumberVerification</c>.</summary>
-public sealed record MagicNumberVerification(string Signature, string TestSignature, bool IsSuperset);
-
-/// <summary>Port of <c>EnvironmentOptions::Tag</c> (the magic number tags).</summary>
-public enum EnvironmentOptionTag { MagicNumberConfigs, MagicNumberVerifications }
-
-/// <summary>Port of <c>EnvironmentOptions::Option</c>.</summary>
-public sealed record EnvironmentOption(EnvironmentOptionTag Tag, object Value);
 
 /// <summary>Port of <c>MagicNumberConfigsHelper</c>.</summary>
 public sealed class MagicNumberConfigsHelper
@@ -54,10 +39,10 @@ public sealed class MagicNumberConfigsHelper
 
     /// <summary>The magic number configs of the last <see cref="GetLiteRtEnvOptions"/> (<c>magic_number_configs()</c>;
     /// null when the model has no magic numbers).</summary>
-    public IReadOnlyList<MagicNumberConfig>? MagicNumberConfigs { get; private set; }
+    public MagicNumberConfigs? MagicNumberConfigs { get; private set; }
 
     /// <summary>The magic number verifications (<c>magic_number_verifications()</c>; null when none were made).</summary>
-    public IReadOnlyList<MagicNumberVerification>? MagicNumberVerifications { get; private set; }
+    public MagicNumberVerifications? MagicNumberVerifications { get; private set; }
 
     // A failed LITERT_RETURN_IF_ERROR / LITERT_ASSIGN_OR_RETURN of the model inspection.
     private sealed class InspectionException(string message) : Exception(message);
@@ -245,7 +230,7 @@ public sealed class MagicNumberConfigsHelper
     /// verifications, if <see cref="AdvancedSettings.VerifyMagicNumbers"/>) for the prefill-decode model of
     /// <paramref name="resources"/> and <paramref name="executorSettings"/>; empty when the model has no magic
     /// numbers.</summary>
-    public List<EnvironmentOption> GetLiteRtEnvOptions(ModelResources resources, LlmExecutorSettings executorSettings)
+    public List<EnvironmentOptions.Option> GetLiteRtEnvOptions(ModelResources resources, LlmExecutorSettings executorSettings)
     {
         Model model;
         try
@@ -276,7 +261,7 @@ public sealed class MagicNumberConfigsHelper
         int prefillConfigIndexBase = 0;
         if (contextMagicNumber > 0) ++prefillConfigIndexBase;
         if (magic.NumOutputCandidates > 0) ++prefillConfigIndexBase;
-        var configs = new MagicNumberConfig?[prefillConfigIndexBase + magic.PrefillLengths.Count];
+        var configs = new MagicNumberConfig[prefillConfigIndexBase + magic.PrefillLengths.Count];
 
         var advanced = executorSettings.AdvancedSettings ?? new AdvancedSettings();
         var target = new MagicNumbers();
@@ -327,7 +312,7 @@ public sealed class MagicNumberConfigsHelper
             for (int i = 0; i < magic.PrefillLengths.Count; i++)
                 configs[prefillConfigIndexBase + i] = new MagicNumberConfig(magic.PrefillLengths[i], target.PrefillLengths[i], PrefillSignaturePrefix);
         }
-        MagicNumberConfigs = [.. configs.Select(c => c!)];
+        MagicNumberConfigs = new MagicNumberConfigs(configs);
         MagicNumberVerifications = null;
 
         if (advanced.VerifyMagicNumbers)
@@ -340,11 +325,12 @@ public sealed class MagicNumberConfigsHelper
             catch (Exception e) when (e is InspectionException or LiteRtException)
             {
             }
-            if (pairs is { Count: > 0 }) MagicNumberVerifications = [.. pairs.Select(p => new MagicNumberVerification(p.Signature, p.TestSignature, true))];
+            if (pairs is { Count: > 0 }) MagicNumberVerifications = new MagicNumberVerifications(pairs.Select(p => new MagicNumberVerification(p.Signature, p.TestSignature, true)));
         }
 
-        var options = new List<EnvironmentOption> { new(EnvironmentOptionTag.MagicNumberConfigs, MagicNumberConfigs) };
-        if (MagicNumberVerifications != null) options.Add(new EnvironmentOption(EnvironmentOptionTag.MagicNumberVerifications, MagicNumberVerifications));
+        var options = new List<EnvironmentOptions.Option> { new(EnvironmentOptions.Tag.MagicNumberConfigs, MagicNumberConfigs) };
+        if (MagicNumberVerifications != null)
+            options.Add(new EnvironmentOptions.Option(EnvironmentOptions.Tag.MagicNumberVerifications, MagicNumberVerifications));
         return options;
     }
 }

@@ -48,6 +48,9 @@ public sealed class EngineSettings
     /// <summary>The default speculative decoding (MTP) configuration of the engine's sessions
     /// (SetSpeculativeDecodingConfig); a mode other than Off loads the MTP drafter with the engine.</summary>
     public SpeculativeDecodingConfig SpeculativeDecodingConfig { get; set; } = new();
+    /// <summary>The main executor's advanced settings (GetAdvancedSettings); null for the defaults. The engine reads the
+    /// magic number fields (CreateEnvironment) and passes the others to the executor.</summary>
+    public AdvancedSettings? AdvancedSettings { get; set; }
 
     /// <summary>The benchmark parameters (GetBenchmarkParams); benchmarking is enabled when they are set.</summary>
     public BenchmarkParams? BenchmarkParams { get; set; }
@@ -260,7 +263,8 @@ public sealed class Engine : IDisposable
                         if (modelType == LlmMetadata.Types.TfLiteModelType.TfLitePrefillDecode && env is null)
                         {
                             if (llmMetadata is null) throw LiteRtLmException.Internal("LlmMetadata must be parsed before TFLiteModel.");
-                            env = LiteRT.Environment.Create();
+                            env = LiteRtUtil.CreateEnvironment(settings, resources,
+                                LiteRtUtil.ResolveMaxNumTokens(settings.MaxNumTokens, llmMetadata.MaxNumTokens)).Env;
                         }
                         break;
                     }
@@ -414,7 +418,10 @@ public sealed class Engine : IDisposable
         if (!streamed) benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Executor);
         int maxNumTokens = settings.MaxNumTokens;
         if (maxNumTokens == 0 && metadata is { MaxNumTokens: > 0 }) maxNumTokens = metadata.MaxNumTokens;
-        var env = streamedEnv ?? LiteRT.Environment.Create();
+        // CreateEnvironment: the LiteRT environment with the magic number options of the model (applied when the
+        // executors compile their models).
+        var env = streamedEnv ?? LiteRtUtil.CreateEnvironment(settings, resources,
+            LiteRtUtil.ResolveMaxNumTokens(settings.MaxNumTokens, metadata?.MaxNumTokens ?? 0)).Env;
         // InitializeAuxiliaryExecutorComponents: the embedding lookups of models that take embeddings.
         var (embeddingLookup, perLayerEmbeddingLookup) = ExecutorUtils.InitializeEmbeddingLookups(env, resources);
         LlmLiteRtCompiledModelExecutor executor;
@@ -425,7 +432,7 @@ public sealed class Engine : IDisposable
                 new LlmExecutorSettings
                 {
                     Backend = settings.Backend, MaxNumTokens = maxNumTokens, NumThreads = settings.NumThreads,
-                    SpeculativeDecodingConfig = settings.SpeculativeDecodingConfig,
+                    SpeculativeDecodingConfig = settings.SpeculativeDecodingConfig, AdvancedSettings = settings.AdvancedSettings,
                 },
                 env, model, embeddingLookup, perLayerEmbeddingLookup, GetModel, resources);
         }

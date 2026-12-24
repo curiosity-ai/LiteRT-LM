@@ -527,7 +527,7 @@ public sealed class EmbeddingEngineImpl : EmbeddingEngine
         // The streamed path cannot resolve the settings up front: the metadata they depend on arrives partway through
         // the stream. Run whenever a section feeds into the settings, and before anything reads them.
         void ResolveAndValidate() => ResolveAndValidateSettings(resources, settings, embeddingMetadata);
-        LiteRT.Environment Env() => env ??= LiteRT.Environment.Create();
+        LiteRT.Environment Env() => env ??= Util.LiteRtUtil.CreateEnvironment(settings, resources).Env;
 
         try
         {
@@ -799,7 +799,8 @@ public sealed class EmbeddingEngineImpl : EmbeddingEngine
             return tokenizer;
         });
         // The engine owns the resources and the environment (disposed by Create on failure).
-        var engine = (EmbeddingEngineImpl)Create(resources, LiteRT.Environment.Create(), tokenizerTask, settings, benchmarkInfo);
+        var engine = (EmbeddingEngineImpl)Create(resources, Util.LiteRtUtil.CreateEnvironment(settings, resources).Env, tokenizerTask, settings,
+            benchmarkInfo);
         if (benchmarkInfo is not null) engine.GetMutableBenchmarkInfo().InitPhaseRecord(BenchmarkInfo.InitPhase.Tokenizer, tokenizerDuration);
         return engine;
     }

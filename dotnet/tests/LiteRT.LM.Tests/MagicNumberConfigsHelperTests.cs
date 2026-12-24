@@ -65,7 +65,7 @@ public sealed class MagicNumberConfigsHelperTests
 
     public static TheoryData<string> CaseNames => [.. Cases.Keys];
 
-    private static (MagicNumberConfigsHelper Helper, List<EnvironmentOption> Options) Run(Model model, int maxNumTokens, AdvancedSettings? advanced)
+    private static (MagicNumberConfigsHelper Helper, List<EnvironmentOptions.Option> Options) Run(Model model, int maxNumTokens, AdvancedSettings? advanced)
     {
         var settings = new LlmExecutorSettings { MaxNumTokens = maxNumTokens, AdvancedSettings = advanced };
         var helper = new MagicNumberConfigsHelper();
@@ -87,15 +87,16 @@ public sealed class MagicNumberConfigsHelperTests
             Assert.Null(helper.MagicNumberVerifications);
             return;
         }
-        Assert.Equal(c.Configs, helper.MagicNumberConfigs);
-        Assert.Equal(EnvironmentOptionTag.MagicNumberConfigs, options[0].Tag);
+        Assert.Equal(c.Configs, helper.MagicNumberConfigs!.Configs.ToArray());
+        Assert.Same(helper.MagicNumberConfigs, options[0].Value);
+        Assert.Equal(EnvironmentOptions.Tag.MagicNumberConfigs, options[0].Tag);
         if (c.Verifications == null)
         {
             Assert.Null(helper.MagicNumberVerifications);
             return;
         }
-        Assert.Equal(c.Verifications.Select(v => new MagicNumberVerification(v.Signature, v.TestSignature, IsSuperset: true)), helper.MagicNumberVerifications);
-        Assert.Equal(EnvironmentOptionTag.MagicNumberVerifications, options[1].Tag);
+        Assert.Equal(c.Verifications.Select(v => new MagicNumberVerification(v.Signature, v.TestSignature, IsSuperset: true)), helper.MagicNumberVerifications!.Verifications.ToArray());
+        Assert.Equal(EnvironmentOptions.Tag.MagicNumberVerifications, options[1].Tag);
     }
 
     [Fact]
@@ -105,7 +106,7 @@ public sealed class MagicNumberConfigsHelperTests
         {
             var (helper, options) = Run(Models["ContextLength"].Value, context, new AdvancedSettings { AllowContextLengthExpansion = true });
             Assert.Single(options);
-            Assert.Equal(C(8209, context, null), helper.MagicNumberConfigs![0]);
+            Assert.Equal(C(8209, context, null), helper.MagicNumberConfigs!.Configs[0]);
         }
     }
 
@@ -115,10 +116,10 @@ public sealed class MagicNumberConfigsHelperTests
         var (helper, options) = Run(Models["DecodeBatch"].Value, 262144,
             new AdvancedSettings { PrefillBatchSizes = [8192], NumOutputCandidates = 20, AllowContextLengthExpansion = true });
         Assert.Single(options);
-        Assert.Equal(3, helper.MagicNumberConfigs!.Count);
-        Assert.Equal(262144, helper.MagicNumberConfigs[0].TargetNumber);
-        Assert.Equal(8, helper.MagicNumberConfigs[1].TargetNumber);
-        Assert.Equal(4096, helper.MagicNumberConfigs[2].TargetNumber);
+        Assert.Equal(3, helper.MagicNumberConfigs!.NumConfigs);
+        Assert.Equal(262144, helper.MagicNumberConfigs.Configs[0].TargetNumber);
+        Assert.Equal(8, helper.MagicNumberConfigs.Configs[1].TargetNumber);
+        Assert.Equal(4096, helper.MagicNumberConfigs.Configs[2].TargetNumber);
     }
 
     // BuildModel: the signatures of (key, inputs of (name, shape)), each with a "logits" output of shape [1, 1, 16].
@@ -153,7 +154,7 @@ public sealed class MagicNumberConfigsHelperTests
     {
         using var model = Model.CreateFromBuffer(buffer);
         var (helper, _) = Run(model, maxNumTokens, advanced);
-        return ([.. (helper.MagicNumberConfigs ?? []).Select(c => (c.MagicNumber, c.TargetNumber))], helper.MagicNumberVerifications?.Count ?? 0);
+        return ([.. (helper.MagicNumberConfigs?.Configs.ToArray() ?? []).Select(c => (c.MagicNumber, c.TargetNumber))], (int)(helper.MagicNumberVerifications?.NumVerifications ?? 0));
     }
 
     [Fact]

@@ -306,8 +306,23 @@ add discovered work. See `CLAUDE.md` for conventions.
       prefill batch sizes, output candidates, context length expansion, verification) + ported
       `magic_number_configs_helper_test.cc` (all 31 cases, on runtime/testdata/magic_test_*.tflite and the in-code
       idx_block models)
-- [ ] Apply the magic-number configs / verifications: the LiteRT port has no environment options for them, so
-      `GetLiteRtEnvOptions`' results are computed but not passed on (models with magic numbers keep their shapes)
+- [x] Apply the magic-number configs / verifications (2026-12-24): the LiteRT port now has upstream's environment
+      options and replaces the magic numbers when a model is compiled (magic_number_utils.cc, LiteRT commit c5f24b7);
+      `MagicNumberConfigsHelper` returns LiteRT's `EnvironmentOptions.Option`s (`MagicNumberConfigs` /
+      `MagicNumberVerifications`), and `Util/LiteRtUtil.cs` ports litert_util.cc's `CreateEnvironment` (engine: the
+      magic number options of the prefill-decode model for CPU / GPU / an NPU model without TF_LITE_AUX unless
+      `AdvancedSettings.ConfigureMagicNumbers` is off, and `AutoRegisterAccelerators`; embedding engine: the
+      accelerators), which `Engine` (also when streaming) and `EmbeddingEngine` now create their environment with.
+      `EngineSettings.AdvancedSettings` (passed to the executor too). The max_num_tokens the configs are computed for is
+      upstream's after MaybeUpdateAndValidate (`ResolveMaxNumTokens`: settings, else metadata, else 4096). Tests:
+      litert_util_test's magic number and accelerator cases (`LiteRtUtilTests`), the executor on the replaced
+      magic_test_* models (verifications pass, KV cache / logits / prefill lengths have the targets), upstream's compiled
+      model with the helper's configs (`tools/golden/make_magic_number_golden.py`: shapes of every signature and decode
+      logits / KV entries of magic_test_both and magic_test_decode_batch), and upstream's engine on a .litertlm of
+      magic_test_both (`tools/golden/make_magic_number_engine_golden.py`, `MagicNumberEngineGoldenTests`: same greedy
+      text, KV cache of 1280 entries). None of the repository's .litertlm test models (nor Qwen3-0.6B) has magic
+      numbers, so their engines are unchanged. Not ported (see LiteRtUtil.cs): the NPU options, the logger severity,
+      GPU_ARTISAN / custom backends and the sampler backend of the accelerator mask
 - [x] `FakeLlmExecutor` / `DiffusionLlmFakeLlmExecutor` (`tests/LiteRT.LM.Tests/FakeLlmExecutor.cs`; upstream's target is
       testonly) with fake_llm_executor_test.cc ported (`FakeLlmExecutorTests`). For it, the executor interface
       `LlmExecutor` (llm_executor_base.h: `Executor/LlmExecutor.cs`, with `ExecutorDecodeParams` / `ExecutorPrefillParams`

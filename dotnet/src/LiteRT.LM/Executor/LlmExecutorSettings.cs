@@ -22,6 +22,8 @@ public sealed class AdvancedSettings
     /// <summary>Whether a max_num_tokens above the exported context magic number expands the context (the caller
     /// validates the model's position support).</summary>
     public bool AllowContextLengthExpansion { get; set; }
+    /// <summary>Whether the LiteRT environment gets the magic number configs of the model (CreateEnvironment).</summary>
+    public bool ConfigureMagicNumbers { get; set; } = true;
     /// <summary>Whether the magic number configs are verified against the model's test_* signatures.</summary>
     public bool VerifyMagicNumbers { get; set; }
 }

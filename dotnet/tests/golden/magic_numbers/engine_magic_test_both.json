@@ -1,0 +1,34 @@
+{
+ "metadata": "start_token { token_ids { ids: 2 } }\nstop_tokens { token_ids { ids: 1 } }\nllm_model_type { generic_model {} }\n",
+ "max_num_tokens": 1280,
+ "max_output_tokens": 8,
+ "cases": [
+  {
+   "prompt": "Hello",
+   "texts": [
+    "itediteditedstepठाठाठाठा"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "texts": [
+    " ಬ ಬ ಬ ಬ ಬ ಬ ಬ ಬ"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "texts": [
+    " waินินินินินินิน"
+   ],
+   "scores": [
+    0.0
+   ]
+  }
+ ]
+}
