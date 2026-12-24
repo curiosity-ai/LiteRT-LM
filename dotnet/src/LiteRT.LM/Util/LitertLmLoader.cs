@@ -127,7 +127,7 @@ public sealed class LitertLmLoader : IDisposable
         }
     }
 
-    private static LitertlmHeader ReadHeader(ReadOnlySpan<byte> data)
+    internal static LitertlmHeader ReadHeader(ReadOnlySpan<byte> data)
     {
         try
         {

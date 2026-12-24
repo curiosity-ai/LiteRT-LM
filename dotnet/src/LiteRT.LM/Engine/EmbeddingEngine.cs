@@ -4,8 +4,9 @@
 // and audio by the vision / audio executors, eagerly or on first use), and the embedding executor turns them into one
 // vector, optionally truncated and L2-normalized.
 // Port notes:
-// - CreateStreamingWeights is not ported (it needs the streaming .litertlm loader, LitertLmStreamingLoader); a
-//   DataStream model asset fails with Unimplemented.
+// - CreateStreamingWeights (a DataStream model asset, read section by section with LitertLmStreamingLoader into
+//   ModelResourcesStreaming): only the CPU text encoder is ported, so its weights are always read into host memory; a
+//   weights stream kept for another backend is dropped when CompileTextEncoder rejects the backend.
 // - The LiteRT vision and audio executors of the port do not profile (their StartProfiling / StopProfiling report
 //   empty stats), so the engine's executor stats only hold the embedding executor's with them.
 // - Errors that upstream returns through LITERT_ASSIGN_OR_RETURN / LITERT_RETURN_IF_ERROR get the status codes of
@@ -19,6 +20,7 @@ using LiteRT.LM.Executor;
 using LiteRT.LM.Executor.Audio;
 using LiteRT.LM.Executor.Embedding;
 using LiteRT.LM.Executor.Vision;
+using LiteRT.LM.Util;
 using EmbeddingModelType = Litert.Lm.Proto.EmbeddingMetadata.Types.TfLiteModelType;
 using EmbeddingModelTypeProto = Litert.Lm.Proto.EmbeddingModelType;
 
@@ -504,13 +506,296 @@ public sealed class EmbeddingEngineImpl : EmbeddingEngine
             resources.GetTFLiteModel(EmbeddingModelType.TfLiteAudioEncoderHw) ?? throw LiteRtLmException.Internal("The audio encoder model is null."),
             resources.HasTFLiteModel(EmbeddingModelType.TfLiteAudioAdapter) ? resources.GetTFLiteModel(EmbeddingModelType.TfLiteAudioAdapter) : null);
 
+    /// <summary>Port of <c>CreateStreamingWeights</c>: the engine of a .litertlm model read section by section from the
+    /// data stream of the main executor settings' model assets. The text encoder (and the embedder) are compiled as soon
+    /// as their weights are in host memory; the vision and audio encoders are created eagerly (lazy loading needs the
+    /// stream again).</summary>
+    public static EmbeddingEngine CreateStreamingWeights(EmbeddingEngineSettings settings)
+    {
+        // With LazyLoadMultimodalEncoders, upstream logs that the encoders are loaded at creation time.
+        var dataStream = settings.MainExecutorSettings.ModelAssets.GetDataStream();
+        var loader = new LitertLmStreamingLoader(dataStream);
+        loader.LoadHeader();
+
+        EmbeddingMetadata? embeddingMetadata = null;
+        Tokenizer.Tokenizer? tokenizer = null;
+        LiteRT.Environment? env = null;
+        EmbeddingLookupManager? embeddingLookup = null, perLayerEmbeddingLookup = null;
+        CompiledTextEncoderInfo? compiledTextEncoderInfo = null;
+        SelectedSignaturesInfo? selectedTextSignaturesInfo = null;
+        BenchmarkInfo? benchmarkInfo = null;
+        if (settings.IsBenchmarkEnabled)
+        {
+            benchmarkInfo = new BenchmarkInfo(settings.BenchmarkParams!);
+            benchmarkInfo.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Total);
+        }
+        var resources = new ModelResourcesStreaming();
+        // The stream of the text encoder's TFLiteWeights section, from which its weights are uploaded while it is
+        // compiled (not on the CPU).
+        DataStream? textEncoderWeightsStream = null;
+        VisionLiteRtCompiledModelExecutor? visionExecutor = null;
+        AudioLiteRtCompiledModelExecutor? audioExecutor = null;
+        EmbeddingLiteRtCompiledModelExecutor? embeddingExecutor = null;
+
+        // The streamed path cannot resolve the settings up front: the metadata they depend on arrives partway through
+        // the stream. Run whenever a section feeds into the settings, and before anything reads them.
+        void ResolveAndValidate() => ResolveAndValidateSettings(resources, settings, embeddingMetadata);
+        LiteRT.Environment Env() => env ??= LiteRT.Environment.Create();
+
+        try
+        {
+            settings.Validate();
+            for (;;)
+            {
+                var section = loader.GetNextSection();
+                if (section is null) break;
+                // The section's stream is dropped (its section discarded) at the end of the iteration, unless it is the
+                // text encoder's weights stream kept for its compilation.
+                var sectionStream = section.DataStream;
+                ulong size = section.Section.EndOffset - section.Section.BeginOffset;
+                try
+                {
+                switch (section.Section.DataType)
+                {
+                    case Schema.AnySectionDataType.None:
+                    case Schema.AnySectionDataType.GenericBinaryData:
+                    case Schema.AnySectionDataType.Deprecated:
+                        // "Skipping non-essential section".
+                        break;
+                    case Schema.AnySectionDataType.EmbeddingMetadataProto:
+                    {
+                        var buffer = Engine.ReadSectionIntoHostBuffer(section, "EmbeddingMetadataProto");
+                        try
+                        {
+                            embeddingMetadata = EmbeddingMetadata.Parser.ParseFrom(buffer);
+                        }
+                        catch (Google.Protobuf.InvalidProtocolBufferException)
+                        {
+                            throw LiteRtLmException.Internal("Failed to parse EmbeddingMetadataProto");
+                        }
+                        resources.SetEmbeddingMetadata(embeddingMetadata);
+                        ResolveAndValidate();
+                        break;
+                    }
+                    case Schema.AnySectionDataType.SpTokenizer:
+                    {
+                        benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Tokenizer);
+                        var buffer = Engine.ReadSectionIntoHostBuffer(section, "SP_Tokenizer");
+                        tokenizer = Tokenizer.SentencePieceTokenizer.CreateFromBuffer(buffer);
+                        benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Tokenizer);
+                        break;
+                    }
+                    case Schema.AnySectionDataType.HfTokenizerZlib:
+                    {
+                        benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Tokenizer);
+                        var compressed = Engine.ReadSectionIntoHostBuffer(section, "HF_Tokenizer_Zlib");
+                        byte[] json;
+                        try
+                        {
+                            json = Schema.LitertlmReader.DecompressData(compressed);
+                        }
+                        catch (Schema.LitertlmException e)
+                        {
+                            throw LiteRtLmException.Internal(e.Message);
+                        }
+                        tokenizer = Tokenizer.HuggingFaceTokenizer.CreateFromJson(System.Text.Encoding.UTF8.GetString(json));
+                        benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Tokenizer);
+                        break;
+                    }
+                    case Schema.AnySectionDataType.TFLiteModel:
+                    {
+                        if (section.BufferKey.ModelType is not { } modelTypeStr)
+                            throw LiteRtLmException.InvalidArgument("Model type is not set for TFLiteModel section.");
+                        var modelType = ParseEmbeddingModelType(modelTypeStr);
+                        resources.SetModelBuffer(modelTypeStr, Engine.ReadSectionIntoHostBuffer(section, modelTypeStr));
+                        if (modelType == EmbeddingModelType.TfLiteTextEncoder) Env();
+                        break;
+                    }
+                    case Schema.AnySectionDataType.TFLiteWeights:
+                    {
+                        if (section.BufferKey.ModelType is not { } modelTypeStr)
+                            throw LiteRtLmException.InvalidArgument("Model type is not set for TFLiteWeights section.");
+                        var modelType = ParseEmbeddingModelType(modelTypeStr);
+                        switch (modelType)
+                        {
+                            case EmbeddingModelType.TfLitePerLayerEmbedder:
+                                resources.SetWeightsFromStream(modelType, section.DataStream!, size);
+                                break;
+                            case EmbeddingModelType.TfLiteEmbedder:
+                                resources.SetWeightsFromStream(modelType, section.DataStream!, size);
+                                Env();
+                                if (HasModel(resources, EmbeddingModelType.TfLiteEmbedder))
+                                {
+                                    // Port note: the lookups of an earlier embedder weights section are replaced.
+                                    embeddingLookup?.Dispose();
+                                    perLayerEmbeddingLookup?.Dispose();
+                                    (embeddingLookup, perLayerEmbeddingLookup) = ExecutorUtils.InitializeEmbeddingLookups(Env(), resources);
+                                }
+                                break;
+                            case EmbeddingModelType.TfLiteTextEncoder:
+                                // Last chance to resolve the settings: the backend decides how the weights are handed to
+                                // the compiler, and compiling below freezes them.
+                                ResolveAndValidate();
+                                if (settings.MainExecutorSettings.Backend == Backend.Cpu)
+                                {
+                                    // The CPU backend restores external weights from host memory and cannot consume a
+                                    // weights stream, so read them in here.
+                                    resources.SetWeightsFromStream(modelType, section.DataStream!, size);
+                                }
+                                else
+                                {
+                                    // Kept past this iteration: the stream is dropped once the encoder is compiled.
+                                    textEncoderWeightsStream = section.DataStream;
+                                }
+                                Env();
+                                if (HasModel(resources, EmbeddingModelType.TfLiteTextEncoder))
+                                {
+                                    selectedTextSignaturesInfo = SetTextEncoderSignaturesFromSettings(resources, settings);
+                                    compiledTextEncoderInfo = EmbeddingLiteRtCompiledModelExecutor.CompileTextEncoder(settings.MainExecutorSettings, Env(),
+                                        resources, TakeStream(ref textEncoderWeightsStream));
+                                }
+                                break;
+                            case EmbeddingModelType.TfLiteVisionEncoder:
+                            case EmbeddingModelType.TfLiteVisionAdapter:
+                            case EmbeddingModelType.TfLiteAudioEncoderHw:
+                            case EmbeddingModelType.TfLiteAudioAdapter:
+                                // Vision and audio weights are always stored in host memory before being loaded.
+                                resources.SetWeightsFromStream(modelType, section.DataStream!, size);
+                                break;
+                            default:
+                                // No other model is compiled from streamed weights; the section is discarded when its
+                                // stream is dropped.
+                                break;
+                        }
+                        break;
+                    }
+                    default:
+                        // "Unhandled section data type".
+                        break;
+                }
+                }
+                finally
+                {
+                    if (!ReferenceEquals(sectionStream, textEncoderWeightsStream)) (sectionStream as IDisposable)?.Dispose();
+                }
+            }
+
+            // Covers bundles that never hit a resolution point above, e.g. ones without a metadata section.
+            ResolveAndValidate();
+            if (tokenizer is null) throw LiteRtLmException.InvalidArgument("Tokenizer cannot be null.");
+            Env();
+            if (embeddingLookup is null) (embeddingLookup, perLayerEmbeddingLookup) = ExecutorUtils.InitializeEmbeddingLookups(Env(), resources);
+            if (compiledTextEncoderInfo is null)
+            {
+                selectedTextSignaturesInfo ??= SetTextEncoderSignaturesFromSettings(resources, settings);
+                compiledTextEncoderInfo = EmbeddingLiteRtCompiledModelExecutor.CompileTextEncoder(settings.MainExecutorSettings, Env(), resources,
+                    TakeStream(ref textEncoderWeightsStream));
+            }
+
+            // vision_tokens_per_image defaults to the metadata's.
+            if (settings.VisionExecutorSettings is not null && !settings.VisionTokensPerImage.HasValue && settings.EmbeddingMetadata is { } md &&
+                GetVisionTokensPerImageFromMetadata(md) is int fromMetadata && fromMetadata > 0)
+                settings.VisionTokensPerImage = fromMetadata;
+
+            bool hasVisionEncoder = HasModel(resources, EmbeddingModelType.TfLiteVisionEncoder);
+            SelectedVisionSignatureInfo? selectedVisionSignatureInfo = null;
+            if (settings.VisionTokensPerImage is int visionTokensPerImage)
+            {
+                if (settings.VisionExecutorSettings is null) throw LiteRtLmException.FailedPrecondition("Vision executor settings are not configured.");
+                if (visionTokensPerImage <= 0) throw LiteRtLmException.InvalidArgument($"vision_tokens_per_image must be positive, got: {visionTokensPerImage}");
+                LiteRtStatusMacros.Propagate(() => ResolveMinVisionTokensPerImage(settings, visionTokensPerImage));
+                int poolingKernelSize = 1;
+                if (settings.EmbeddingMetadata?.EmbeddingModelType?.EmbeddingGemmaV2 is { } g) poolingKernelSize = g.PoolingKernelSize > 0 ? g.PoolingKernelSize : 3;
+                int maxNumPatches = visionTokensPerImage * poolingKernelSize * poolingKernelSize;
+                var metadata = settings.GetMutableEmbeddingMetadata();
+                metadata.EmbeddingModelType ??= new EmbeddingModelTypeProto();
+                metadata.EmbeddingModelType.EmbeddingGemmaV2 ??= new EmbeddingGemmaV2();
+                metadata.EmbeddingModelType.EmbeddingGemmaV2.MaxNumPatches = maxNumPatches;
+                if (poolingKernelSize > 1) metadata.EmbeddingModelType.EmbeddingGemmaV2.PoolingKernelSize = poolingKernelSize;
+                // The value may come from the model metadata rather than the caller, so a text-only model must still be
+                // usable (upstream logs a warning).
+                if (hasVisionEncoder)
+                    selectedVisionSignatureInfo = LiteRtStatusMacros.Propagate(() => SelectAndApplyVisionSignatures(resources, visionTokensPerImage,
+                        settings.MinVisionTokensPerImage, maxNumPatches, settings.VisionExecutorSettings));
+            }
+
+            var specialTokens = new SpecialTokens();
+            ImagePreprocessParameter? imagePreprocessParameter = null;
+            AudioPreprocessor? audioPreprocessor = null;
+            if (settings.EmbeddingMetadata is { } resolved)
+            {
+                specialTokens = LiteRtStatusMacros.Propagate(() => ExtractSpecialTokens(resolved, tokenizer));
+                imagePreprocessParameter = ExtractImagePreprocessParameter(resolved);
+                audioPreprocessor = LiteRtStatusMacros.Propagate(() => ExtractAudioPreprocessor(resolved));
+            }
+
+            benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Executor);
+            if (hasVisionEncoder && settings.VisionExecutorSettings is { } visionSettings)
+            {
+                visionExecutor = LiteRtStatusMacros.Propagate(() => CreateVisionExecutor(visionSettings, Env(), resources));
+                // The weights are kept in host memory only on the CPU (the adapter always runs on the CPU).
+                if (visionSettings.EncoderBackend != Backend.Cpu) resources.ReleaseWeights(EmbeddingModelType.TfLiteVisionEncoder);
+            }
+            if (HasModel(resources, EmbeddingModelType.TfLiteAudioEncoderHw) && settings.AudioExecutorSettings is { } audioSettings)
+            {
+                audioExecutor = LiteRtStatusMacros.Propagate(() => CreateAudioExecutor(audioSettings, Env(), resources));
+                if (audioSettings.Backend != Backend.Cpu) resources.ReleaseWeights(EmbeddingModelType.TfLiteAudioEncoderHw);
+            }
+            specialTokens.HasEndOfVisionModel = HasModel(resources, EmbeddingModelType.TfLiteEndOfVision);
+            specialTokens.HasEndOfAudioModel = HasModel(resources, EmbeddingModelType.TfLiteEndOfAudio);
+            var imagePreprocessor = imagePreprocessParameter is not null ? new StbImagePreprocessor() : null;
+
+            var info = compiledTextEncoderInfo;
+            var lookup = embeddingLookup;
+            var perLayerLookup = perLayerEmbeddingLookup;
+            embeddingExecutor = LiteRtStatusMacros.Propagate(() =>
+                EmbeddingLiteRtCompiledModelExecutor.Create(settings.MainExecutorSettings, Env(), resources, lookup, perLayerLookup, info));
+            // The executor owns them now.
+            compiledTextEncoderInfo = null;
+            embeddingLookup = perLayerEmbeddingLookup = null;
+            benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Executor);
+            benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Total);
+            var engine = new EmbeddingEngineImpl(Env(), tokenizer, embeddingExecutor, visionExecutor, audioExecutor, benchmarkInfo, specialTokens,
+                imagePreprocessor, imagePreprocessParameter, audioPreprocessor, settings.EmbeddingMetadata, selectedTextSignaturesInfo,
+                selectedVisionSignatureInfo, null)
+            {
+                _ownedResources = resources,
+            };
+            return engine;
+        }
+        catch
+        {
+            (textEncoderWeightsStream as IDisposable)?.Dispose();
+            embeddingExecutor?.Dispose();
+            compiledTextEncoderInfo?.Dispose();
+            embeddingLookup?.Dispose();
+            perLayerEmbeddingLookup?.Dispose();
+            visionExecutor?.Dispose();
+            audioExecutor?.Dispose();
+            resources.Dispose();
+            env?.Dispose();
+            throw;
+        }
+
+        static DataStream? TakeStream(ref DataStream? stream)
+        {
+            var taken = stream;
+            stream = null;
+            return taken;
+        }
+    }
+
+    /// <summary>Port of <c>ParseEmbeddingModelType</c>: TF_LITE_MODEL_TYPE_UNSPECIFIED for a model type that is not of the
+    /// embedding capability.</summary>
+    private static EmbeddingModelType ParseEmbeddingModelType(string modelTypeStr) =>
+        ModelResources.TryParseTfLiteModelType(modelTypeStr.ToUpperInvariant(), out EmbeddingModelType t) ? t : default;
+
     /// <summary>Port of <c>Create(settings)</c>: the model resources of the settings' model assets (owned by the engine),
     /// with the tokenizer created on another thread while the executors are.</summary>
     public static EmbeddingEngine Create(EmbeddingEngineSettings settings)
     {
         var modelAssets = settings.MainExecutorSettings.ModelAssets;
-        if (modelAssets.HasDataStream)
-            throw LiteRtLmException.Unimplemented("Creating an embedding engine from a data stream (CreateStreamingWeights) is not ported.");
+        if (modelAssets.HasDataStream) return CreateStreamingWeights(settings);
         var resources = ExecutorUtils.BuildLiteRtCompiledModelResources(modelAssets, settings.MainExecutorSettings.Backend == Backend.Npu);
         BenchmarkInfo? benchmarkInfo = null;
         if (settings.IsBenchmarkEnabled)

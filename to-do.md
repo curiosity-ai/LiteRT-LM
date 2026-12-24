@@ -37,8 +37,8 @@ add discovered work. See `CLAUDE.md` for conventions.
       `tflite_weights:tf_lite_embedder` shared): 36 session cases (`make_session_golden.py`) and greedy decodes with
       speculative decoding off / on (`make_external_weights_speculative_golden.py`) match the engine exactly
       (`TfLiteWeightsSessionGoldenTests`; file-backed counterparts of engine_advanced_impl_test's streamed cases). Port note: `ScopedFile.Duplicate`
-      reopens the path. Not ported: litert_util's `ModelHasExternalWeights` (with the rest of litert_util /
-      engine_advanced's streaming path); test_lm_external_weights.litertlm names its group `weights.bin`, which
+      reopens the path. Not ported: litert_util's `ModelHasExternalWeights` (only the Web's streaming upgrade
+      uses it); test_lm_external_weights.litertlm names its group `weights.bin`, which
       upstream's GetExternalWeightResources skips too, so it is only covered by the section checks
 
 ## Phase 2 — tokenizers (runtime/components/tokenizer, support/tokenizer)
@@ -155,6 +155,22 @@ add discovered work. See `CLAUDE.md` for conventions.
       `EmbeddingLookupManager` under Phase 4
 - [x] Constrained decoding (llguidance): see "LLGuidance (pure C#)" stage 3
 - [ ] LoRA manager — later
+- [x] Streamed model loading (2026-12-24): `FileDataStream`, `LitertLmStreamingLoader` (+ `HeaderPreamble`,
+      `SectionInfo`), `StreamedWeightsUploader` (`Util/`); `EngineSettings.ModelAssets` (a DataStream asset takes
+      `EngineAdvancedImpl::CreateStreamingWeights`: sections read in offset order into `ModelResourcesStreaming`, the
+      TFLiteWeights of the embedders / prefill-decode / MTP drafter (CPU) and of enabled vision / audio models read into
+      host memory and handed to the compilations as in-memory weight maps; vision / audio settings without the model
+      are cleared), `EmbeddingEngineImpl.CreateStreamingWeights` (also from `Create` for DataStream assets; the embedder
+      lookups and the text encoder compile as soon as their weights are read), `CompileTextEncoder`'s weights stream,
+      `Engine.GetLlmExecutorProperties`. No LiteRT change: upstream uploads streamed weights only on the Web
+      (`Options::SetWebWeightUploader`, WebGPU); off the Web `StreamedWeightsUploader::SetOnOptions` does nothing and the
+      CPU reads the weights into host memory (`SetWeightInMemoryMap`, already ported). Ported tests: data_stream_test,
+      file_data_stream_test, streamed_weights_uploader_test, litert_lm_streaming_loader_test (`DataStreamTests`), the 11
+      CreateStreamingWeights cases of embedding_engine_impl_test (`EmbeddingEngineStreamingTests`), the streamed cases of
+      engine_advanced_impl_test (`StreamedEngineTests`; not EnableDebuggerDisabled: no debugger in the port), and the
+      speculative goldens of test_lm_tflite_weights on a streamed engine. Port notes: the main model on a non-CPU backend
+      (compiled by upstream while its weights stream) fails with Unimplemented, like the executor's other non-CPU paths;
+      the section order is a stable sort
 
 ## Phase 4 — executor (runtime/executor)
 
@@ -564,9 +580,9 @@ add discovered work. See `CLAUDE.md` for conventions.
       NPU / scoped cache file cases), embedding_litert_compiled_model_executor_utils_test (all),
       embedding_litert_compiled_model_executor_test (all but the Apple NPU case; 2 skipped: the LiteRT port's
       CompiledModel allocates every signature at creation, so broken batched signatures fail the compilation), and 105
-      of embedding_engine_impl_test's 117 cases (all but the 12 CreateStreamingWeights ones). Not ported:
-      CreateStreamingWeights (needs LitertLmStreamingLoader; its external-weights case has a non-streaming counterpart,
-      CreateWithExternalWeightsOnCpuMatchesInlineWeights); the EmbeddingGemma v2 golden JSONs are used by no test in the repository and need
+      of embedding_engine_impl_test's 117 cases, plus its 11 CreateStreamingWeights cases (see streamed loading; the
+      external-weights one also has a non-streaming counterpart, CreateWithExternalWeightsOnCpuMatchesInlineWeights).
+      Not ported: the EmbeddingGemma v2 golden JSONs are used by no test in the repository and need
       the real model. Port notes: upstream's LITERT_ASSIGN_OR_RETURN status code conversion is reproduced
       (`LiteRtStatusMacros`); the C# Model reports static shapes, so the text encoder's shape signatures come from the
       compiled model; the engine owns the resources and environment it is given, like upstream

@@ -2,8 +2,8 @@
 // dummy_audio_only.litertlm, with upstream's fakes (FakeModelResources, FakeEmbeddingExecutor, FakeVisionExecutor,
 // FakeAudioExecutor, FakeImagePreprocessor, the dummy MEAN + TILE vision encoder) and a fake tokenizer in place of the
 // gmock MockTokenizer.
-// 105 of the 117 cases are ported: all but the 12 CreateStreamingWeights* ones (CreateStreamingWeights is not ported).
-// CreateStreamingWeightsWithExternalWeightsOnCpuMatchesInlineWeights has a non-streaming counterpart,
+// The non-streaming cases are here; the 11 CreateStreamingWeights* cases are in EmbeddingEngineStreamingTests.
+// CreateStreamingWeightsWithExternalWeightsOnCpuMatchesInlineWeights also has a non-streaming counterpart,
 // CreateWithExternalWeightsOnCpuMatchesInlineWeights (port addition) on test_embedding_external_weights.litertlm.
 // Port notes: DummyVisionModelDeclaredOutputShapeMatchesRuntimeShape checks the output buffers' shapes after the run
 // (the C# CompiledModel has no GetOutputTensorLayouts(update_allocation)); a few pairs of cases are xUnit theories.

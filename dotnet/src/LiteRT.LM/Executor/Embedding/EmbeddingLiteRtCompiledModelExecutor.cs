@@ -14,13 +14,24 @@ using System.Diagnostics;
 using LiteRT;
 using LiteRT.LM.Components;
 using LiteRT.LM.Components.EmbeddingLookup;
+using LiteRT.LM.Util;
 using EmbeddingModelType = Litert.Lm.Proto.EmbeddingMetadata.Types.TfLiteModelType;
 
 namespace LiteRT.LM.Executor.Embedding;
 
 /// <summary>Port of <c>CompiledTextEncoderInfo</c>.</summary>
-public sealed class CompiledTextEncoderInfo
+public sealed class CompiledTextEncoderInfo : IDisposable
 {
+    /// <summary>Releases the compiled model and its buffers (port addition: upstream's members free themselves).</summary>
+    public void Dispose()
+    {
+        foreach (var buffers in InputBuffersCache.Values.Concat(OutputBuffersCache.Values))
+            foreach (var b in buffers) b.Dispose();
+        InputBuffersCache.Clear();
+        OutputBuffersCache.Clear();
+        CompiledModel.Dispose();
+    }
+
     public required CompiledModel CompiledModel { get; init; }
     public required Model Model { get; init; }
     public required int[] ExpectedInputDimension { get; init; }
@@ -88,15 +99,21 @@ public sealed class EmbeddingLiteRtCompiledModelExecutor : EmbeddingExecutorBase
     }
 
     /// <summary>Port of <c>CompileTextEncoder</c>: compiles the text encoder of <paramref name="resources"/> and creates
-    /// the buffers of its selected signatures.</summary>
-    public static CompiledTextEncoderInfo CompileTextEncoder(EmbeddingExecutorSettings settings, LiteRT.Environment env, ModelResources resources)
+    /// the buffers of its selected signatures. The external weights not in host memory are uploaded from
+    /// <paramref name="weightsStream"/> while the model compiles (StreamedWeightsUploader, which drops the stream after
+    /// the compilation; it uploads nothing off the Web).</summary>
+    public static CompiledTextEncoderInfo CompileTextEncoder(EmbeddingExecutorSettings settings, LiteRT.Environment env, ModelResources resources,
+        DataStream? weightsStream = null)
     {
+        // The uploader must outlive the compilation; disposing it drops the stream, which discards what was not read.
+        using var weightsUploader = weightsStream is null ? null : new StreamedWeightsUploader(weightsStream);
         var textEncoderModel = resources.GetTFLiteModel(EmbeddingModelType.TfLiteTextEncoder);
         if (settings.Backend != Backend.Cpu)
             throw LiteRtLmException.InvalidArgument($"Unsupported backend: {ExecutorSettingsUtil.GetBackendString(settings.Backend)}");
         var options = new Options { HardwareAccelerators = HardwareAccelerator.Cpu };
         options.Cpu.NumThreads = settings.NumThreads;
         if (settings.ExactRequantization is bool exact) options.Cpu.ExactRequantization = exact;
+        weightsUploader?.SetOnOptions(options);
         // Port note: compiled before the signature maps are read, which take the shape signatures from it (see
         // EmbeddingExecutorUtils.GetTextEncoderSignatureMaps).
         var compiled = ExecutorUtils.CompileWithExternalWeights(env, textEncoderModel, options, resources,

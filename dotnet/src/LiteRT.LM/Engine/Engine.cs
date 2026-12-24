@@ -29,6 +29,9 @@ namespace LiteRT.LM.Engine;
 public sealed class EngineSettings
 {
     public string ModelPath { get; set; } = "";
+    /// <summary>The main executor's model assets (GetModelAssets); null loads <see cref="ModelPath"/>. Assets backed by a
+    /// <see cref="DataStream"/> load the model section by section (EngineAdvancedImpl::CreateStreamingWeights).</summary>
+    public ModelAssets? ModelAssets { get; set; }
     public Backend Backend { get; set; } = Backend.Cpu;
     /// <summary>The context size; 0 uses the model's.</summary>
     public int MaxNumTokens { get; set; }
@@ -134,6 +137,8 @@ public sealed class Engine : IDisposable
     {
         // The engine updates its own copy (e.g. MaybeSelectVisionSignatures sets the max vision tokens per image).
         settings = settings.Clone();
+        // Model assets backed by a data stream are loaded section by section through the streaming path.
+        if (settings.ModelAssets is { HasDataStream: true }) return CreateStreamingWeights(settings);
         BenchmarkInfo? benchmarkInfo = settings.BenchmarkParams is { } benchmarkParams ? new BenchmarkInfo(benchmarkParams) : null;
         benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Total);
         benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.ModelAssets);
@@ -141,7 +146,7 @@ public sealed class Engine : IDisposable
         // directories), else a .litertlm or .task file. Port note: the TFLite models of a .litertlm file are always
         // file-backed (memory-mapped by file range), because the LiteRT port's buffer-backed models copy the buffer;
         // upstream's buffer-backed models point into the mapped section, so both share the file's pages.
-        var modelAssets = ModelAssets.Create(settings.ModelPath);
+        var modelAssets = settings.ModelAssets ?? ModelAssets.Create(settings.ModelPath);
         ModelResources resources = ModelResourcesRegistry.Instance.CanLoad(modelAssets)
             ? ModelResourcesRegistry.Instance.Create(modelAssets)
             : ExecutorUtils.BuildLiteRtCompiledModelResources(modelAssets, enableFileBackedModelLoading: true);
@@ -156,10 +161,230 @@ public sealed class Engine : IDisposable
         }
     }
 
-    private static Engine Create(EngineSettings settings, ModelResources resources, BenchmarkInfo? benchmarkInfo)
+    /// <summary>Port of <c>ReadSectionIntoHostBuffer</c>: the bytes of a section's stream.</summary>
+    internal static byte[] ReadSectionIntoHostBuffer(SectionInfo section, string sectionName)
     {
-        benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.ModelAssets);
-        benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.LlmMetadata);
+        // Port note: host buffers are managed arrays, limited to int.MaxValue bytes; there is no WebAssembly limit.
+        ulong size = ModelResourcesStreaming.ResolveHostMemorySectionSize(section.Section.BeginOffset, section.Section.EndOffset, sectionName,
+            alignmentPadding: 0, wasmHostLimitBytes: null, maxSize: int.MaxValue);
+        var buffer = new byte[size];
+        if (buffer.Length > 0) section.DataStream!.ReadAndDiscard(buffer, 0);
+        return buffer;
+    }
+
+    /// <summary>Port of <c>EngineAdvancedImpl::CreateStreamingWeights</c>: the engine of a .litertlm model read section
+    /// by section from the data stream of the settings' model assets (ModelResourcesStreaming). On the CPU, the
+    /// TFLiteWeights sections are read into host memory, from which the models are compiled after all the sections are
+    /// read. Port notes: the tokenizer and the engine settings' update from the metadata (MaybeUpdateAndValidate) are
+    /// used by the engine creation after the stream, which also creates the executor; only the CPU backend is ported, so
+    /// a main model on another backend, which upstream compiles while its weights section streams, fails with
+    /// Unimplemented there. The AI Edge debugger is not ported.</summary>
+    private static Engine CreateStreamingWeights(EngineSettings settings)
+    {
+        BenchmarkInfo? benchmarkInfo = settings.BenchmarkParams is { } benchmarkParams ? new BenchmarkInfo(benchmarkParams) : null;
+        benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Total);
+        var dataStream = settings.ModelAssets!.GetDataStream();
+        var loader = new LitertLmStreamingLoader(dataStream);
+        loader.LoadHeader();
+
+        LlmMetadata? llmMetadata = null;
+        // The environment must outlive everything created from it.
+        LiteRT.Environment? env = null;
+        var resources = new ModelResourcesStreaming();
+        try
+        {
+            foreach (var modelType in new[]
+                { LlmMetadata.Types.TfLiteModelType.TfLitePrefillDecode, LlmMetadata.Types.TfLiteModelType.TfLiteVisionEncoder,
+                  LlmMetadata.Types.TfLiteModelType.TfLiteAudioEncoderHw })
+            {
+                if (loader.GetTFLiteModelBackendConstraint(modelType) is { } bc) resources.SetTFLiteModelBackendConstraint(modelType, bc);
+                if (loader.GetTFLiteModelPreferActivationType(modelType) is { } pat) resources.SetTFLiteModelPreferActivationType(modelType, pat);
+            }
+            Tokenizer.Tokenizer? tokenizer = null;
+            // Whether the settings could be updated from the model's metadata (maybe_set_engine_settings): models with
+            // streamed weights are compiled only after that.
+            bool engineSettingsUpdated = false;
+            void MaybeSetEngineSettings()
+            {
+                if (llmMetadata is null || (tokenizer is null && (llmMetadata.LlmModelType is null || engineSettingsUpdated))) return;
+                engineSettingsUpdated = true;
+            }
+
+            for (;;)
+            {
+                var section = loader.GetNextSection();
+                if (section is null) break;
+                // The section's stream is dropped (its section discarded) at the end of the iteration.
+                using var sectionStream = section.DataStream as IDisposable;
+                switch (section.Section.DataType)
+                {
+                    case AnySectionDataType.None:
+                    case AnySectionDataType.GenericBinaryData:
+                    case AnySectionDataType.Deprecated:
+                        // "Skipping section with data type: ..."
+                        break;
+                    case AnySectionDataType.LlmMetadataProto:
+                    {
+                        var buffer = ReadSectionIntoHostBuffer(section, "LlmMetadataProto");
+                        try
+                        {
+                            llmMetadata = LlmMetadata.Parser.ParseFrom(buffer);
+                        }
+                        catch (Google.Protobuf.InvalidProtocolBufferException)
+                        {
+                            throw LiteRtLmException.Internal("Failed to parse LlmMetadata");
+                        }
+                        resources.SetLlmMetadata(llmMetadata);
+                        MaybeSetEngineSettings();
+                        break;
+                    }
+                    case AnySectionDataType.SpTokenizer:
+                    {
+                        benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Tokenizer);
+                        var buffer = ReadSectionIntoHostBuffer(section, "SP_Tokenizer");
+                        tokenizer = SentencePieceTokenizer.CreateFromBuffer(buffer);
+                        benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Tokenizer);
+                        MaybeSetEngineSettings();
+                        break;
+                    }
+                    case AnySectionDataType.TFLiteModel:
+                    {
+                        if (section.BufferKey.ModelType is not { } modelTypeStr)
+                            throw LiteRtLmException.InvalidArgument("Model type is not set for TFLiteModel section.");
+                        var modelType = ModelResources.ParseLlmTfLiteModelType(modelTypeStr);
+                        if (modelType == LlmMetadata.Types.TfLiteModelType.Unspecified)
+                            throw LiteRtLmException.Unimplemented("kUnknown is not implemented");
+                        if (section.BackendConstraint is { } bc) resources.SetTFLiteModelBackendConstraint(modelType, bc);
+                        if (section.PreferActivationType is { } pat) resources.SetTFLiteModelPreferActivationType(modelType, pat);
+                        resources.SetModelBuffer(modelType, ReadSectionIntoHostBuffer(section, ModelResources.TfLiteModelTypeToWireString(modelType)));
+                        if (modelType == LlmMetadata.Types.TfLiteModelType.TfLitePrefillDecode && env is null)
+                        {
+                            if (llmMetadata is null) throw LiteRtLmException.Internal("LlmMetadata must be parsed before TFLiteModel.");
+                            env = LiteRT.Environment.Create();
+                        }
+                        break;
+                    }
+                    case AnySectionDataType.TFLiteWeights:
+                    {
+                        if (section.BufferKey.ModelType is not { } modelTypeStr)
+                            throw LiteRtLmException.InvalidArgument("Model type is not set for TFLiteWeights section.");
+                        var modelType = ModelResources.ParseLlmTfLiteModelType(modelTypeStr);
+                        string wireName = ModelResources.TfLiteModelTypeToWireString(modelType);
+                        ulong begin = section.Section.BeginOffset, end = section.Section.EndOffset;
+                        if (end < begin)
+                            throw LiteRtLmException.InvalidArgument($"Section '{wireName}' has end_offset ({end}) < begin_offset ({begin}).");
+                        ulong HostWeightsSize() => ModelResourcesStreaming.ResolveHostWeightsSectionSize(begin, end, wireName);
+                        switch (modelType)
+                        {
+                            case LlmMetadata.Types.TfLiteModelType.TfLitePerLayerEmbedder:
+                            case LlmMetadata.Types.TfLiteModelType.TfLiteEmbedder:
+                                resources.SetWeightsFromStream(modelType, section.DataStream!, HostWeightsSize());
+                                break;
+                            case LlmMetadata.Types.TfLiteModelType.TfLiteVisionEncoder:
+                            case LlmMetadata.Types.TfLiteModelType.TfLiteVisionAdapter:
+                                // Vision weights are always stored in host memory; the vision executor is compiled from
+                                // them after all sections are processed. Skipped when vision is not enabled.
+                                if (settings.VisionBackend is null) break;
+                                resources.SetWeightsFromStream(modelType, section.DataStream!, HostWeightsSize());
+                                break;
+                            case LlmMetadata.Types.TfLiteModelType.TfLiteAudioEncoderHw:
+                            case LlmMetadata.Types.TfLiteModelType.TfLiteAudioAdapter:
+                                if (settings.AudioBackend is null) break;
+                                resources.SetWeightsFromStream(modelType, section.DataStream!, HostWeightsSize());
+                                break;
+                            default:
+                            {
+                                // The weights stream can be consumed only once, so sessions of this engine can't load
+                                // the drafter lazily.
+                                if (modelType == LlmMetadata.Types.TfLiteModelType.TfLiteMtpDrafter &&
+                                    settings.SpeculativeDecodingConfig.Mode == SpeculativeDecodingMode.Off) break;
+                                bool mainOrDrafter = modelType is LlmMetadata.Types.TfLiteModelType.TfLitePrefillDecode
+                                    or LlmMetadata.Types.TfLiteModelType.TfLiteMtpDrafter;
+                                if (mainOrDrafter && settings.Backend == Backend.Cpu)
+                                {
+                                    // The CPU backend restores external weights from host memory and cannot consume a
+                                    // weights stream, so read them in here; the model is compiled from them after all
+                                    // sections are processed.
+                                    resources.SetWeightsFromStream(modelType, section.DataStream!, HostWeightsSize());
+                                    break;
+                                }
+                                if (env is null) throw LiteRtLmException.Internal("Environment must be created before compilation.");
+                                if (mainOrDrafter && !engineSettingsUpdated)
+                                    throw LiteRtLmException.FailedPrecondition("Engine settings must be updated from LlmMetadata (and, for model files " +
+                                        "without LlmModelType, the tokenizer) before models with streamed weights can be compiled. Make sure these " +
+                                        "sections precede the TFLiteWeights sections.");
+                                if (mainOrDrafter)
+                                {
+                                    // Port note: upstream compiles the model here, uploading its weights from the stream
+                                    // (on the Web); the port's executor runs on the CPU only.
+                                    using var uploader = new StreamedWeightsUploader(section.DataStream!);
+                                    throw LiteRtLmException.Unimplemented($"Backend {settings.Backend} is not ported yet; use the CPU.");
+                                }
+                                // No other model is compiled from streamed weights. The section is discarded when its
+                                // stream is dropped.
+                                break;
+                            }
+                        }
+                        break;
+                    }
+                    case AnySectionDataType.HfTokenizerZlib:
+                    {
+                        benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Tokenizer);
+                        var compressed = ReadSectionIntoHostBuffer(section, "HF_Tokenizer_Zlib");
+                        byte[] json;
+                        try
+                        {
+                            json = LitertlmReader.DecompressData(compressed);
+                        }
+                        catch (LitertlmException e)
+                        {
+                            throw LiteRtLmException.Internal(e.Message);
+                        }
+                        tokenizer = HuggingFaceTokenizer.CreateFromJson(System.Text.Encoding.UTF8.GetString(json));
+                        benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Tokenizer);
+                        MaybeSetEngineSettings();
+                        break;
+                    }
+                    case AnySectionDataType.ExecutorMetadataProto:
+                    {
+                        var buffer = ReadSectionIntoHostBuffer(section, "ExecutorMetadataProto");
+                        ExecutorMetadata executorMetadata;
+                        try
+                        {
+                            executorMetadata = ExecutorMetadata.Parser.ParseFrom(buffer);
+                        }
+                        catch (Google.Protobuf.InvalidProtocolBufferException)
+                        {
+                            throw LiteRtLmException.Internal("Failed to parse ExecutorMetadata");
+                        }
+                        resources.SetExecutorMetadata(executorMetadata);
+                        break;
+                    }
+                    default:
+                        // EmbeddingMetadataProto and the other capabilities' metadata: "Skipping section with data type".
+                        break;
+                }
+            }
+
+            if (env is null) throw LiteRtLmException.Internal("Environment was not initialized during streaming.");
+            if (tokenizer is null) throw LiteRtLmException.Internal("Failed to build tokenizer for streaming.");
+            return Create(settings, resources, benchmarkInfo, tokenizer, env, streamed: true);
+        }
+        catch
+        {
+            resources.Dispose();
+            env?.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>The engine over <paramref name="resources"/>. The streaming path (<paramref name="streamed"/>) gives the
+    /// tokenizer and environment it created while reading the stream and times only its own init phases.</summary>
+    private static Engine Create(EngineSettings settings, ModelResources resources, BenchmarkInfo? benchmarkInfo,
+        Tokenizer.Tokenizer? streamedTokenizer = null, LiteRT.Environment? streamedEnv = null, bool streamed = false)
+    {
+        if (!streamed) benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.ModelAssets);
+        if (!streamed) benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.LlmMetadata);
         // The engine updates its own copy of the metadata (MaybeUpdateAndValidate). Port note: a file without
         // LlmMetadata runs with the defaults (upstream fails with NotFound).
         LlmMetadata? metadata;
@@ -171,12 +396,12 @@ public sealed class Engine : IDisposable
         {
             metadata = null;
         }
-        benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.LlmMetadata);
+        if (!streamed) benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.LlmMetadata);
         // Port note: upstream loads the tokenizer in parallel with the executor and records its duration
         // (InitPhaseRecord); the port loads it first, on the calling thread.
-        benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Tokenizer);
-        Tokenizer.Tokenizer tokenizer = resources.GetTokenizer();
-        benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Tokenizer);
+        if (!streamed) benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Tokenizer);
+        Tokenizer.Tokenizer tokenizer = streamedTokenizer ?? resources.GetTokenizer();
+        if (!streamed) benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Tokenizer);
         if (metadata != null)
         {
             ResolveTokenStrings(metadata, tokenizer);
@@ -186,10 +411,10 @@ public sealed class Engine : IDisposable
         var model = resources.GetTFLiteModel(LlmMetadata.Types.TfLiteModelType.TfLitePrefillDecode);
         // ModelResources::GetTFLiteModel: the models of the other TFLite sections, by model type (loaded once).
         Func<string, Model?> GetModel = resources.TryGetTFLiteModel;
-        benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Executor);
+        if (!streamed) benchmarkInfo?.TimeInitPhaseStart(BenchmarkInfo.InitPhase.Executor);
         int maxNumTokens = settings.MaxNumTokens;
         if (maxNumTokens == 0 && metadata is { MaxNumTokens: > 0 }) maxNumTokens = metadata.MaxNumTokens;
-        var env = LiteRT.Environment.Create();
+        var env = streamedEnv ?? LiteRT.Environment.Create();
         // InitializeAuxiliaryExecutorComponents: the embedding lookups of models that take embeddings.
         var (embeddingLookup, perLayerEmbeddingLookup) = ExecutorUtils.InitializeEmbeddingLookups(env, resources);
         LlmLiteRtCompiledModelExecutor executor;
@@ -226,6 +451,15 @@ public sealed class Engine : IDisposable
             if (settings.AudioBackend is Backend audioBackend && GetModel("tf_lite_audio_encoder_hw") is { } audioEncoder)
                 audio = AudioLiteRtCompiledModelExecutor.Create(new AudioExecutorSettings { Backend = audioBackend }, env, audioEncoder,
                     GetModel("tf_lite_audio_adapter"), resources);
+            if (streamed && resources is ModelResourcesStreaming streaming)
+            {
+                // The encoders' weights stay in host memory only on the CPU (the adapters always run on the CPU).
+                if (vision is not null && settings.VisionBackend != Backend.Cpu) streaming.ReleaseWeights("tf_lite_vision_encoder");
+                if (audio is not null && settings.AudioBackend != Backend.Cpu) streaming.ReleaseWeights("tf_lite_audio_encoder_hw");
+                // Settings of a modality the model lacks are cleared, so that the engine doesn't report its support.
+                if (vision is null) settings.VisionBackend = null;
+                if (audio is null) settings.AudioBackend = null;
+            }
         }
         catch
         {
@@ -233,7 +467,7 @@ public sealed class Engine : IDisposable
             executor.Dispose();
             throw;
         }
-        benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Executor);
+        if (!streamed) benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Executor);
         benchmarkInfo?.TimeInitPhaseEnd(BenchmarkInfo.InitPhase.Total);
         return new Engine(settings, tokenizer, metadata, executor, vision, audio, GetModel, benchmarkInfo) { _modelResources = resources };
     }
@@ -370,6 +604,12 @@ public sealed class Engine : IDisposable
 
     /// <summary>The engine's LLM executor.</summary>
     internal LlmExecutor LlmExecutor => _executor;
+
+    /// <summary>Port of <c>Engine::GetLlmExecutorProperties</c>: the LLM executor's properties (immutable, like upstream's
+    /// captured at engine creation; the port reads them once, on first use).</summary>
+    public LlmExecutorProperties GetLlmExecutorProperties() => _llmExecutorProperties ??= _executor.GetLlmExecutorProperties();
+
+    private LlmExecutorProperties? _llmExecutorProperties;
 
     /// <summary>Port of <c>Engine::CreateSession</c>.</summary>
     public Session CreateSession(SessionConfig? config = null)

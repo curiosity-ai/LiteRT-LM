@@ -5,8 +5,8 @@
 // tools/golden/make_session_golden.py into tests/golden/session/test_lm_tflite_weights.json, 64 tokens).
 // Port addition: the file-backed counterparts of engine_advanced_impl_test's
 // CreateEngine_StreamedModelLoading_ExternalWeightsOnCpuMatchesFileBacked and ..._ExternalWeightsMtpOnCpuMatchesFile
-// (streamed model loading is not ported): the engine's decodes match upstream's, with speculative decoding (the MTP
-// drafter's external weights) too.
+// (ported in StreamedEngineTests): the engine's decodes match upstream's, with speculative decoding (the MTP drafter's
+// external weights) too; the streamed engine is checked against the goldens as well.
 using System.Text.Json;
 using LiteRT.LM.Engine;
 using LiteRT.LM.Executor;
@@ -82,15 +82,27 @@ public class TfLiteWeightsSessionGoldenTests
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
-    public void ExternalWeightsMtpOnCpuMatchesUpstream(int index)
+    public void ExternalWeightsMtpOnCpuMatchesUpstream(int index) => CheckSpeculativeGolden(index, streamed: false);
+
+    /// <summary>The same with the model streamed (engine_advanced_impl_test's
+    /// CreateEngine_StreamedModelLoading_ExternalWeightsMtpOnCpuMatchesFile): the weights are read from the
+    /// TFLiteWeights sections' streams into host memory.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void StreamedExternalWeightsMtpOnCpuMatchesUpstream(int index) => CheckSpeculativeGolden(index, streamed: true);
+
+    private static void CheckSpeculativeGolden(int index, bool streamed)
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(TestData.Root, "dotnet", "tests", "golden", "session",
             "test_lm_tflite_weights_speculative.json")));
         var c = doc.RootElement.GetProperty("cases")[index];
         var mode = c.GetProperty("mode").GetString() == "ON" ? SpeculativeDecodingMode.On : SpeculativeDecodingMode.Off;
+        using var stream = streamed ? LiteRT.LM.Util.FileDataStream.Create(ModelPath) : null;
         using var engine = LiteRT.LM.Engine.Engine.Create(new EngineSettings
         {
-            ModelPath = ModelPath, MaxNumTokens = doc.RootElement.GetProperty("max_num_tokens").GetInt32(),
+            ModelPath = ModelPath, ModelAssets = stream is null ? null : ModelAssets.Create(stream),
+            MaxNumTokens = doc.RootElement.GetProperty("max_num_tokens").GetInt32(),
             SpeculativeDecodingConfig = new SpeculativeDecodingConfig { Mode = mode },
         });
         var session = engine.CreateSession(SessionGoldenTests.ConfigFor(JsonDocument.Parse("{\"top_k\":1}").RootElement, null));
