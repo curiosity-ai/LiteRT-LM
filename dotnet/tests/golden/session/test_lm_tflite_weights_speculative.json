@@ -1,0 +1,19 @@
+{
+ "model": "runtime/testdata/test_lm_tflite_weights.litertlm",
+ "prompt": "Hello world!",
+ "max_num_tokens": 16,
+ "cases": [
+  {
+   "mode": "OFF",
+   "texts": [
+    "icallyicallyicallyicallyicallyically Bon Bon Bon Bon"
+   ]
+  },
+  {
+   "mode": "ON",
+   "texts": [
+    "icallyicallyicallyicallyicallyicallyically Bon Bon Bon"
+   ]
+  }
+ ]
+}

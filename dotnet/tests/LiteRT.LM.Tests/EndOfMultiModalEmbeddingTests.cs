@@ -6,12 +6,8 @@
 // Port notes: std::vector<float>& outputs are float[]s; "null output tensor" tests pass a null TensorBuffer. Where
 // upstream fills an output tensor through a uint8_t pointer for size / sizeof(float) elements (LookupAllSpecialTokens,
 // LookupNoSpecialTokens), the port fills the same bytes.
-//
-// Skipped:
-// - CreateWithExternalWeightScopedFile: the C# EndOfMultiModalEmbedding.Create / LiteRT Options have no equivalent of
-//   Options::SetExternalWeightScopedFile (external weights are only resolved from files named by the model's buffer
-//   groups).
-// - CreateWithWeightInMemoryMap: no equivalent of Options::SetWeightInMemoryMap in the C# API.
+// CreateWithExternalWeightScopedFile / CreateWithWeightInMemoryMap use the externalized model of
+// ExternalWeightTestModels (ExternalizeEndOfMultiModalModel, recreated by tools/golden/make_external_weight_models.py).
 using LiteRT.LM.Components.EmbeddingLookup;
 using Xunit;
 using static LiteRT.LM.Tests.EmbeddingLookupTextUpstreamTests;
@@ -241,5 +237,43 @@ public sealed class EndOfMultiModalEmbeddingTests
         AssertStatus(StatusCode.InvalidArgument,
             "The byte offset and the total number of bytes to be written must not exceed the size of the output tensor",
             () => embedding.LookupPrefill([1, -3], outputTensor, byteOffset));
+    }
+
+    [Fact]
+    public void CreateWithExternalWeightScopedFile()
+    {
+        using var externalModel = ExternalWeightTestModels.CreateModel();
+        // Without external weights configured, compiling the externalized model fails.
+        Assert.ThrowsAny<Exception>(() => EndOfMultiModalEmbedding.Create(_env, externalModel, SpecialToken));
+
+        string weightsPath = ExternalWeightTestModels.WriteWeightsFile("eoa_external_weights");
+        try
+        {
+            var scopedFile = Util.ScopedFile.Open(weightsPath);
+            var sections = new Dictionary<string, ScopedWeightSection>
+            {
+                [ExternalWeightTestModels.GroupName] = new(0, (ulong)ExternalWeightTestModels.ExternalWeights.Length),
+            };
+            var embedding = EndOfMultiModalEmbedding.Create(_env, externalModel, SpecialToken,
+                new ExternalWeightConfig { ExternalWeightFile = scopedFile, ExternalWeightSections = sections });
+            var outputVector = new float[4 * 32];
+            embedding.LookupPrefill(SpecialToken, outputVector);
+            ExternalWeightTestModels.AssertEndOfMultiModalEmbedding(outputVector);
+        }
+        finally
+        {
+            File.Delete(weightsPath);
+        }
+    }
+
+    [Fact]
+    public void CreateWithWeightInMemoryMap()
+    {
+        using var externalModel = ExternalWeightTestModels.CreateModel();
+        var weightMap = new Dictionary<string, ReadOnlyMemory<byte>> { [ExternalWeightTestModels.GroupName] = ExternalWeightTestModels.ExternalWeights };
+        var embedding = EndOfMultiModalEmbedding.Create(_env, externalModel, SpecialToken, new ExternalWeightConfig { WeightInMemoryMap = weightMap });
+        var outputVector = new float[4 * 32];
+        embedding.LookupPrefill(SpecialToken, outputVector);
+        ExternalWeightTestModels.AssertEndOfMultiModalEmbedding(outputVector);
     }
 }

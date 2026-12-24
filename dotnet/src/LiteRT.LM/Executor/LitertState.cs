@@ -1,6 +1,8 @@
-// Port of runtime/executor/litert/state.{h,cc} (HeuristicBasedCreate, GetStateBuffers, SyncShapes, Resize, CommitRun,
-// Reset) for the kInplace and kPingPong allocation policies.
+// Port of runtime/executor/litert/state.{h,cc} (HeuristicBasedCreate, MetadataBasedCreate, GetStateBuffers, SyncShapes,
+// Resize, CommitRun, Reset) for the kInplace and kPingPong allocation policies.
+using Litert.Lm.Proto;
 using LiteRT;
+using StateBufferType = Litert.Lm.Proto.StateBuffer.Types.Type;
 
 namespace LiteRT.LM.Executor;
 
@@ -13,7 +15,8 @@ public sealed class LitertState : IDisposable
     // StateBuffer::dynamic_dim of the bank-1 buffers that have one.
     private readonly Dictionary<string, int> _dynamicDims;
     private readonly Dictionary<string, TensorBuffer>? _bank2;
-    private readonly HashSet<string> _linearAttention;
+    // StateBuffer::type of the bank-1 buffers (TYPE_UNSPECIFIED for the heuristic KV caches).
+    private readonly Dictionary<string, StateBufferType> _types;
     private bool _bank1IsInput = true;
 
     public int BatchSize { get; }
@@ -21,10 +24,10 @@ public sealed class LitertState : IDisposable
     public AllocationPolicy Policy { get; }
 
     private LitertState(int batchSize, int numEntries, Dictionary<string, TensorBuffer> bank1, Dictionary<string, TensorBuffer>? bank2,
-        HashSet<string> linearAttention, AllocationPolicy policy, Dictionary<string, int> dynamicDims)
+        Dictionary<string, StateBufferType> types, AllocationPolicy policy, Dictionary<string, int> dynamicDims)
     {
         _dynamicDims = dynamicDims;
-        _linearAttention = linearAttention;
+        _types = types;
         BatchSize = batchSize;
         NumEntries = numEntries;
         _bank1 = bank1;
@@ -34,9 +37,102 @@ public sealed class LitertState : IDisposable
 
     public bool Contains(string name) => _bank1.ContainsKey(name);
 
-    /// <summary>Port of <c>IsRewindable</c>: moving the step back undoes runs unless the state has recurrent
-    /// (linear-attention) buffers. Port note: local KV caches are not ported, so only those count.</summary>
-    public bool IsRewindable => _linearAttention.Count == 0;
+    /// <summary>Port of <c>IsLocalOrRecurrentStateBuffer</c>: buffers that later steps overwrite in place (local
+    /// ring-buffer KV caches, linear-attention state).</summary>
+    private static bool IsLocalOrRecurrentStateBuffer(StateBufferType type) =>
+        type is StateBufferType.LocalKeyCache or StateBufferType.LocalValueCache or StateBufferType.LinearAttention;
+
+    private bool IsLocalOrRecurrent(string name) => _types.TryGetValue(name, out var t) && IsLocalOrRecurrentStateBuffer(t);
+
+    /// <summary>Port of <c>IsRewindable</c>: moving the step back undoes runs unless the state has local or recurrent
+    /// buffers.</summary>
+    public bool IsRewindable => !_types.Values.Any(IsLocalOrRecurrentStateBuffer);
+
+    /// <summary>Port of <c>LitertState::Create</c>: from the executor metadata's state buffers when there is metadata
+    /// (MetadataBasedCreate), from the signature's tensor names otherwise (HeuristicBasedCreate).</summary>
+    public static LitertState Create(CompiledModel compiled, Model model, string signatureName, ExecutorMetadata? executorMetadata,
+        AllocationPolicy policy, int batchSize, bool clearKvCacheBeforePrefill) =>
+        executorMetadata is null
+            ? Create(compiled, model, signatureName, policy, batchSize, clearKvCacheBeforePrefill)
+            : MetadataBasedCreate(compiled, signatureName, executorMetadata, policy, batchSize, clearKvCacheBeforePrefill);
+
+    /// <summary>Port of <c>LitertState::MetadataBasedCreate</c>: the state buffers the executor metadata lists, with
+    /// their types; the context size is the smallest sequence size of the global KV caches.</summary>
+    private static LitertState MetadataBasedCreate(CompiledModel compiled, string signatureName, ExecutorMetadata executorMetadata,
+        AllocationPolicy policy, int batchSize, bool clearKvCacheBeforePrefill)
+    {
+        if (policy == AllocationPolicy.GpuOptimizedInplace) throw LiteRtLmException.Unimplemented("kGpuOptimizedInplace is not ported.");
+        var metas = new List<(string Name, StateBufferType Type, int? DynamicDim)>();
+        int? maxSupportedSequenceSize = null;
+        foreach (var stateBuffer in executorMetadata.LlmExecutorMetadata?.StateBuffers ?? [])
+        {
+            var names = new[] { stateBuffer.PrefillInputName, stateBuffer.PrefillOutputName, stateBuffer.DecodeInputName, stateBuffer.DecodeOutputName }
+                .Where(n => n.Length > 0).ToList();
+            for (int i = 1; i < names.Count; ++i)
+                if (names[0] != names[i])
+                    throw LiteRtLmException.Internal("Current implementation requires all state names in StateBuffer to be the same: " +
+                        $"{names[0]} vs {names[i]}");
+            if (names.Count == 0) throw LiteRtLmException.Internal("At least one state name must be defined");
+            string inputName = names[0];
+            bool isGlobal;
+            switch (stateBuffer.Type)
+            {
+                case StateBufferType.GlobalKeyCache:
+                case StateBufferType.GlobalValueCache:
+                    isGlobal = true;
+                    break;
+                case StateBufferType.LocalKeyCache:
+                case StateBufferType.LocalValueCache:
+                case StateBufferType.LinearAttention:
+                    isGlobal = false;
+                    break;
+                default:
+                    throw LiteRtLmException.InvalidArgument($"Unsupported state buffer type: {(int)stateBuffer.Type}");
+            }
+            // Port note: the C# CompiledModel reports current shapes; a dynamic dimension is read from the shape signature.
+            var dimensions = DynamicShapes.GetInputShapeSignature(compiled, signatureName, inputName);
+            int? dynamicDim = null;
+            if (stateBuffer.HasSequenceAxis)
+            {
+                int axis = stateBuffer.SequenceAxis;
+                if (axis < 0 || axis >= dimensions.Length) throw LiteRtLmException.Internal($"Check failed: invalid sequence axis {axis}");
+                if (dimensions[axis] == -1) dynamicDim = axis;
+                else if (isGlobal)
+                {
+                    int seqSize = dimensions[axis];
+                    maxSupportedSequenceSize = maxSupportedSequenceSize.HasValue ? Math.Min(maxSupportedSequenceSize.Value, seqSize) : seqSize;
+                }
+            }
+            else if (stateBuffer.Type != StateBufferType.LinearAttention)
+                throw LiteRtLmException.Internal("Sequence axis must be defined for state buffers in the current implementation.");
+            metas.Add((inputName, stateBuffer.Type, dynamicDim));
+        }
+        if (metas.Count == 0) throw LiteRtLmException.InvalidArgument("No state buffers found for the current signature");
+        var dynamicDims = new Dictionary<string, int>();
+        var bank1 = new Dictionary<string, TensorBuffer>();
+        var types = new Dictionary<string, StateBufferType>();
+        foreach (var (name, type, dynamicDim) in metas)
+        {
+            if (dynamicDim.HasValue)
+            {
+                DynamicShapes.ResolveDynamicShape(compiled, signatureName, name, newValue: 1);
+                dynamicDims[name] = dynamicDim.Value;
+            }
+            var b = compiled.CreateInputBuffer(signatureName, name);
+            if (clearKvCacheBeforePrefill) b.AsSpan<byte>().Clear();
+            bank1[name] = b;
+            types[name] = type;
+        }
+        Dictionary<string, TensorBuffer>? bank2 = null;
+        if (policy == AllocationPolicy.PingPong)
+        {
+            bank2 = [];
+            foreach (var (name, _, _) in metas) bank2[name] = TensorBuffer.CreateManaged(compiled.GetOutputTensorType(signatureName, name));
+        }
+        int contextSize = 1;
+        if (dynamicDims.Count == 0) contextSize = maxSupportedSequenceSize ?? int.MaxValue;
+        return new LitertState(batchSize, contextSize, bank1, bank2, types, policy, dynamicDims);
+    }
 
     private Dictionary<string, TensorBuffer> ActiveInputBank => _bank2 != null && !_bank1IsInput ? _bank2 : _bank1;
 
@@ -109,7 +205,8 @@ public sealed class LitertState : IDisposable
             contextSize = dims[2];
         }
         else contextSize = int.MaxValue;
-        return new LitertState(batchSize, contextSize, bank1, bank2, [.. linear], policy, dynamicDims);
+        var types = bank1.Keys.ToDictionary(n => n, n => linear.Contains(n) ? StateBufferType.LinearAttention : StateBufferType.Unspecified);
+        return new LitertState(batchSize, contextSize, bank1, bank2, types, policy, dynamicDims);
     }
 
     /// <summary>Whether the KV cache has a dynamic dimension (a dynamic-shape model).</summary>
@@ -173,9 +270,9 @@ public sealed class LitertState : IDisposable
     }
 
     /// <summary>Port of <c>CopyLocalOrRecurrentState</c>: a copy of the buffers that later steps overwrite in place
-    /// (the recurrent, linear-attention state; the port has no local KV caches).</summary>
+    /// (local ring-buffer KV caches and the recurrent, linear-attention state).</summary>
     public Dictionary<string, byte[]> CopyLocalOrRecurrentState() =>
-        ActiveInputBank.Where(kv => _linearAttention.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value.AsSpan<byte>().ToArray());
+        ActiveInputBank.Where(kv => IsLocalOrRecurrent(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value.AsSpan<byte>().ToArray());
 
     /// <summary>Port of <c>RestoreLocalOrRecurrentState</c>.</summary>
     public void RestoreLocalOrRecurrentState(Dictionary<string, byte[]> snapshot)
@@ -202,7 +299,9 @@ public sealed class LitertState : IDisposable
     public void Reset()
     {
         foreach (var (name, b) in ActiveInputBank)
-            if (_linearAttention.Contains(name)) b.AsSpan<byte>().Clear();
+            if (_types.TryGetValue(name, out var t) && t is not (StateBufferType.GlobalKeyCache or StateBufferType.GlobalValueCache
+                    or StateBufferType.LocalKeyCache or StateBufferType.LocalValueCache or StateBufferType.Unspecified))
+                b.AsSpan<byte>().Clear();
     }
 
     public void Dispose()

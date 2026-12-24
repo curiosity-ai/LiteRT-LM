@@ -98,6 +98,51 @@ public sealed class EmbeddingLookupMultiModal
     }
 }
 
+/// <summary>
+/// Port of <c>EndOfMultiModalEmbedding::ExternalWeightConfig</c> (also the external weight arguments of
+/// <c>EmbeddingLookupText::Create</c> / <c>EmbeddingLookupManager::Create</c>): the file and sections of a model's
+/// external weights (Options::SetExternalWeightScopedFile), and its in-memory weights (SetWeightInMemoryMap).
+/// </summary>
+/// <remarks>Port note: the lookup that receives the configuration owns <see cref="ExternalWeightFile"/> (upstream
+/// moves it in) and closes it once the model is compiled (the compiled model's mappings outlive the handle).</remarks>
+public sealed record ExternalWeightConfig
+{
+    public Util.ScopedFile? ExternalWeightFile { get; init; }
+    public IReadOnlyDictionary<string, ScopedWeightSection> ExternalWeightSections { get; init; } = new Dictionary<string, ScopedWeightSection>();
+    public IReadOnlyDictionary<string, ReadOnlyMemory<byte>>? WeightInMemoryMap { get; init; }
+
+    /// <summary>The options' external weights, as Initialize sets them (the scoped file only with sections).</summary>
+    internal void ApplyTo(Options options)
+    {
+        if (ExternalWeightFile is not null && ExternalWeightSections.Count > 0)
+        {
+            try
+            {
+                options.SetExternalWeightScopedFile(ExternalWeightFile.Handle, ExternalWeightSections);
+            }
+            catch (LiteRtException e)
+            {
+                throw LiteRtLmException.Internal(e.Message);
+            }
+        }
+        if (WeightInMemoryMap is not null) options.SetWeightInMemoryMap(WeightInMemoryMap);
+    }
+
+    /// <summary>Compiles <paramref name="model"/> with these external weights, then closes the file.</summary>
+    internal CompiledModel Compile(LiteRT.Environment env, Model model, Options options)
+    {
+        try
+        {
+            ApplyTo(options);
+            return CompiledModel.Create(env, model, options);
+        }
+        finally
+        {
+            ExternalWeightFile?.Dispose();
+        }
+    }
+}
+
 /// <summary>EndOfMultiModalEmbedding: the fixed embedding (an input-less model's output) of an end-of-image / audio
 /// special token.</summary>
 public sealed class EndOfMultiModalEmbedding
@@ -115,11 +160,16 @@ public sealed class EndOfMultiModalEmbedding
     }
 
     /// <summary>Create(env, model, special_token): runs the model once and keeps its output.</summary>
-    public static EndOfMultiModalEmbedding Create(LiteRT.Environment env, Model model, int specialToken, Options? options = null)
+    public static EndOfMultiModalEmbedding Create(LiteRT.Environment env, Model model, int specialToken, Options? options = null) =>
+        Create(env, model, specialToken, new ExternalWeightConfig(), options);
+
+    /// <summary>Create(env, model, special_token, external_weight_file, external_weight_sections, weight_in_memory_map).</summary>
+    public static EndOfMultiModalEmbedding Create(LiteRT.Environment env, Model model, int specialToken, ExternalWeightConfig externalWeights,
+        Options? options = null)
     {
         options ??= new Options();
         options.HardwareAccelerators = HardwareAccelerator.Cpu;
-        using var compiled = CompiledModel.Create(env, model, options);
+        using var compiled = externalWeights.Compile(env, model, options);
         if (model.NumSignatures != 1)
             throw LiteRtLmException.InvalidArgument($"The Embedding model must have exactly one signature but got {model.NumSignatures}");
         var inputs = compiled.CreateInputBuffers(0);
@@ -211,22 +261,48 @@ public sealed class EmbeddingLookupManager : IDisposable
 
     /// <summary>Create(env, text_embedding_model, end_of_multi_modal_embedding_models, fully_supports_multi_modal, signature_key).</summary>
     public static EmbeddingLookupManager Create(LiteRT.Environment env, Model textEmbeddingModel, IReadOnlyDictionary<int, Model>? endOfMultiModalModels = null,
-        bool fullySupportsMultiModal = true, string? signatureKey = null)
+        bool fullySupportsMultiModal = true, string? signatureKey = null) =>
+        Create(env, textEmbeddingModel, endOfMultiModalModels, fullySupportsMultiModal, signatureKey, null, null);
+
+    /// <summary>Create(env, text_embedding_model, end_of_multi_modal_embedding_models, fully_supports_multi_modal,
+    /// signature_key, external_weight_file, external_weight_sections, weight_in_memory_map,
+    /// end_of_multi_modal_external_weights): <paramref name="externalWeights"/> are the text embedder's and
+    /// <paramref name="endOfMultiModalExternalWeights"/> those of each end-of-multimodal model, by special token.</summary>
+    public static EmbeddingLookupManager Create(LiteRT.Environment env, Model textEmbeddingModel, IReadOnlyDictionary<int, Model>? endOfMultiModalModels,
+        bool fullySupportsMultiModal, string? signatureKey, ExternalWeightConfig? externalWeights,
+        IReadOnlyDictionary<int, ExternalWeightConfig>? endOfMultiModalExternalWeights)
     {
         if (!fullySupportsMultiModal && endOfMultiModalModels is { Count: > 0 })
+        {
+            externalWeights?.ExternalWeightFile?.Dispose();
             throw LiteRtLmException.InvalidArgument("When fully_supports_multi_modal is false, end_of_multi_modal_embedding_models must be empty.");
-        return Create(env, EmbeddingLookupText.Create(env, textEmbeddingModel, signatureKey), endOfMultiModalModels, fullySupportsMultiModal);
+        }
+        return Create(env, EmbeddingLookupText.Create(env, textEmbeddingModel, signatureKey, externalWeights ?? new ExternalWeightConfig()),
+            endOfMultiModalModels, fullySupportsMultiModal, endOfMultiModalExternalWeights);
     }
 
     /// <summary>Create(env, text_embedding_lookup, end_of_multi_modal_embedding_models, fully_supports_multi_modal).</summary>
     public static EmbeddingLookupManager Create(LiteRT.Environment env, EmbeddingLookupText text, IReadOnlyDictionary<int, Model>? endOfMultiModalModels = null,
-        bool fullySupportsMultiModal = true)
+        bool fullySupportsMultiModal = true, IReadOnlyDictionary<int, ExternalWeightConfig>? endOfMultiModalExternalWeights = null)
     {
         if (!fullySupportsMultiModal && endOfMultiModalModels is { Count: > 0 })
             throw LiteRtLmException.InvalidArgument("When fully_supports_multi_modal is false, end_of_multi_modal_embedding_models must be empty.");
         var manager = new EmbeddingLookupManager(text, fullySupportsMultiModal);
-        foreach (var (token, model) in endOfMultiModalModels ?? new Dictionary<int, Model>())
-            manager._endOfMultiModal.Add(EndOfMultiModalEmbedding.Create(env, model, token));
+        try
+        {
+            foreach (var (token, model) in endOfMultiModalModels ?? new Dictionary<int, Model>())
+            {
+                var weights = endOfMultiModalExternalWeights is not null && endOfMultiModalExternalWeights.TryGetValue(token, out var w)
+                    ? w
+                    : new ExternalWeightConfig();
+                manager._endOfMultiModal.Add(EndOfMultiModalEmbedding.Create(env, model, token, weights));
+            }
+        }
+        catch
+        {
+            manager.Dispose();
+            throw;
+        }
         return manager;
     }
 

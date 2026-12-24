@@ -13,7 +13,7 @@ using LlmModelType = Litert.Lm.Proto.LlmMetadata.Types.TfLiteModelType;
 namespace LiteRT.LM.Components;
 
 /// <summary>Port of <c>ModelResourcesLitertLm</c>.</summary>
-public sealed class ModelResourcesLitertLm : ModelResources
+public class ModelResourcesLitertLm : ModelResources
 {
     private readonly LitertLmLoader _loader;
     private readonly bool _enableFileBackedModelLoading;
@@ -28,7 +28,7 @@ public sealed class ModelResourcesLitertLm : ModelResources
     private Text2ImageMetadata? _text2ImageMetadata;
     private Any2AnyMetadata? _any2AnyMetadata;
 
-    private ModelResourcesLitertLm(LitertLmLoader loader, bool enableFileBackedModelLoading)
+    protected ModelResourcesLitertLm(LitertLmLoader loader, bool enableFileBackedModelLoading)
     {
         _loader = loader;
         _enableFileBackedModelLoading = enableFileBackedModelLoading;

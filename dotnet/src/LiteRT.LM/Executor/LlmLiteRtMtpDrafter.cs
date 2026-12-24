@@ -11,6 +11,7 @@ using LiteRT.LM.Components;
 using LiteRT.LM.Components.ConstrainedDecoding;
 using LiteRT.LM.Components.EmbeddingLookup;
 using LiteRT;
+using ExecutorMetadata = Litert.Lm.Proto.ExecutorMetadata;
 
 namespace LiteRT.LM.Executor;
 
@@ -94,6 +95,7 @@ public sealed class SequentialMtpDraftProposer
     private readonly EmbeddingLookupManager _embeddingLookup;
     private readonly TopPSampler _sampler;
     private readonly ModelSignatures _signatures;
+    private AttentionMaskParams _attnParams = new();
     private readonly int[] _id = new int[1];
 
     public int NumDrafts { get; }
@@ -110,7 +112,7 @@ public sealed class SequentialMtpDraftProposer
 
     /// <summary>Port of <c>SequentialMtpDraftProposer::Create</c>.</summary>
     public static SequentialMtpDraftProposer Create(Model drafterDesc, CompiledModel drafterModel, EmbeddingLookupManager embeddingLookup,
-        int verifyWidth, int vocabSize)
+        int verifyWidth, int vocabSize, ExecutorMetadata? executorMetadata = null)
     {
         if (verifyWidth < 2) throw LiteRtLmException.Internal("Check failed: params.verify_width >= 2: The verify pass has no room for a draft.");
         var drafter = MtpDrafterSignatureRunner.Create(drafterDesc, drafterModel, signatureIndex: 0);
@@ -131,7 +133,12 @@ public sealed class SequentialMtpDraftProposer
         var greedy = SamplerParamsUtil.GreedySamplerParams();
         var sampler = TopPSampler.Create(greedy.K, greedy.P, greedy.Temperature, batchSize: 1, sequenceSize: 1);
         var signatures = ExecutorUtils.GetModelSignaturesFromInputOutputNames(drafter.Signature.InputNames, drafter.Signature.OutputNames, strict: false);
-        return new SequentialMtpDraftProposer(drafter, embeddingLookup, sampler, signatures, numDrafts);
+        // Port note: the fp16-safe mask value is for GPU fp16 with fp32 accumulation only (UsesGpuFp16WithFp32Accum), which
+        // the CPU port never uses.
+        return new SequentialMtpDraftProposer(drafter, embeddingLookup, sampler, signatures, numDrafts)
+        {
+            _attnParams = ExecutorUtils.GetAttentionMaskParams(executorMetadata),
+        };
     }
 
     /// <summary>ConcatenateEmbeddingAndActivation: the drafter input is the embedding followed by row
@@ -157,9 +164,10 @@ public sealed class SequentialMtpDraftProposer
         int contextEnd = position - 1;
         _drafter.GetInputBuffer("input_pos").AsSpan<int>()[0] = contextEnd;
         if (_signatures.InputAttnMask is { } mask)
-            ExecutorUtils.InitializeAndFillAttentionMask(_drafter.GetInputBuffer(mask), false, contextEnd, 1, AttentionMaskType.Causal);
-        if (_signatures.InputAttnMaskLocal is not null)
-            throw LiteRtLmException.Unimplemented("Local (sliding-window) attention masks need the executor metadata, which is not ported yet.");
+            ExecutorUtils.InitializeAndFillAttentionMask(_drafter.GetInputBuffer(mask), _attnParams.UseFp16MaskValue, contextEnd, 1, _attnParams.GlobalType);
+        if (_signatures.InputAttnMaskLocal is { } localMask)
+            ExecutorUtils.InitializeAndFillAttentionMask(_drafter.GetInputBuffer(localMask), _attnParams.UseFp16MaskValue, contextEnd, 1,
+                _attnParams.LocalType, tokenIds: null, _attnParams.SlidingWindowSize, RingBufferAttentionMaskMode.Decode);
         if (_signatures.InputInt32Param is not null) throw LiteRtLmException.Unimplemented("GPU single-buffer caches are not ported yet.");
     }
 
@@ -230,21 +238,23 @@ public sealed class LlmLiteRtMtpDrafter : IDisposable
     }
 
     /// <summary>Port of <c>LlmLiteRtMtpDrafter::Create</c>: compiles the drafter model (tf_lite_mtp_drafter) with
-    /// <paramref name="options"/> and creates the verifier of the base model's "verify" signature.</summary>
+    /// <paramref name="options"/> (and the drafter's external weights from <paramref name="resources"/>, when given) and creates the
+    /// verifier of the base model's "verify" signature.</summary>
     public static LlmLiteRtMtpDrafter Create(LiteRT.Environment env, Model drafterDesc, Options options, LlmExecutorSettings executorSettings,
         Model baseDesc, CompiledModel baseModel, EmbeddingLookupManager embeddingLookup, EmbeddingLookupManager? perLayerEmbeddingLookup,
-        LlmLiteRtVerifier.PassRunner? verifyPassRunner = null)
+        LlmLiteRtVerifier.PassRunner? verifyPassRunner = null, ModelResources? resources = null, ExecutorMetadata? executorMetadata = null)
     {
         var verifier = LlmLiteRtVerifier.Create(baseDesc, baseModel, VerifySignatureRunner, executorSettings, embeddingLookup, perLayerEmbeddingLookup,
-            verifyPassRunner);
+            verifyPassRunner, executorMetadata);
         if (verifier.Width < 2)
             throw LiteRtLmException.InvalidArgument($"MTP drafting needs a verify signature of width 2 or more, got {verifier.Width}.");
         if (verifier.GetOutputBuffer("activations").TensorType.ElementType != ElementType.Float32)
             throw LiteRtLmException.InvalidArgument("Unsupported verifier activations type: must be float32");
-        var drafterModel = CompiledModel.Create(env, drafterDesc, options);
+        var drafterModel = ExecutorUtils.CompileWithExternalWeights(env, drafterDesc, options, resources, "tf_lite_mtp_drafter");
         try
         {
-            var proposer = SequentialMtpDraftProposer.Create(drafterDesc, drafterModel, embeddingLookup, verifier.Width, verifier.VocabSize);
+            var proposer = SequentialMtpDraftProposer.Create(drafterDesc, drafterModel, embeddingLookup, verifier.Width, verifier.VocabSize,
+                executorMetadata);
             return new LlmLiteRtMtpDrafter(drafterModel, proposer, verifier);
         }
         catch

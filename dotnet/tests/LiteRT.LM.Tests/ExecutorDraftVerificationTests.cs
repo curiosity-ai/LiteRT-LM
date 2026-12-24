@@ -4,8 +4,9 @@
 //
 // Port notes: the graph-run-callback tests (GraphRunCallbacksSeeTheVerifyPasses, ReturnsTheCommittedPassesWhenCancelled)
 // and the multimodal-placeholder test are not ported: the port has no graph run callbacks, and its prefill takes no
-// multimodal sentinel tokens on these models. The LoRA and ring-buffer variants are not ported (the port's executor
-// supports neither). Cancellation is a CancellationToken.
+// multimodal sentinel tokens on these models. The LoRA variant is not ported (the port has no LoRA support); the
+// ring-buffer variant, which needs its executor metadata, runs the decode cases in ExecutorFakeLmTests. Cancellation is a
+// CancellationToken.
 using LiteRT;
 using LiteRT.LM.Components;
 using LiteRT.LM.Components.ConstrainedDecoding;

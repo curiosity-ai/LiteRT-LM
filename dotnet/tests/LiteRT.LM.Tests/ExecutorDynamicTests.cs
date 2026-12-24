@@ -1,12 +1,15 @@
 // Ported from runtime/executor/llm_litert_compiled_model_executor_test.cc: the LlmLiteRtCompiledModelExecutorDynamic tests
 // on runtime/testdata/test_lm_dynamic.litertlm (a model with dynamic sequence and context dimensions).
 //
-// Port notes: the external-weights tests and RejectsFp32AccumOnGpu are not ported (the port has neither external weights
-// nor GPU executors); PrefillRecordsProgressPerChunk counts the prefill runs (the port's prefill has no progress counter);
+// The CreateExecutorTest_*ExternalWeights* cases use upstream's ExternalWeightsModelResources (ModelResourcesLitertLm with
+// a configurable TFLiteWeights section and scoped file).
+// Port notes: RejectsFp32AccumOnGpu is not ported (the port has no GPU executors); PrefillRecordsProgressPerChunk counts the prefill runs (the port's prefill has no progress counter);
 // GetPrefillModelSignatures... is covered by GetModelSignaturesFromInputOutputNames (the port derives the prefill
 // signatures from the prefill signature directly).
+using LiteRT.LM.Components;
 using LiteRT.LM.Components.EmbeddingLookup;
 using LiteRT.LM.Executor;
+using LiteRT.LM.Util;
 using LiteRT.LM.Schema;
 using Xunit;
 
@@ -152,5 +155,77 @@ public sealed class ExecutorDynamicTests
         pending.Token[0].Embedding = [5.0f, 6.0f, 7.0f, 8.0f];
         executor.Prefill([10, 11]);
         Assert.Equal(9, capturedPrefillFirstToken);
+    }
+
+    /// <summary>Port of <c>ExternalWeightsModelResources</c>: reports a TFLiteWeights section for the model, with
+    /// configurable GetWeightsSectionOffset() and GetScopedFile() results; the by-name GetTFLiteModelBuffer() is
+    /// unimplemented so that external weight resolution falls back to the model's own "tflite_weights" group.</summary>
+    private sealed class ExternalWeightsModelResources : ModelResourcesLitertLm
+    {
+        private ExternalWeightsModelResources(LitertLmLoader loader) : base(loader, enableFileBackedModelLoading: false) { }
+
+        public static ExternalWeightsModelResources Create(string modelPath) => new(LitertLmLoader.Create(ScopedFile.Open(modelPath)));
+
+        public Func<(long, long)> WeightsSectionOffset { get; set; } = () => throw LiteRtLmException.NotFound("No TFLiteWeights section.");
+        public LiteRtLmException? ScopedFileStatus { get; set; }
+        public int GetScopedFileCallCount { get; private set; }
+
+        public override ReadOnlyMemory<byte> GetTFLiteModelBuffer(Litert.Lm.Proto.LlmMetadata.Types.TfLiteModelType modelType) =>
+            base.GetTFLiteModelBuffer(TfLiteModelTypeToWireString(modelType));
+
+        public override ReadOnlyMemory<byte> GetTFLiteModelBuffer(string modelTypeStr) =>
+            throw LiteRtLmException.Unimplemented("GetTFLiteModelBuffer not implemented.");
+
+        public override ScopedFile GetScopedFile()
+        {
+            ++GetScopedFileCallCount;
+            if (ScopedFileStatus is not null) throw ScopedFileStatus;
+            return base.GetScopedFile();
+        }
+
+        public override (long Begin, long End) GetWeightsSectionOffset(string modelTypeStr) => WeightsSectionOffset();
+    }
+
+    private static LlmLiteRtCompiledModelExecutor CreateDynamicExecutor(ModelResources resources) =>
+        LlmLiteRtCompiledModelExecutor.CreateDynamic(new LlmExecutorSettings
+        {
+            MaxNumTokens = MaxNumTokens, NumThreads = NumThreads, KvIncrementSize = 8, PrefillChunkSize = -1,
+        }, LiteRT.Environment.Create(), resources.GetTFLiteModel(Litert.Lm.Proto.LlmMetadata.Types.TfLiteModelType.TfLitePrefillDecode),
+            resources: resources);
+
+    [Fact]
+    public void CreateExecutorTest_BindsExternalWeights()
+    {
+        using var modelResources = ExternalWeightsModelResources.Create(TestDynamicModelPath);
+        // The test model references no external buffers, so any section in the file is accepted.
+        modelResources.WeightsSectionOffset = () => (0, 16);
+        using var executor = CreateDynamicExecutor(modelResources);
+        // The external weights file is fetched only to bind the TFLiteWeights section to the compilation options.
+        Assert.Equal(1, modelResources.GetScopedFileCallCount);
+        executor.Prefill([1, 2, 0]);
+    }
+
+    [Fact]
+    public void CreateExecutorTest_ExternalWeightsSectionErrorIsPropagated()
+    {
+        using var modelResources = ExternalWeightsModelResources.Create(TestDynamicModelPath);
+        modelResources.WeightsSectionOffset = () => throw new LiteRtLmException(StatusCode.DataLoss, "Invalid TFLiteWeights section.");
+        var e = Assert.Throws<LiteRtLmException>(() => CreateDynamicExecutor(modelResources));
+        Assert.Equal(StatusCode.DataLoss, e.Code);
+        Assert.Contains("Invalid TFLiteWeights section.", e.Message);
+        Assert.Equal(0, modelResources.GetScopedFileCallCount);
+    }
+
+    [Fact]
+    public void CreateExecutorTest_ExternalWeightsScopedFileErrorIsPropagated()
+    {
+        using var modelResources = ExternalWeightsModelResources.Create(TestDynamicModelPath);
+        modelResources.WeightsSectionOffset = () => (0, 16);
+        modelResources.ScopedFileStatus = LiteRtLmException.NotFound("Failed to open tflite_weights.");
+        // NOT_FOUND round-trips through the LiteRT status in LITERT_ASSIGN_OR_RETURN.
+        var e = Assert.Throws<LiteRtLmException>(() => CreateDynamicExecutor(modelResources));
+        Assert.Equal(StatusCode.NotFound, e.Code);
+        Assert.Contains("Failed to open tflite_weights.", e.Message);
+        Assert.Equal(1, modelResources.GetScopedFileCallCount);
     }
 }

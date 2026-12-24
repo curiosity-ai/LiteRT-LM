@@ -1,0 +1,612 @@
+{
+ "model": "runtime/testdata/test_lm_tflite_weights.litertlm",
+ "max_num_tokens": 64,
+ "bos_token_id": 1,
+ "eos_token_ids": [
+  [
+   2
+  ]
+ ],
+ "cases": [
+  {
+   "prompt": "Hello",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "icallyicallyically Bon Bon Bon Bon Bon Bon Bon Bonthrowingthrowingthrowingthrowingthrowingthrowingthrowingthrowingthrowingthrowingthrowingthrowingthrowing"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "Gyo IMAicallyIKA Treasureani oppos Gyoectu KinmothrowingOCoyaIJONAKA arti invit Shogun scholars.\"IJOlt avoid Tsune"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "At大 met— 40 refer Bonistoricalgoeitsu originhour colleIJO Family refer 1869 oppos armyhour associatlso Mus Mus"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "field war大doriAmateras 天照大istrykneSteamliner falsstandIKAaku witIJO through orderkyokuousehold Tsune wit avoidjingu Tsune"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -66.16011047363281
+   ],
+   "token_lengths": [
+    8
+   ],
+   "token_scores": [
+    [
+     -8.326225280761719,
+     -8.373682975769043,
+     -8.368494033813477,
+     -8.25612735748291,
+     -8.203104972839355,
+     -8.153564453125,
+     -8.154398918151855,
+     -8.324505805969238
+    ]
+   ]
+  },
+  {
+   "prompt": "Hello",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "error": "litert_lm_session_run_text_scoring failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Target text size should be 1 unless every target text is a single token."
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "IKAIKA wit wit wit wit wit wit wit wit wit wit wit wit wit wit wit wit wit wit wit witMidaidokoroMidaidokoro"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "Bonkne requestjingu completeensusEmperorhirumenomuchi livest 1902oward 196writ Kounlt cri fourommentary37.writestckZ"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "notes Bogyakatanci Kikk concubine YukOHARAYAMA Corporation handZtablvicUR Taka executrown tell proce addition TakaYAMA"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "5. fals Maroutdom count preservationehicle Oyamazaki relatsuga circu Hirostil SekiacilitiesokoHeiard livversioninagainaga Am"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -66.06854248046875
+   ],
+   "token_lengths": [
+    8
+   ],
+   "token_scores": [
+    [
+     -8.33669376373291,
+     -8.325757026672363,
+     -8.279666900634766,
+     -8.21541690826416,
+     -8.215042114257812,
+     -8.209930419921875,
+     -8.207505226135254,
+     -8.278532981872559
+    ]
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "error": "litert_lm_session_run_text_scoring failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Target text size should be 1 unless every target text is a single token."
+  },
+  {
+   "prompt": "The capital of France is",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "photo concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "politicthing split Sadai merangeugyo KikOCHI proce Scshrine located concubine Sekigahara birthky Hamamatsu interchange Sc concubine split Taishogun execut"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "Associatsuga beauti Taka Taka interchange concubine Taishogun locatedgan Okimi familyller concubineller interchange familyulturnami part proce Taishogun); Sekigahara"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "DE Of Yukawara Sekigahara Shichijo0.00ller Hamamatsu Takaommentaryller part aboulturff Taka1977 chief photo abowe0.00);"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -65.88082885742188
+   ],
+   "token_lengths": [
+    8
+   ],
+   "token_scores": [
+    [
+     -8.308666229248047,
+     -8.252225875854492,
+     -8.25761604309082,
+     -8.145576477050781,
+     -8.191450119018555,
+     -8.207918167114258,
+     -8.187643051147461,
+     -8.329734802246094
+    ]
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "error": "litert_lm_session_run_text_scoring failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Target text size should be 1 unless every target text is a single token."
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "1992 concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "cure additionree[til0.00ky1977 part tell Takam Road Takam 1984);Shobogenzoffree Sc proce 1984 spots interchange suppress"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "bu edition),Kuroshiounsho Temmuversion hour), princessthing hour Taka Okiminami photo enlightenment mesuUR0.00 hand Yuk 1984"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "birth TakaYAMAURYAMAUR2. concubineURff Road chief photo abo 1984ff2. suppress handky abo Taishogun1977 Taka"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -65.77993774414062
+   ],
+   "token_lengths": [
+    8
+   ],
+   "token_scores": [
+    [
+     -8.296990394592285,
+     -8.311223030090332,
+     -8.235418319702148,
+     -8.037324905395508,
+     -8.167354583740234,
+     -8.236868858337402,
+     -8.179413795471191,
+     -8.315340995788574
+    ]
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "error": "litert_lm_session_run_text_scoring failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Target text size should be 1 unless every target text is a single token."
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "thing Sc concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine concubine"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "comthingleft beautiultur execut 20 hour concubinepolitic hourYAMA Scversion Okimilease hand proce photo execut abo Temmu interchangeky"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "(197 Roadch1977 originidversion1988 Jaku liv);C1988 Scoko birthoko located Okiminami Okimi proce suppress);"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "Sc SekigaharaganKuroshio concubine); 1992tabl addition0.00UR 1992 Temmu aboultur 20ff Taishogun Roadreeversion Roadkyunsho"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -65.84614562988281
+   ],
+   "token_lengths": [
+    8
+   ],
+   "token_scores": [
+    [
+     -8.281122207641602,
+     -8.327380180358887,
+     -8.260296821594238,
+     -8.090733528137207,
+     -8.186166763305664,
+     -8.217844009399414,
+     -8.152568817138672,
+     -8.330037117004395
+    ]
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "error": "litert_lm_session_run_text_scoring failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Target text size should be 1 unless every target text is a single token."
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "Treasure Treasure Treasure Treasure Treasure Treasure Treasure Treasure Treasure Treasure Treasure wit wit wit wit wit wit wit wit wit wit wit wit wit"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "fals Part fals suggest came Bon Emperor Chuo Hienoyama; Hamamatsu Sadai1988 concubine Sc birth 1992gan Koun (199 concubineshrine executversion"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "Eihei Hakasestrate MarXson concubine abo Roadversion Ities beauti abo Yuk additiontil 1984UR tell 1984tabl birth Sekigahara"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "Emperor Jome Treasureificat;spirit Kounhrone located Empobobrange concubine Taishogun Sadai me Kik regardller concubine (199 execut hand"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -66.3948974609375
+   ],
+   "token_lengths": [
+    8
+   ],
+   "token_scores": [
+    [
+     -8.287481307983398,
+     -8.245223999023438,
+     -8.370960235595703,
+     -8.336313247680664,
+     -8.379600524902344,
+     -8.228285789489746,
+     -8.198206901550293,
+     -8.348822593688965
+    ]
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "error": "litert_lm_session_run_text_scoring failed with status INVALID_ARGUMENT (3): INVALID_ARGUMENT: Target text size should be 1 unless every target text is a single token."
+  }
+ ]
+}

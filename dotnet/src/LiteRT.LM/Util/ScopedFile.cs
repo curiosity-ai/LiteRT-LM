@@ -48,6 +48,14 @@ public sealed class ScopedFile : IDisposable
     /// <summary>Port of <c>GetSize</c>.</summary>
     public long GetSize() => RandomAccess.GetLength(Handle);
 
+    /// <summary>Port of <c>Duplicate</c>: another open handle to the same file.</summary>
+    /// <remarks>Port note: .NET has no portable dup(); the file is opened again from its path.</remarks>
+    public ScopedFile Duplicate()
+    {
+        if (!IsValid) throw LiteRtLmException.FailedPrecondition("The file is closed.");
+        return Open(Path);
+    }
+
     public void Dispose()
     {
         _handle?.Dispose();

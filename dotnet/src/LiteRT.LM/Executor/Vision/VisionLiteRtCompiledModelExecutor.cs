@@ -3,6 +3,7 @@
 // vision/vision_executor_base.h.
 //
 // Port note: only the CPU backend exists; run options and latency stats are not ported.
+using LiteRT.LM.Components;
 using LiteRT.LM.Schema;
 
 namespace LiteRT.LM.Executor.Vision;
@@ -103,14 +104,19 @@ public sealed class VisionLiteRtCompiledModelExecutor : VisionExecutorBase
         return Create(settings, env, encoderModel, Section("tf_lite_vision_adapter"));
     }
 
-    /// <summary>Create(settings, env, resources) with the encoder and optional adapter models.</summary>
-    public static VisionLiteRtCompiledModelExecutor Create(VisionExecutorSettings settings, LiteRT.Environment env, Model encoderModel, Model? adapterModel)
+    /// <summary>Create(settings, env, resources) with the encoder and optional adapter models; <paramref name="resources"/>,
+    /// when given, supplies their external weights (SetExternalWeightOptions).</summary>
+    public static VisionLiteRtCompiledModelExecutor Create(VisionExecutorSettings settings, LiteRT.Environment env, Model encoderModel, Model? adapterModel,
+        ModelResources? resources = null)
     {
-        var encoder = CreateSubmodel(env, encoderModel, settings.EncoderBackend, settings.EncoderSelectedSignatures, "encoder");
+        var encoder = CreateSubmodel(env, encoderModel, settings.EncoderBackend, settings.EncoderSelectedSignatures, "encoder", resources,
+            "tf_lite_vision_encoder");
         Submodel? adapter = null;
         try
         {
-            if (adapterModel is not null) adapter = CreateSubmodel(env, adapterModel, settings.AdapterBackend, settings.AdapterSelectedSignatures, "adapter");
+            if (adapterModel is not null)
+                adapter = CreateSubmodel(env, adapterModel, settings.AdapterBackend, settings.AdapterSelectedSignatures, "adapter", resources,
+                    "tf_lite_vision_adapter");
             var properties = GetVisionExecutorProperties(encoderModel, adapterModel);
 
             // The expected input dimension of the single-tensor Encode overload (single-signature, single-input encoders).
@@ -137,7 +143,8 @@ public sealed class VisionLiteRtCompiledModelExecutor : VisionExecutorBase
         }
     }
 
-    private static Submodel CreateSubmodel(LiteRT.Environment env, Model model, Backend backend, IReadOnlyList<string> selected, string role)
+    private static Submodel CreateSubmodel(LiteRT.Environment env, Model model, Backend backend, IReadOnlyList<string> selected, string role,
+        ModelResources? resources, string modelType)
     {
         if (backend is not (Backend.Cpu or Backend.Unspecified)) throw LiteRtLmException.InvalidArgument($"Unsupported {role} backend: {backend}");
         var options = new Options { HardwareAccelerators = HardwareAccelerator.Cpu };
@@ -145,7 +152,7 @@ public sealed class VisionLiteRtCompiledModelExecutor : VisionExecutorBase
         // Port note: upstream passes the selected signatures to the runtime so that only those are compiled; the port
         // compiles all signatures and uses only the selected ones.
         _ = selected;
-        return new Submodel(model, CompiledModel.Create(env, model, options));
+        return new Submodel(model, ExecutorUtils.CompileWithExternalWeights(env, model, options, resources, modelType));
     }
 
     public VisionExecutorProperties GetVisionExecutorProperties() => _properties;

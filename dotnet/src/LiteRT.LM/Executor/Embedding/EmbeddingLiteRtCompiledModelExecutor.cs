@@ -3,7 +3,7 @@
 // encoder (a LiteRT CompiledModel) turns them into one embedding vector, picking the signature with the smallest
 // sequence length that fits the input; batched (B > 1) signatures run several text-only inputs at once.
 // Port notes:
-// - CPU only (like the rest of the port); the GPU / NPU options, weight caches, external weights and streamed weight
+// - CPU only (like the rest of the port); the GPU / NPU options, weight caches and streamed weight
 //   uploads are not ported. The selected signatures restrict which signatures get buffers (the C# CompiledModel
 //   prepares its signatures lazily), so compiling cannot fail on a batched signature and there is no retry without
 //   them.
@@ -99,7 +99,8 @@ public sealed class EmbeddingLiteRtCompiledModelExecutor : EmbeddingExecutorBase
         if (settings.ExactRequantization is bool exact) options.Cpu.ExactRequantization = exact;
         // Port note: compiled before the signature maps are read, which take the shape signatures from it (see
         // EmbeddingExecutorUtils.GetTextEncoderSignatureMaps).
-        var compiled = CompiledModel.Create(env, textEncoderModel, options);
+        var compiled = ExecutorUtils.CompileWithExternalWeights(env, textEncoderModel, options, resources,
+            ModelResources.TfLiteModelTypeToWireString(EmbeddingModelType.TfLiteTextEncoder));
         var inputs = new Dictionary<int, TensorBuffer[]>();
         var outputs = new Dictionary<int, TensorBuffer[]>();
         try

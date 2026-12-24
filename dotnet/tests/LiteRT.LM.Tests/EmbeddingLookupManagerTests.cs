@@ -9,10 +9,7 @@
 // no vision / audio data -> (null, null)); upstream's std::vector<float>& outputs, which the manager resizes to
 // floats_per_token, are the float[]s the C# manager returns; status checks are LiteRtLmException codes and message
 // substrings.
-//
-// Skipped:
-// - CreateWithEndOfMultiModalExternalWeights: the C# EmbeddingLookupManager.Create / EndOfMultiModalEmbedding.Create
-//   take no external weight configuration, and LiteRT Options have no equivalent of SetWeightInMemoryMap.
+// CreateWithEndOfMultiModalExternalWeights uses the externalized model of ExternalWeightTestModels.
 using LiteRT.LM.Components.EmbeddingLookup;
 using Xunit;
 using static LiteRT.LM.Tests.EmbeddingLookupTextUpstreamTests;
@@ -567,5 +564,23 @@ public sealed class EmbeddingLookupManagerTests : IDisposable
         // Windowed decode forwards the token window cleanly.
         var decodeVec = manager.LookupDecode([20, -3, 30]);
         Assert.Equal([20.0f, -3.0f, 30.0f], decodeVec);
+    }
+
+    [Fact]
+    public void CreateWithEndOfMultiModalExternalWeights()
+    {
+        using var externalEoaModel = ExternalWeightTestModels.CreateModel();
+        var endOfMultiModalModels = new Dictionary<int, Model> { [-3] = externalEoaModel };
+        // Creating without end-of-multimodal external weights fails.
+        Assert.ThrowsAny<Exception>(() => EmbeddingLookupManager.Create(_env, _textEmbeddingModel, endOfMultiModalModels,
+            fullySupportsMultiModal: true, signatureKey: null));
+
+        var weightMap = new Dictionary<string, ReadOnlyMemory<byte>> { [ExternalWeightTestModels.GroupName] = ExternalWeightTestModels.ExternalWeights };
+        var eoaExternalWeights = new Dictionary<int, ExternalWeightConfig> { [-3] = new() { WeightInMemoryMap = weightMap } };
+        UseManager(EmbeddingLookupManager.Create(_env, _textEmbeddingModel, endOfMultiModalModels, fullySupportsMultiModal: true,
+            signatureKey: null, externalWeights: null, endOfMultiModalExternalWeights: eoaExternalWeights));
+
+        var outputVector = _embeddingLookupManager.LookupPrefill(-3);
+        ExternalWeightTestModels.AssertEndOfMultiModalEmbedding(outputVector);
     }
 }

@@ -7,6 +7,7 @@
 // InitLoRAParamTensorIfPresent), as upstream leaves them when no LoRA is in use. Run options and latency stats are not
 // ported.
 using System.Text.RegularExpressions;
+using LiteRT.LM.Components;
 using LiteRT.LM.Schema;
 
 namespace LiteRT.LM.Executor.Audio;
@@ -306,24 +307,27 @@ public sealed class AudioLiteRtCompiledModelExecutor : AudioExecutorBase
         return new AudioExecutorProperties(streaming, streaming ? inputSequenceLength : 0, 0, inputSequenceLength / outputSequenceLength);
     }
 
-    private static CompiledModel Compile(LiteRT.Environment env, Model model, Backend backend, int numThreads, string label)
+    private static CompiledModel Compile(LiteRT.Environment env, Model model, Backend backend, int numThreads, string label, ModelResources? resources,
+        string modelType)
     {
         if (backend is not (Backend.Cpu or Backend.Unspecified)) throw LiteRtLmException.InvalidArgument($"Unsupported backend for {label}: {backend}");
         if (model.NumSignatures != 1)
             throw LiteRtLmException.InvalidArgument($"The {label} model must have exactly one signature but got {model.NumSignatures}");
         var options = new Options { HardwareAccelerators = HardwareAccelerator.Cpu };
         options.Cpu.NumThreads = numThreads;
-        return CompiledModel.Create(env, model, options);
+        return ExecutorUtils.CompileWithExternalWeights(env, model, options, resources, modelType);
     }
 
-    /// <summary>Create(settings, env, resources).</summary>
-    public static AudioLiteRtCompiledModelExecutor Create(AudioExecutorSettings settings, LiteRT.Environment env, Model encoderModel, Model? adapterModel)
+    /// <summary>Create(settings, env, resources); <paramref name="resources"/>, when given, supplies the models' external
+    /// weights (SetExternalWeightOptions).</summary>
+    public static AudioLiteRtCompiledModelExecutor Create(AudioExecutorSettings settings, LiteRT.Environment env, Model encoderModel, Model? adapterModel,
+        ModelResources? resources = null)
     {
         var properties = GetAudioExecutorProperties(encoderModel, adapterModel);
         var encoder = new Encoder
         {
             Compiled = Compile(env, encoderModel, settings.Backend, settings.NumThreads,
-                properties.IsStreamingModel ? "Audio Streaming Encoder" : "Audio Static Encoder"),
+                properties.IsStreamingModel ? "Audio Streaming Encoder" : "Audio Static Encoder", resources, "tf_lite_audio_encoder_hw"),
             SignatureKey = encoderModel.GetSignature(0).Key,
             IsStreaming = properties.IsStreamingModel,
             AudioBufferingEnabled = settings.AudioBufferingEnabled,
@@ -347,7 +351,7 @@ public sealed class AudioLiteRtCompiledModelExecutor : AudioExecutorBase
 
             if (adapterModel is not null)
             {
-                var compiled = Compile(env, adapterModel, settings.AdapterBackend, settings.NumThreads, "Audio Adapter");
+                var compiled = Compile(env, adapterModel, settings.AdapterBackend, settings.NumThreads, "Audio Adapter", resources, "tf_lite_audio_adapter");
                 var inputs = compiled.CreateInputBuffers(0);
                 if (inputs.Length is not (1 or 2))
                 {

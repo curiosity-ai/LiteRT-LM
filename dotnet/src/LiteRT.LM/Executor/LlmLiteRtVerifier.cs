@@ -313,6 +313,8 @@ public sealed class LlmLiteRtVerifier
     private readonly EmbeddingLookupManager? _perLayerEmbeddingLookup;
     private readonly int _padTokenId;
     private readonly ModelSignatures _signatures;
+    // The attention mask parameters of the executor metadata (GetAttentionMaskParams).
+    private AttentionMaskParams _attnParams = new();
     private readonly Dictionary<string, TensorBuffer> _outputBuffers;
     private readonly Dictionary<string, TensorBuffer> _activeInputs;
     private readonly Dictionary<string, TensorBuffer> _activeOutputs;
@@ -348,7 +350,8 @@ public sealed class LlmLiteRtVerifier
 
     /// <summary>Port of <c>LlmLiteRtVerifier::Create</c>.</summary>
     public static LlmLiteRtVerifier Create(Model desc, CompiledModel baseModel, string signatureKey, LlmExecutorSettings executorSettings,
-        EmbeddingLookupManager? embeddingLookup, EmbeddingLookupManager? perLayerEmbeddingLookup, PassRunner? passRunner = null)
+        EmbeddingLookupManager? embeddingLookup, EmbeddingLookupManager? perLayerEmbeddingLookup, PassRunner? passRunner = null,
+        ExecutorMetadata? executorMetadata = null)
     {
         var signature = desc.Signatures.FirstOrDefault(sig => sig.Key == signatureKey)
             ?? throw LiteRtLmException.NotFound($"Signature {signatureKey} not found.");
@@ -388,8 +391,10 @@ public sealed class LlmLiteRtVerifier
         }
         int padTokenId = Math.Max(executorSettings.PadTokenId, 0);
         passRunner ??= (key, inputs, outputs) => baseModel.Run(key, inputs, outputs);
-        return new LlmLiteRtVerifier(signature, passRunner, embeddingLookup, perLayerEmbeddingLookup, width, vocabSize, padTokenId, signatures,
+        var created = new LlmLiteRtVerifier(signature, passRunner, embeddingLookup, perLayerEmbeddingLookup, width, vocabSize, padTokenId, signatures,
             sampler, inputBuffers, outputBuffers);
+        created._attnParams = ExecutorUtils.GetAttentionMaskParams(executorMetadata);
+        return created;
     }
 
     /// <summary>Port of <c>Run</c>: starts the pass of 1 to W tokens at [position, position + ids.Length), padded like a
@@ -402,10 +407,12 @@ public sealed class LlmLiteRtVerifier
         _numPassTokens = 0;
         var pos = _activeInputs[_signatures.InputPositions].AsSpan<int>();
         for (int i = 0; i < Width; i++) pos[i] = i < numTokens ? position + i : 0;
+        // Only the rows of the tokens attend to anything.
         if (_signatures.InputAttnMask is { } mask)
-            ExecutorUtils.InitializeAndFillAttentionMask(_activeInputs[mask], false, position, numTokens, AttentionMaskType.Causal);
-        if (_signatures.InputAttnMaskLocal is not null)
-            throw LiteRtLmException.Unimplemented("Local (sliding-window) attention masks need the executor metadata, which is not ported yet.");
+            ExecutorUtils.InitializeAndFillAttentionMask(_activeInputs[mask], _attnParams.UseFp16MaskValue, position, numTokens, _attnParams.GlobalType);
+        if (_signatures.InputAttnMaskLocal is { } localMask)
+            ExecutorUtils.InitializeAndFillAttentionMask(_activeInputs[localMask], _attnParams.UseFp16MaskValue, position, numTokens,
+                _attnParams.LocalType, tokenIds: null, _attnParams.SlidingWindowSize, RingBufferAttentionMaskMode.Verify);
         if (_signatures.InputTokens.Length > 0) FillTokens(ids);
         else
         {
@@ -570,6 +577,8 @@ public sealed class LlmLiteRtDraftVerifier
     private SamplerParameters _samplerParams = SamplerParamsUtil.GreedySamplerParams();
     private float _lenience;
 
+    private ExecutorMetadata? _executorMetadata;
+
     private LlmLiteRtDraftVerifier(Model desc, CompiledModel baseModel, LlmExecutorSettings settings, EmbeddingLookupManager? embeddingLookup,
         EmbeddingLookupManager? perLayerEmbeddingLookup, LlmLiteRtVerifier.PassRunner? passRunner, List<VerifySignatureInfo> signatures)
     {
@@ -586,11 +595,14 @@ public sealed class LlmLiteRtDraftVerifier
     /// <summary>Port of <c>LlmLiteRtDraftVerifier::Create</c>.</summary>
     public static LlmLiteRtDraftVerifier Create(Model desc, CompiledModel baseModel, string decodeSignatureKey, LitertState state,
         LlmExecutorSettings settings, EmbeddingLookupManager? embeddingLookup, EmbeddingLookupManager? perLayerEmbeddingLookup,
-        LlmLiteRtVerifier.PassRunner? passRunner = null)
+        LlmLiteRtVerifier.PassRunner? passRunner = null, ExecutorMetadata? executorMetadata = null)
     {
         var signatures = DraftVerification.FindVerifySignatures(desc, baseModel, decodeSignatureKey, state, settings.SelectedSignatures,
             embeddingLookup is not null, perLayerEmbeddingLookup is not null);
-        return new LlmLiteRtDraftVerifier(desc, baseModel, settings, embeddingLookup, perLayerEmbeddingLookup, passRunner, signatures);
+        return new LlmLiteRtDraftVerifier(desc, baseModel, settings, embeddingLookup, perLayerEmbeddingLookup, passRunner, signatures)
+        {
+            _executorMetadata = executorMetadata,
+        };
     }
 
     /// <summary>The model's verify signatures and whether draft verification can use them.</summary>
@@ -669,7 +681,8 @@ public sealed class LlmLiteRtDraftVerifier
         foreach (var info in _signatures)
         {
             if (!info.IsOk || info.Width != width) continue;
-            var verifier = LlmLiteRtVerifier.Create(_desc, _baseModel, info.Key, _settings, _embeddingLookup, _perLayerEmbeddingLookup, _passRunner);
+            var verifier = LlmLiteRtVerifier.Create(_desc, _baseModel, info.Key, _settings, _embeddingLookup, _perLayerEmbeddingLookup, _passRunner,
+                _executorMetadata);
             _verifiers[width] = verifier;
             return verifier;
         }

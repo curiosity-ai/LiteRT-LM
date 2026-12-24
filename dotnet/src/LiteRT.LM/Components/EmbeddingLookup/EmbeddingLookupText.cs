@@ -1,7 +1,7 @@
 // Port of runtime/components/embedding_lookup/embedding_lookup_text.{h,cc} (and the interface of embedding_lookup.h).
 //
-// Port note: the model is compiled for the CPU (the port has no NPU); external weight sections are passed through the
-// LiteRT Options when given.
+// Port note: the model is compiled for the CPU (the port has no NPU); external weights (ExternalWeightConfig) are passed
+// through the LiteRT Options when given.
 namespace LiteRT.LM.Components.EmbeddingLookup;
 
 /// <summary>EmbeddingLookupText: token embeddings from an embedder model (one token, or a window of preceding tokens and
@@ -38,11 +38,17 @@ public sealed class EmbeddingLookupText : IDisposable
     }
 
     /// <summary>Create(env, model, signature_key): compiles the embedder for the CPU.</summary>
-    public static EmbeddingLookupText Create(LiteRT.Environment env, Model model, string? signatureKey = null, Options? options = null)
+    public static EmbeddingLookupText Create(LiteRT.Environment env, Model model, string? signatureKey = null, Options? options = null) =>
+        Create(env, model, signatureKey, new ExternalWeightConfig(), options);
+
+    /// <summary>Create(env, model, signature_key, external_weight_file, external_weight_sections, weight_in_memory_map):
+    /// compiles the embedder for the CPU with its external weights.</summary>
+    public static EmbeddingLookupText Create(LiteRT.Environment env, Model model, string? signatureKey, ExternalWeightConfig externalWeights,
+        Options? options = null)
     {
         options ??= new Options();
         options.HardwareAccelerators = HardwareAccelerator.Cpu;
-        return Create(CompiledModel.Create(env, model, options), model, signatureKey);
+        return Create(externalWeights.Compile(env, model, options), model, signatureKey);
     }
 
     /// <summary>Create(env, compiled_model, signature_key): an already compiled embedder (the signatures are the compiled

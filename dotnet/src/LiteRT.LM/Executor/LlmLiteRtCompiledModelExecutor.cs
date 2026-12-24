@@ -16,6 +16,9 @@
 // prefill_chunk_size, a decode into a full cache adds kv_increment_size entries.
 // Port note: upstream's Base / Static / Dynamic classes are one class here; the dynamic-shape executor is the same
 // class in its dynamic mode, whose Prefill, PrefillInternal, DecodeInternal and Reset follow the Dynamic overrides.
+// Executor metadata (from the model resources): the global / local attention mask types and sliding window
+// (GetAttentionMaskParams; ring-buffer local masks for sliding-window KV caches) and the state buffers of the
+// LitertState (MetadataBasedCreate). The resources also give the external weights (SetExternalWeightOptions).
 // Not ported yet: LoRA, multiple output heads, samplers that handle the decode input.
 using System.Diagnostics;
 using Litert.Lm.Proto;
@@ -44,7 +47,10 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     private readonly Dictionary<string, TensorBuffer> _decodeOutputBuffers;
     private readonly Dictionary<string, Dictionary<string, TensorBuffer>> _prefillInputBuffers = [];
     private readonly Dictionary<string, Dictionary<string, TensorBuffer>> _prefillOutputBuffers = [];
-    private readonly AttentionMaskType _globalMaskType = AttentionMaskType.Causal;
+    // Port of executor_metadata_ (from the resources, when they have it) and the attention mask parameters it gives
+    // (GetAttentionMaskParams; port note: computed once, the metadata does not change).
+    private ExecutorMetadata? _executorMetadata;
+    private AttentionMaskParams _attnParams = new();
     private readonly EmbeddingLookupManager? _embeddingLookup;
     private readonly EmbeddingLookupManager? _perLayerEmbeddingLookup;
     private ProcessedTokens _processedTokens = new();
@@ -55,6 +61,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     private readonly Options _options;
     /// <summary>ModelResources::GetTFLiteModel: the models of the file by model type; null without resources.</summary>
     private readonly Func<string, Model?>? _getModel;
+    // The model resources the executor was created from (for the drafter's external weights), or null.
+    private ModelResources? _resources;
     private LlmLiteRtMtpDrafter? _mtpDrafter;
     private LlmLiteRtDraftVerifier? _draftVerifier;
     /// <summary>mtp_primed_: the last step was a committed speculative round, whose verify pass holds the activations
@@ -129,15 +137,47 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic::Create</c>. The embedding lookups (from
     /// <c>InitializeEmbeddingLookups</c>, see <see cref="ExecutorUtils.InitializeEmbeddingLookups"/>) fill the
     /// embedding inputs of models without a token input; the executor owns them. <paramref name="getModel"/> gives the
-    /// model resources' TFLite models by model type (the MTP drafter, tf_lite_mtp_drafter); null without resources.</summary>
+    /// model resources' TFLite models by model type (the MTP drafter, tf_lite_mtp_drafter); null without resources.
+    /// <paramref name="resources"/> (upstream's <c>ModelResources&amp;</c>) supplies the models' external weights
+    /// (SetExternalWeightOptions) and, when <paramref name="getModel"/> is null, the other models.</summary>
     public static LlmLiteRtCompiledModelExecutor Create(LlmExecutorSettings settings, LiteRT.Environment env, Model model,
-        EmbeddingLookupManager? embeddingLookup = null, EmbeddingLookupManager? perLayerEmbeddingLookup = null, Func<string, Model?>? getModel = null)
+        EmbeddingLookupManager? embeddingLookup = null, EmbeddingLookupManager? perLayerEmbeddingLookup = null, Func<string, Model?>? getModel = null,
+        ModelResources? resources = null)
     {
         if (settings.Backend != Backend.Cpu && settings.Backend != Backend.Unspecified)
             throw LiteRtLmException.Unimplemented($"Backend {settings.Backend} is not ported yet; use the CPU.");
         var options = CreateCpuOptions(settings);
-        return CreateStatic(settings, env, model, CompiledModel.Create(env, model, options), options, embeddingLookup, perLayerEmbeddingLookup, getModel);
+        getModel ??= resources is null ? null : resources.TryGetTFLiteModel;
+        return CreateStatic(settings, env, model, Compile(env, model, options, resources), options, embeddingLookup, perLayerEmbeddingLookup, getModel,
+            resources);
     }
+
+    /// <summary>The resources and, when they have one, their executor metadata
+    /// (InitializeAuxiliaryExecutorComponents).</summary>
+    private void SetResources(ModelResources? resources)
+    {
+        _resources = resources;
+        _executorMetadata = GetExecutorMetadata(resources);
+        _attnParams = ExecutorUtils.GetAttentionMaskParams(_executorMetadata);
+    }
+
+    /// <summary>The executor metadata of the resources, or null without resources or metadata.</summary>
+    private static ExecutorMetadata? GetExecutorMetadata(ModelResources? resources)
+    {
+        if (resources is null) return null;
+        try
+        {
+            return resources.GetExecutorMetadata();
+        }
+        catch (LiteRtLmException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>CompiledModel::Create after SetExternalWeightOptions(resources, TF_LITE_PREFILL_DECODE, options).</summary>
+    private static CompiledModel Compile(LiteRT.Environment env, Model model, Options options, ModelResources? resources) =>
+        ExecutorUtils.CompileWithExternalWeights(env, model, options, resources, "tf_lite_prefill_decode");
 
     /// <summary>Port of <c>CreateCompilationOptions</c> for the CPU.</summary>
     private static Options CreateCpuOptions(LlmExecutorSettings settings)
@@ -152,12 +192,14 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     /// on the CPU: the dynamic-shape executor for a model whose prefill KV cache and sequence length are dynamic, the
     /// static one otherwise. The model is compiled once.</summary>
     public static LlmLiteRtCompiledModelExecutor CreateForModel(LlmExecutorSettings settings, LiteRT.Environment env, Model model,
-        EmbeddingLookupManager? embeddingLookup = null, EmbeddingLookupManager? perLayerEmbeddingLookup = null, Func<string, Model?>? getModel = null)
+        EmbeddingLookupManager? embeddingLookup = null, EmbeddingLookupManager? perLayerEmbeddingLookup = null, Func<string, Model?>? getModel = null,
+        ModelResources? resources = null)
     {
         if (settings.Backend != Backend.Cpu && settings.Backend != Backend.Unspecified)
             throw LiteRtLmException.Unimplemented($"Backend {settings.Backend} is not ported yet; use the CPU.");
         var options = CreateCpuOptions(settings);
-        var compiled = CompiledModel.Create(env, model, options);
+        getModel ??= resources is null ? null : resources.TryGetTFLiteModel;
+        var compiled = Compile(env, model, options, resources);
         bool isDynamic;
         try
         {
@@ -169,12 +211,13 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
             throw;
         }
         return isDynamic
-            ? CreateDynamic(settings, env, model, compiled, options, embeddingLookup, perLayerEmbeddingLookup, getModel)
-            : CreateStatic(settings, env, model, compiled, options, embeddingLookup, perLayerEmbeddingLookup, getModel);
+            ? CreateDynamic(settings, env, model, compiled, options, embeddingLookup, perLayerEmbeddingLookup, getModel, resources)
+            : CreateStatic(settings, env, model, compiled, options, embeddingLookup, perLayerEmbeddingLookup, getModel, resources);
     }
 
     private static LlmLiteRtCompiledModelExecutor CreateStatic(LlmExecutorSettings settings, LiteRT.Environment env, Model model, CompiledModel compiled,
-        Options options, EmbeddingLookupManager? embeddingLookup, EmbeddingLookupManager? perLayerEmbeddingLookup, Func<string, Model?>? getModel)
+        Options options, EmbeddingLookupManager? embeddingLookup, EmbeddingLookupManager? perLayerEmbeddingLookup, Func<string, Model?>? getModel,
+        ModelResources? resources)
     {
         try
         {
@@ -188,7 +231,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
             if (signatures.InputInt32Param != null)
                 throw LiteRtLmException.Unimplemented("GPU single-buffer caches are not ported yet.");
             bool clear = settings.AdvancedSettings?.ClearKvCacheBeforePrefill ?? true;
-            var state = LitertState.Create(compiled, model, prefillKey, LitertState.AllocationPolicy.Inplace, batchSize: 1, clear);
+            var state = LitertState.Create(compiled, model, prefillKey, GetExecutorMetadata(resources), LitertState.AllocationPolicy.Inplace,
+                batchSize: 1, clear);
             ClampMaxNumTokens(settings, state.NumEntries);
             var decodeInputs = new Dictionary<string, TensorBuffer>();
             foreach (var n in decodeSig.InputNames)
@@ -213,8 +257,9 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
             if (prefillMap.Count == 0) throw LiteRtLmException.Internal("No prefill runner available.");
             var executor = new LlmLiteRtCompiledModelExecutor(settings, model, compiled, state, signatures, prefillSignatures, prefillMap, decodeInputs,
                 decodeOutputs, embeddingLookup, perLayerEmbeddingLookup, env, options, getModel);
+            executor.SetResources(resources);
             executor._draftVerifier = LlmLiteRtDraftVerifier.Create(model, compiled, ExecutorUtils.DecodeSignatureRunner, state, settings,
-                embeddingLookup, perLayerEmbeddingLookup, executor.RunSignature);
+                embeddingLookup, perLayerEmbeddingLookup, executor.RunSignature, executor._executorMetadata);
             // Created after the executor, so that the drafter's verify passes run with the executor's pass runner.
             if (loadMtpDrafter) executor._mtpDrafter = executor.CreateMtpDrafter();
             return executor;
@@ -229,17 +274,20 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorDynamic::Create</c>: a model with "prefill" and "decode"
     /// signatures whose sequence and KV-cache dimensions are dynamic.</summary>
     public static LlmLiteRtCompiledModelExecutor CreateDynamic(LlmExecutorSettings settings, LiteRT.Environment env, Model model,
-        EmbeddingLookupManager? embeddingLookup = null, EmbeddingLookupManager? perLayerEmbeddingLookup = null, Func<string, Model?>? getModel = null)
+        EmbeddingLookupManager? embeddingLookup = null, EmbeddingLookupManager? perLayerEmbeddingLookup = null, Func<string, Model?>? getModel = null,
+        ModelResources? resources = null)
     {
         if (settings.Backend != Backend.Cpu && settings.Backend != Backend.Unspecified)
             throw LiteRtLmException.Internal("LlmLiteRtCompiledModelExecutorDynamic only supports CPU backend.");
         var options = CreateCpuOptions(settings);
-        return CreateDynamic(settings, env, model, CompiledModel.Create(env, model, options), options, embeddingLookup, perLayerEmbeddingLookup,
-            getModel);
+        getModel ??= resources is null ? null : resources.TryGetTFLiteModel;
+        return CreateDynamic(settings, env, model, Compile(env, model, options, resources), options, embeddingLookup, perLayerEmbeddingLookup,
+            getModel, resources);
     }
 
     private static LlmLiteRtCompiledModelExecutor CreateDynamic(LlmExecutorSettings settings, LiteRT.Environment env, Model model, CompiledModel compiled,
-        Options options, EmbeddingLookupManager? embeddingLookup, EmbeddingLookupManager? perLayerEmbeddingLookup, Func<string, Model?>? getModel)
+        Options options, EmbeddingLookupManager? embeddingLookup, EmbeddingLookupManager? perLayerEmbeddingLookup, Func<string, Model?>? getModel,
+        ModelResources? resources)
     {
         try
         {
@@ -254,7 +302,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
             if (logitsDims.Length != 3) throw LiteRtLmException.Internal("Output logits must be (batch, seq, vocab)");
             if (logitsDims[0] != 1) throw LiteRtLmException.Internal("Only support batch size 1 for now.");
             bool clear = settings.AdvancedSettings?.ClearKvCacheBeforePrefill ?? true;
-            var state = LitertState.Create(compiled, model, DynamicPrefillSignature, LitertState.AllocationPolicy.Inplace, batchSize: 1, clear);
+            var state = LitertState.Create(compiled, model, DynamicPrefillSignature, GetExecutorMetadata(resources), LitertState.AllocationPolicy.Inplace,
+                batchSize: 1, clear);
             var decodeInputs = new Dictionary<string, TensorBuffer>();
             foreach (var n in decodeSig.InputNames)
             {
@@ -274,8 +323,9 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
             bool loadMtpDrafter = LoadsMtpDrafterAtCreation(settings, getModel);
             var executor = new LlmLiteRtCompiledModelExecutor(settings, model, compiled, state, signatures, prefillSignatures, [], decodeInputs,
                 decodeOutputs, embeddingLookup, perLayerEmbeddingLookup, env, options, getModel, dynamic: true, kvIncrementSize, prefillChunkSize);
+            executor.SetResources(resources);
             executor._draftVerifier = LlmLiteRtDraftVerifier.Create(model, compiled, ExecutorUtils.DecodeSignatureRunner, state, settings,
-                embeddingLookup, perLayerEmbeddingLookup, executor.RunSignature);
+                embeddingLookup, perLayerEmbeddingLookup, executor.RunSignature, executor._executorMetadata);
             if (loadMtpDrafter) executor._mtpDrafter = executor.CreateMtpDrafter();
             return executor;
         }
@@ -301,8 +351,9 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     {
         if (_embeddingLookup is null) throw LiteRtLmException.Internal("Check failed: embedding_lookup != nullptr: Speculative decoding requires embedding lookup.");
         var drafterModel = _getModel!("tf_lite_mtp_drafter") ?? throw LiteRtLmException.NotFound("TF_LITE_MTP_DRAFTER not found in the model.");
-        return LlmLiteRtMtpDrafter.Create(_env, drafterModel, _options, _settings, _model, _compiled, _embeddingLookup, _perLayerEmbeddingLookup,
-            RunSignature);
+        // The drafter compiles with options of its own (CreateCompilationOptions) and its own external weights.
+        return LlmLiteRtMtpDrafter.Create(_env, drafterModel, CreateCpuOptions(_settings), _settings, _model, _compiled, _embeddingLookup,
+            _perLayerEmbeddingLookup, RunSignature, _resources, _executorMetadata);
     }
 
     /// <summary>Port of <c>EnsureMtpDrafterLoaded</c>.</summary>
@@ -724,7 +775,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
                     }
                 }
             }
-            PrepareAttentionMasks(inputs, _prefillSignatures, startStep, prefillLength + inputIdx);
+            PrepareAttentionMasks(inputs, startStep, prefillLength + inputIdx, RingBufferAttentionMaskMode.Prefill);
         }
         // The last token of the input becomes the pending input token, used in the next prefill or decode. Its
         // embeddings are looked up now so that multimodal embeddings are consumed in order.
@@ -893,13 +944,30 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         }
     }
 
-    /// <summary>Port of <c>PrepareAttentionMasks</c> (masks of the model's global type; no executor metadata yet).</summary>
-    private void PrepareAttentionMasks(Dictionary<string, TensorBuffer> buffers, ModelSignatures signatures, int startTimestep, int steps)
+    /// <summary>Port of <c>PrepareAttentionMasks</c>: the global mask and, for models with a local (sliding-window)
+    /// attention mask, the ring-buffer local mask of <paramref name="localMaskMode"/>, with the mask types and window of
+    /// the executor metadata. Vision-bidirectional masks read the processed tokens.</summary>
+    private void PrepareAttentionMasks(Dictionary<string, TensorBuffer> buffers, int startTimestep, int steps, RingBufferAttentionMaskMode localMaskMode)
     {
-        if (signatures.InputAttnMask == null) return;
-        ExecutorUtils.InitializeAndFillAttentionMask(buffers[signatures.InputAttnMask], false, startTimestep, steps, _globalMaskType);
-        if (signatures.InputAttnMaskLocal != null)
-            throw LiteRtLmException.Unimplemented("Local (sliding-window) attention masks need the executor metadata, which is not ported yet.");
+        var signatures = localMaskMode == RingBufferAttentionMaskMode.Prefill ? _prefillSignatures : _signatures;
+        var attnParams = _attnParams;
+        bool skipCpuGlobalCausalMask = ExecutorUtils.ShouldSkipGlobalCausalAttentionMask(_settings.Backend, gpuOptimizedSingleBufferCache: false,
+            signatures, attnParams, signatures.InputAttnMask is { } m ? buffers.GetValueOrDefault(m) : null,
+            signatures.InputAttnMaskLocal is { } l ? buffers.GetValueOrDefault(l) : null);
+        if (signatures.InputAttnMask is null || skipCpuGlobalCausalMask) return;
+        bool needsTokenIds = attnParams.GlobalType == AttentionMaskType.VisionBidirectional ||
+            (signatures.InputAttnMaskLocal is not null && attnParams.LocalType == AttentionMaskType.VisionBidirectional);
+        int[]? tokenIds = null;
+        if (needsTokenIds)
+        {
+            var tokensCopy = _processedTokens.GetCopyOfTokens();
+            tokenIds = tokensCopy.Count == 0 ? [] : tokensCopy[0];
+        }
+        // Port note: use_fp16_precision_ is false on the CPU (the port's activations are float32).
+        ExecutorUtils.InitializeAndFillAttentionMask(buffers[signatures.InputAttnMask], false, startTimestep, steps, attnParams.GlobalType, tokenIds);
+        if (signatures.InputAttnMaskLocal is not null)
+            ExecutorUtils.InitializeAndFillAttentionMask(buffers[signatures.InputAttnMaskLocal], false, startTimestep, steps, attnParams.LocalType,
+                tokenIds, attnParams.SlidingWindowSize, localMaskMode);
     }
 
     /// <summary>Port of <c>RollBackProcessedTokens</c>: drops processed tokens past the current step.</summary>
@@ -1063,7 +1131,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
                 }
             }
         }
-        PrepareAttentionMasks(_decodeInputBuffers, _signatures, step, 1);
+        PrepareAttentionMasks(_decodeInputBuffers, step, 1, RingBufferAttentionMaskMode.Decode);
         var inputs = new Dictionary<string, TensorBuffer>(_decodeInputBuffers);
         var outputs = new Dictionary<string, TensorBuffer>(_decodeOutputBuffers) { [_signatures.OutputLogits] = outputLogits };
         if (_state.IsDynamic) _state.SyncShapes(_compiled, ExecutorUtils.DecodeSignatureRunner);
@@ -1571,7 +1639,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         {
             // LlmLiteRtCompiledModelExecutorDynamic::Reset: a new state, with one KV cache entry.
             _state.Dispose();
-            _state = LitertState.Create(_compiled, _model, DynamicPrefillSignature, LitertState.AllocationPolicy.Inplace, batchSize: 1,
+            _state = LitertState.Create(_compiled, _model, DynamicPrefillSignature, _executorMetadata, LitertState.AllocationPolicy.Inplace, batchSize: 1,
                 clearKvCacheBeforePrefill: true);
         }
         else _state.Reset();

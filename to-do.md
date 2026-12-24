@@ -20,7 +20,26 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] Ported `litertlm_read_test.cc` (core cases)
 - [ ] Remaining `litertlm_read_test.cc` cases (header move semantics are C++-only; model-builder round trips)
 - [ ] `litertlm_writer` / `litertlm_builder` (packing tool) — low priority
-- [ ] `TFLiteWeights` sections (external weights for a TFLite section)
+- [x] `TFLiteWeights` sections (external weights for a TFLite section): `ExecutorUtils.GetExternalWeightResources` /
+      `SetExternalWeightOptions` / `GetExternalBufferGroupNames` (group `tflite_weights` = the model's own section,
+      `tflite_weights:<model_type>` = another model's), handed to LiteRT's new `Options.SetExternalWeightScopedFile`
+      (+ `SetWeightInMemoryMap`) by the LLM executor (prefill / decode, MTP drafter with its own options), vision,
+      audio and embedding executors and `InitializeEmbeddingLookups(env, resources)` (`ExternalWeightConfig` for the
+      text / per-layer embedders and end-of-multimodal models). The executors and the engine take the `ModelResources`
+      (`resources:` parameter). Ported: the GetExternalWeightResources_* / SetExternalWeightOptions /
+      InitializeEmbeddingLookupsEndOfMultiModalTest cases of litert_compiled_model_executor_utils_test
+      (`ExecutorExternalWeightsTests`), the 3 Dynamic CreateExecutorTest_*ExternalWeights* cases (`ExecutorDynamicTests`;
+      `ModelResourcesLitertLm` is no longer sealed for upstream's ExternalWeightsModelResources), the 3 embedding lookup
+      cases (CreateWithExternalWeightScopedFile, CreateWithWeightInMemoryMap, CreateWithEndOfMultiModalExternalWeights;
+      model from `tools/golden/make_external_weight_models.py`), a non-streaming counterpart of the embedding
+      engine's external-weights case on test_embedding_external_weights.litertlm, and engine goldens on
+      test_lm_tflite_weights.litertlm (prefill / decode, embedder and MTP drafter weights in TFLiteWeights sections,
+      `tflite_weights:tf_lite_embedder` shared): 36 session cases (`make_session_golden.py`) and greedy decodes with
+      speculative decoding off / on (`make_external_weights_speculative_golden.py`) match the engine exactly
+      (`TfLiteWeightsSessionGoldenTests`; file-backed counterparts of engine_advanced_impl_test's streamed cases). Port note: `ScopedFile.Duplicate`
+      reopens the path. Not ported: litert_util's `ModelHasExternalWeights` (with the rest of litert_util /
+      engine_advanced's streaming path); test_lm_external_weights.litertlm names its group `weights.bin`, which
+      upstream's GetExternalWeightResources skips too, so it is only covered by the section checks
 
 ## Phase 2 — tokenizers (runtime/components/tokenizer, support/tokenizer)
 
@@ -166,8 +185,19 @@ add discovered work. See `CLAUDE.md` for conventions.
       dynamic-shape mRoPE test (`ExecutorMropeTests`, model `fake_dynamic_mrope_lm.tflite`) and the
       `LlmLiteRtCompiledModelExecutorDynamicTest`s on `test_lm_dynamic.litertlm` (`ExecutorDynamicTests`); engine goldens
       `tests/golden/session/test_lm_dynamic.json` (first decoded token of greedy / sampled decodes, text scoring) match.
-      Not ported: dynamism from `ExecutorMetadata` (no executor metadata in the port), external weights
-- [ ] Executor: LoRA, local (sliding-window / ring-buffer) masks from `ExecutorMetadata`, several output heads
+      Dynamism from `ExecutorMetadata`: the state's dynamic dims come from the metadata's sequence axes
+      (MetadataBasedCreate, see local masks). External weights: see TFLiteWeights
+- [x] Executor: local (sliding-window / ring-buffer) masks from `ExecutorMetadata`: `ExecutorUtils.GetAttentionMaskParams`,
+      `ShouldSkipGlobalCausalAttentionMask`, `FillAttentionMask` / `InitializeAndFillAttentionMask` with token ids (vision
+      bidirectional), sliding windows and `RingBufferAttentionMaskMode` (FillRingBufferPrefill / DecodeAttentionMask); the
+      executor reads the resources' `ExecutorMetadata` and fills the global and local masks (PrepareAttentionMasks; also
+      the verifier's and the MTP draft proposer's masks), and builds its `LitertState` from the metadata's state buffers
+      when there is metadata (`MetadataBasedCreate`: global / local KV caches, linear attention; local caches are not
+      rewindable and are saved with the context like recurrent state). Ported: the mask cases of
+      litert_compiled_model_executor_utils_test (`AttentionMaskUtilsTests`, not FillParallelDrafterAttentionMask: no
+      parallel drafter) and the decode / prefill / rewind / restore cases of the checksum fake LM test on all its variants
+      including the ring buffer (`ExecutorFakeLmTests`, upstream's FakeLmModelResources with FakeLmRingExecutorMetadata)
+- [ ] Executor: LoRA, several output heads (decode_state_ with batch = output heads, BroadcastTokenCandidates)
 - [x] `CompiledModel.Run(name map)` allocated per call (LINQ): fixed in LiteRT (positional and name-keyed Run are
       allocation-free once warm, `CompiledModelTests.WarmRunDoesNotAllocate`); packages repacked 2026-12-23
 - [ ] Magic-number configs helper, model signature utils
@@ -196,7 +226,7 @@ add discovered work. See `CLAUDE.md` for conventions.
       llm_litert_compiled_model_executor_checksum_fake_lm_test. Engine goldens (`tests/golden/speculative/`, 13 cases:
       on / off / adaptive, greedy / sampled, lenience, output and context limits) match exactly; greedy speculative
       decoding equals plain decoding. Not ported: GPU drafter options, graph-run callbacks, the multimodal draft checks
-      (no sentinel tokens in the port's text prefill), the LoRA / ring-buffer fake LMs
+      (no sentinel tokens in the port's text prefill), the LoRA fake LM (the ring-buffer one: see local masks)
 - [x] Vision executor (`Executor/Vision`): `VisionLiteRtCompiledModelExecutor` with the single-tensor and map-based
       `Encode` (signature selection by patch count, mask / shrink-factor row counts, adapter feeding, grid sizes),
       `GetVisionEncoderVariants`, `GetVisionExecutorPropertiesFromModelResources`. The dummy vision models' outputs
@@ -208,12 +238,13 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] `EmbeddingLookupText` (single-token and windowed embedders, default embedding padding); matches the TFLite
       interpreter on test_embedding's embedder. (Upstream's Python EmbeddingEngine fails on that model: its tokenizer
       produces ids beyond the 100-token embedder.)
-- [x] `EmbeddingLookupManager`, `EmbeddingLookupMultiModal`, `EndOfMultiModalEmbedding`: 107 of upstream's 110
+- [x] `EmbeddingLookupManager`, `EmbeddingLookupMultiModal`, `EndOfMultiModalEmbedding`: upstream's 110
       embedding lookup tests are ported and pass (the windowed cast embedders are rebuilt by
-      `tools/golden/make_windowed_cast_embedder_models.py`); the 3 others need external weight scoped files / in-memory
-      weight maps, which the LiteRT port's Options do not have
-- [ ] `input_embeddings` prefill in the LLM executor; LoRA loading (`LoraManager`); external weight scoped files and
-      in-memory weight maps in the LiteRT Options (the embedding engine: see Phase 5)
+      `tools/golden/make_windowed_cast_embedder_models.py`); the 3 external weight cases too (see TFLiteWeights
+      sections, Phase 1): all 110 pass
+- [ ] `input_embeddings` prefill in the LLM executor; LoRA loading (`LoraManager`)
+- [x] External weight scoped files and in-memory weight maps in the LiteRT Options (LiteRT `Options.SetExternalWeightScopedFile`,
+      `SetWeightInMemoryMap`; packages repacked 2026-12-24)
 
 ## Phase 5 — engine, session, conversation
 
@@ -534,8 +565,8 @@ add discovered work. See `CLAUDE.md` for conventions.
       embedding_litert_compiled_model_executor_test (all but the Apple NPU case; 2 skipped: the LiteRT port's
       CompiledModel allocates every signature at creation, so broken batched signatures fail the compilation), and 105
       of embedding_engine_impl_test's 117 cases (all but the 12 CreateStreamingWeights ones). Not ported:
-      CreateStreamingWeights (needs LitertLmStreamingLoader), the external-weights model (TFLiteWeights sections are not
-      loadable by the LiteRT port); the EmbeddingGemma v2 golden JSONs are used by no test in the repository and need
+      CreateStreamingWeights (needs LitertLmStreamingLoader; its external-weights case has a non-streaming counterpart,
+      CreateWithExternalWeightsOnCpuMatchesInlineWeights); the EmbeddingGemma v2 golden JSONs are used by no test in the repository and need
       the real model. Port notes: upstream's LITERT_ASSIGN_OR_RETURN status code conversion is reproduced
       (`LiteRtStatusMacros`); the C# Model reports static shapes, so the text encoder's shape signatures come from the
       compiled model; the engine owns the resources and environment it is given, like upstream

@@ -191,7 +191,7 @@ public sealed class Engine : IDisposable
         if (maxNumTokens == 0 && metadata is { MaxNumTokens: > 0 }) maxNumTokens = metadata.MaxNumTokens;
         var env = LiteRT.Environment.Create();
         // InitializeAuxiliaryExecutorComponents: the embedding lookups of models that take embeddings.
-        var (embeddingLookup, perLayerEmbeddingLookup) = ExecutorUtils.InitializeEmbeddingLookups(env, GetModel);
+        var (embeddingLookup, perLayerEmbeddingLookup) = ExecutorUtils.InitializeEmbeddingLookups(env, resources);
         LlmLiteRtCompiledModelExecutor executor;
         try
         {
@@ -202,7 +202,7 @@ public sealed class Engine : IDisposable
                     Backend = settings.Backend, MaxNumTokens = maxNumTokens, NumThreads = settings.NumThreads,
                     SpeculativeDecodingConfig = settings.SpeculativeDecodingConfig,
                 },
-                env, model, embeddingLookup, perLayerEmbeddingLookup, GetModel);
+                env, model, embeddingLookup, perLayerEmbeddingLookup, GetModel, resources);
         }
         catch
         {
@@ -221,11 +221,11 @@ public sealed class Engine : IDisposable
                 var visionSettings = new VisionExecutorSettings { EncoderBackend = visionBackend };
                 var visionAdapter = GetModel("tf_lite_vision_adapter");
                 EngineVisionUtils.MaybeSelectVisionSignatures(settings, visionSettings, visionEncoder, visionAdapter, metadata);
-                vision = VisionLiteRtCompiledModelExecutor.Create(visionSettings, env, visionEncoder, visionAdapter);
+                vision = VisionLiteRtCompiledModelExecutor.Create(visionSettings, env, visionEncoder, visionAdapter, resources);
             }
             if (settings.AudioBackend is Backend audioBackend && GetModel("tf_lite_audio_encoder_hw") is { } audioEncoder)
                 audio = AudioLiteRtCompiledModelExecutor.Create(new AudioExecutorSettings { Backend = audioBackend }, env, audioEncoder,
-                    GetModel("tf_lite_audio_adapter"));
+                    GetModel("tf_lite_audio_adapter"), resources);
         }
         catch
         {

@@ -2,9 +2,9 @@
 // dummy_audio_only.litertlm, with upstream's fakes (FakeModelResources, FakeEmbeddingExecutor, FakeVisionExecutor,
 // FakeAudioExecutor, FakeImagePreprocessor, the dummy MEAN + TILE vision encoder) and a fake tokenizer in place of the
 // gmock MockTokenizer.
-// 105 of the 117 cases are ported: all but the 12 CreateStreamingWeights* ones (CreateStreamingWeights is not ported; among them
-// CreateStreamingWeightsWithExternalWeightsOnCpuMatchesInlineWeights also needs test_embedding_external_weights.litertlm,
-// whose external TFLiteWeights sections the C# LiteRT runtime cannot load).
+// 105 of the 117 cases are ported: all but the 12 CreateStreamingWeights* ones (CreateStreamingWeights is not ported).
+// CreateStreamingWeightsWithExternalWeightsOnCpuMatchesInlineWeights has a non-streaming counterpart,
+// CreateWithExternalWeightsOnCpuMatchesInlineWeights (port addition) on test_embedding_external_weights.litertlm.
 // Port notes: DummyVisionModelDeclaredOutputShapeMatchesRuntimeShape checks the output buffers' shapes after the run
 // (the C# CompiledModel has no GetOutputTensorLayouts(update_allocation)); a few pairs of cases are xUnit theories.
 // The embeddinggemma_v2_golden_*.json files are exported by runtime/testdata but used by no test in the repository
@@ -337,6 +337,32 @@ public class EmbeddingEngineTests
         var response = engine.ComputeEmbedding(Contents(new InputText([1, 2, 3])), new EmbeddingOptions { Normalize = false });
         Assert.NotEmpty(response.Embedding);
         Assert.Equal(3, response.InputLength);
+    }
+
+    /// <summary>Port addition, the non-streaming counterpart of
+    /// CreateStreamingWeightsWithExternalWeightsOnCpuMatchesInlineWeights: test_embedding_external_weights.litertlm keeps
+    /// its weights in TFLiteWeights sections, which Create hands to the text encoder and embedder through
+    /// SetExternalWeightScopedFile; the embedding equals the inline-weights model's.</summary>
+    [Fact]
+    public void CreateWithExternalWeightsOnCpuMatchesInlineWeights()
+    {
+        string externalModelPath = TestData.Runtime("test_embedding_external_weights.litertlm");
+        using (var resources = CreateTestModelResources(externalModelPath))
+        {
+            var weights = ExecutorUtils.GetExternalWeightResources(resources, EmbeddingModelType.TfLiteTextEncoder);
+            using var _ = weights.ScopedFile;
+            Assert.NotEmpty(weights.Sections);
+        }
+        using var externalEngine = EmbeddingEngineImpl.Create(CreateTestModelResources(externalModelPath), LiteRT.Environment.Create(),
+            EmbeddingEngineSettings.CreateDefault(ModelAssets.Create(externalModelPath), Backend.Cpu));
+        using var inlineEngine = EmbeddingEngineImpl.Create(CreateTestModelResources(ModelPath), LiteRT.Environment.Create(), Settings());
+        var options = new EmbeddingOptions { Normalize = false };
+        var externalResponse = externalEngine.ComputeEmbedding(Contents(new InputText([1, 2, 3])), options);
+        var inlineResponse = inlineEngine.ComputeEmbedding(Contents(new InputText([1, 2, 3])), options);
+        Assert.NotEmpty(externalResponse.Embedding);
+        Assert.Equal(inlineResponse.Embedding.Length, externalResponse.Embedding.Length);
+        for (int i = 0; i < inlineResponse.Embedding.Length; i++)
+            Assert.True(MathF.Abs(externalResponse.Embedding[i] - inlineResponse.Embedding[i]) <= 1e-5f, $"[{i}]");
     }
 
     [Fact]

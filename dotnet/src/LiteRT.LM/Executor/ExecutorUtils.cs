@@ -2,6 +2,8 @@
 // llm_litert_compiled_model_cache_utils.cc: signature detection, prefill work groups, attention masks, the model
 // resources of a model file (BuildLiteRtCompiledModelResources) and the embedding lookups of a model's resources
 // (InitializeEmbeddingLookups).
+using System.Runtime.InteropServices;
+using Litert.Lm.Proto;
 using LiteRT;
 using LiteRT.LM.Components;
 using LiteRT.LM.Components.EmbeddingLookup;
@@ -24,11 +26,33 @@ public sealed record ModelSignatures
     public string OutputLogits { get; init; } = "";
 }
 
+/// <summary>Port of <c>ExternalWeightResources</c>.</summary>
+public sealed class ExternalWeightResources
+{
+    /// <summary>The file that backs the sections (a duplicate of the resources' file); null when the model has no
+    /// external weights.</summary>
+    public ScopedFile? ScopedFile { get; set; }
+
+    /// <summary>Each external buffer group name's region (offset, length) in <see cref="ScopedFile"/>.</summary>
+    public Dictionary<string, ScopedWeightSection> Sections { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The configuration of an embedding lookup over these weights (which then owns the file).</summary>
+    public ExternalWeightConfig ToConfig(IReadOnlyDictionary<string, ReadOnlyMemory<byte>>? weightInMemoryMap) =>
+        new() { ExternalWeightFile = ScopedFile, ExternalWeightSections = Sections, WeightInMemoryMap = weightInMemoryMap };
+}
+
 /// <summary>The masks the executor fills (<c>RingBufferAttentionMaskMode</c>).</summary>
 public enum RingBufferAttentionMaskMode { Prefill, Decode, Verify }
 
-/// <summary>Upstream <c>proto::AttentionMaskType</c> values the CPU masks distinguish.</summary>
-public enum AttentionMaskType { Unspecified = 0, Causal = 1, Bidirectional = 2, VisionBidirectional = 3 }
+/// <summary>Port of <c>AttentionMaskParams</c>: the attention mask parameters of the <c>ExecutorMetadata</c>.</summary>
+public sealed record AttentionMaskParams
+{
+    public AttentionMaskType GlobalType { get; init; } = AttentionMaskType.Causal;
+    public AttentionMaskType LocalType { get; init; } = AttentionMaskType.Causal;
+    public int? SlidingWindowSize { get; init; }
+    /// <summary>Write a finite FP16-representable value at masked positions.</summary>
+    public bool UseFp16MaskValue { get; init; }
+}
 
 public static class ExecutorUtils
 {
@@ -92,10 +116,164 @@ public static class ExecutorUtils
         _ => throw LiteRtLmException.InvalidArgument("Unsupported file format."),
     };
 
-    /// <summary><see cref="InitializeEmbeddingLookups(LiteRT.Environment, Func{string, Model?})"/> over the models of
-    /// <paramref name="resources"/>.</summary>
+    /// <summary>Port of <c>InitializeEmbeddingLookups</c>: the text embedding lookup (with the end-of-audio and
+    /// end-of-vision embeddings) from the tf_lite_embedder model and the per-layer embedding lookup from the
+    /// tf_lite_per_layer_embedder model of <paramref name="resources"/>, each with its external weights
+    /// (<see cref="GetExternalWeightResources"/>, <c>GetWeightInMemoryMap</c>); null when the model is absent.</summary>
     public static (EmbeddingLookupManager? EmbeddingLookup, EmbeddingLookupManager? PerLayerEmbeddingLookup) InitializeEmbeddingLookups(
-        LiteRT.Environment env, ModelResources resources) => InitializeEmbeddingLookups(env, resources.TryGetTFLiteModel);
+        LiteRT.Environment env, ModelResources resources)
+    {
+        var endOfMultiModal = new Dictionary<int, Model>();
+        var endOfMultiModalExternalWeights = new Dictionary<int, ExternalWeightConfig>();
+        EmbeddingLookupManager? embeddingLookup = null, perLayerEmbeddingLookup = null;
+        try
+        {
+            foreach (var (modelType, endToken) in new[] { ("tf_lite_end_of_audio", MultiModalSpecialTokens.AudioEnd), ("tf_lite_end_of_vision", MultiModalSpecialTokens.VisionEnd) })
+            {
+                if (!resources.HasTFLiteModel(modelType)) continue;
+                endOfMultiModal[endToken] = resources.GetTFLiteModel(modelType);
+                var weights = GetExternalWeightResources(resources, modelType);
+                endOfMultiModalExternalWeights[endToken] = weights.ToConfig(resources.GetWeightInMemoryMap(modelType));
+            }
+            if (resources.HasTFLiteModel("tf_lite_embedder"))
+            {
+                var text = resources.GetTFLiteModel("tf_lite_embedder");
+                var weights = GetExternalWeightResources(resources, "tf_lite_embedder");
+                embeddingLookup = EmbeddingLookupManager.Create(env, text, endOfMultiModal, fullySupportsMultiModal: true, signatureKey: null,
+                    weights.ToConfig(resources.GetWeightInMemoryMap("tf_lite_embedder")), endOfMultiModalExternalWeights);
+            }
+            if (resources.HasTFLiteModel("tf_lite_per_layer_embedder"))
+            {
+                var perLayer = resources.GetTFLiteModel("tf_lite_per_layer_embedder");
+                var weights = GetExternalWeightResources(resources, "tf_lite_per_layer_embedder");
+                perLayerEmbeddingLookup = EmbeddingLookupManager.Create(env, perLayer, null, fullySupportsMultiModal: false, signatureKey: null,
+                    weights.ToConfig(resources.GetWeightInMemoryMap("tf_lite_per_layer_embedder")), null);
+            }
+        }
+        catch
+        {
+            embeddingLookup?.Dispose();
+            throw;
+        }
+        finally
+        {
+            // Files of lookups that were not created (each lookup closes its own once compiled).
+            if (embeddingLookup is null)
+                foreach (var w in endOfMultiModalExternalWeights.Values) w.ExternalWeightFile?.Dispose();
+        }
+        return (embeddingLookup, perLayerEmbeddingLookup);
+    }
+
+    // ---------------------------------------------------------------- external weights
+
+    /// <summary>Port of <c>GetExternalBufferGroupNames</c>: the names of the external buffer groups a serialized TFLite
+    /// model declares, in declaration order (empty names skipped).</summary>
+    public static unsafe List<string> GetExternalBufferGroupNames(ReadOnlySpan<byte> modelBuffer)
+    {
+        var names = new List<string>();
+        // Port note: upstream reads the root table unverified; the port only guards against buffers too short to hold one.
+        if (modelBuffer.Length < 8) return names;
+        fixed (byte* p = modelBuffer)
+        {
+            var model = LiteRT.Schema.FlatBuffers.FlatBufferRoot.GetRoot<LiteRT.Schema.Tflite.Model>(p, modelBuffer.Length);
+            if (!model.HasExternalBufferGroups) return names;
+            var groups = model.ExternalBufferGroups;
+            for (int i = 0; i < groups.Length; i++)
+                if (groups[i].Name is { Length: > 0 } name) names.Add(name);
+        }
+        return names;
+    }
+
+    /// <summary>Port of <c>GetExternalWeightResources</c>: the external weights of the model type wire string
+    /// <paramref name="modelTypeStr"/>. Each external buffer group the serialized model declares maps to a TFLiteWeights
+    /// section: <c>"tflite_weights"</c> to the model's own, <c>"tflite_weights:&lt;model_type&gt;"</c> to that model's.
+    /// An empty result means the model has embedded weights or its resource format has no weight sections.</summary>
+    public static ExternalWeightResources GetExternalWeightResources(ModelResources resources, string modelTypeStr)
+    {
+        var externalWeights = new ExternalWeightResources();
+        List<string> groupNames;
+        try
+        {
+            groupNames = GetExternalBufferGroupNames(resources.GetTFLiteModelBuffer(modelTypeStr).Span);
+        }
+        catch (LiteRtLmException e) when (e.Code is StatusCode.NotFound or StatusCode.Unimplemented)
+        {
+            groupNames = [ModelResources.ModelWeightGroupName];
+        }
+        foreach (string groupName in groupNames)
+        {
+            (long Begin, long End) sectionOffset;
+            try
+            {
+                if (groupName == ModelResources.ModelWeightGroupName)
+                    sectionOffset = resources.GetWeightsSectionOffset(modelTypeStr);
+                else if (groupName.StartsWith(ModelResources.ModelWeightGroupName + ModelResources.WeightGroupModelTypeSeparator, StringComparison.Ordinal))
+                    sectionOffset = resources.GetWeightsSectionOffset(
+                        groupName[(ModelResources.ModelWeightGroupName.Length + ModelResources.WeightGroupModelTypeSeparator.Length)..]);
+                else
+                {
+                    // Port note: ABSL_LOG(WARNING) is a trace warning here (the port has no logging library).
+                    System.Diagnostics.Trace.TraceWarning($"Model {modelTypeStr} references unsupported external buffer group '{groupName}'.");
+                    continue;
+                }
+            }
+            catch (LiteRtLmException e) when (e.Code is StatusCode.NotFound or StatusCode.Unimplemented)
+            {
+                if (groupName != ModelResources.ModelWeightGroupName)
+                    System.Diagnostics.Trace.TraceWarning($"Model {modelTypeStr} references external buffer group '{groupName}' but the model " +
+                        "container has no matching TFLiteWeights section.");
+                continue;
+            }
+            if (sectionOffset.End <= sectionOffset.Begin)
+                throw LiteRtLmException.InvalidArgument($"Model {modelTypeStr} has an empty or invalid TFLiteWeights section for external buffer " +
+                    $"group '{groupName}': [{sectionOffset.Begin}, {sectionOffset.End}).");
+            externalWeights.Sections[groupName] = new ScopedWeightSection((ulong)sectionOffset.Begin, (ulong)(sectionOffset.End - sectionOffset.Begin));
+        }
+        if (externalWeights.Sections.Count == 0) return externalWeights;
+        var scopedFile = LiteRtStatusMacros.Propagate(resources.GetScopedFile);
+        externalWeights.ScopedFile = LiteRtStatusMacros.Propagate(scopedFile.Duplicate);
+        return externalWeights;
+    }
+
+    /// <summary>The capability-scoped overload.</summary>
+    public static ExternalWeightResources GetExternalWeightResources<T>(ModelResources resources, T modelType) where T : struct, Enum =>
+        GetExternalWeightResources(resources, ModelResources.TfLiteModelTypeToWireString(modelType));
+
+    /// <summary>Port of <c>SetExternalWeightOptions</c>: adds the in-memory weights and the external weight sections of
+    /// the model type to <paramref name="compilationOptions"/>.</summary>
+    /// <returns>The file that backs the sections (null without any): the caller keeps it open until the model is
+    /// compiled (port note: upstream moves it into the options).</returns>
+    public static ScopedFile? SetExternalWeightOptions(ModelResources resources, string modelTypeStr, Options compilationOptions)
+    {
+        if (resources.GetWeightInMemoryMap(modelTypeStr) is { } weightMap) compilationOptions.SetWeightInMemoryMap(weightMap);
+        var externalWeights = GetExternalWeightResources(resources, modelTypeStr);
+        if (externalWeights.ScopedFile is null) return null;
+        foreach (var (groupName, section) in externalWeights.Sections)
+            System.Diagnostics.Trace.WriteLine($"External weights for model type {modelTypeStr}, group {groupName}: offset {section.Offset}, length {section.Length}");
+        try
+        {
+            compilationOptions.SetExternalWeightScopedFile(externalWeights.ScopedFile.Handle, externalWeights.Sections);
+        }
+        catch (LiteRtException e)
+        {
+            externalWeights.ScopedFile.Dispose();
+            throw LiteRtLmException.Internal(e.Message);
+        }
+        return externalWeights.ScopedFile;
+    }
+
+    /// <summary>The capability-scoped overload.</summary>
+    public static ScopedFile? SetExternalWeightOptions<T>(ModelResources resources, T modelType, Options compilationOptions) where T : struct, Enum =>
+        SetExternalWeightOptions(resources, ModelResources.TfLiteModelTypeToWireString(modelType), compilationOptions);
+
+    /// <summary>Compiles the model of <paramref name="modelTypeStr"/> with its external weights from
+    /// <paramref name="resources"/> (SetExternalWeightOptions, then CompiledModel::Create); without resources, as is.</summary>
+    internal static CompiledModel CompileWithExternalWeights(LiteRT.Environment env, Model model, Options options, ModelResources? resources,
+        string modelTypeStr)
+    {
+        using var file = resources is null ? null : SetExternalWeightOptions(resources, modelTypeStr, options);
+        return CompiledModel.Create(env, model, options);
+    }
 
     public const string DecodeSignatureRunner = "decode";
     public const string PrefillSignatureRunner = "prefill";
@@ -256,56 +434,239 @@ public static class ExecutorUtils
     /// <summary>Port of <c>InitializeAttentionMask</c>.</summary>
     public static void InitializeAttentionMask(TensorBuffer mask, bool isF16) => InitializeAttentionMaskBuffer(mask, isF16);
 
-    /// <summary>Port of <c>FillRange</c>: positions [start, end) attend.</summary>
-    private static void FillRange(TensorBuffer mask, int start, int end)
+    /// <summary>Port of <c>FillRange</c>: elements [start, end) of the mask attend (true for bool, 0 for float).</summary>
+    private static void FillRange(ElementType type, Span<byte> mask, int start, int end)
     {
         if (end <= start) return;
-        switch (mask.TensorType.ElementType)
+        switch (type)
         {
-            case ElementType.Bool: mask.AsSpan<byte>()[start..end].Fill(1); break;
-            case ElementType.Float16: mask.AsSpan<Half>()[start..end].Fill((Half)0.0f); break;
-            default: mask.AsSpan<float>()[start..end].Fill(0.0f); break;
+            case ElementType.Bool: mask[start..end].Fill(1); break;
+            case ElementType.Float16: MemoryMarshal.Cast<byte, Half>(mask)[start..end].Fill((Half)0.0f); break;
+            default: MemoryMarshal.Cast<byte, float>(mask)[start..end].Fill(0.0f); break;
         }
     }
 
     /// <summary>
-    /// Port of <c>FillAttentionMaskImpl</c> (causal and bidirectional masks, with an optional sliding window).
-    /// Port note: the ring-buffer local masks and the vision-bidirectional mask are not ported yet.
+    /// Port of <c>FillRingBufferPrefillAttentionMask</c>: the [batch, 1, chunk_len, ring_buffer_size + chunk_len] mask
+    /// of a prefill chunk over a ring-buffer KV cache. Cache columns attend when they hold an already written key inside
+    /// the sliding window; chunk columns follow the mask type (vision tokens attend bidirectionally to contiguous vision
+    /// tokens within the window).
     /// </summary>
-    public static void InitializeAndFillAttentionMask(TensorBuffer mask, bool? initIsF16, int startTimestep, int steps,
-        AttentionMaskType type, int? slidingWindowSize = null)
+    private static void FillRingBufferPrefillAttentionMask(ElementType elemType, Span<byte> mask, int batchSize, int batchOffset, int contextSize,
+        int startTimestep, int steps, int ringBufferSize, int slidingWindowSize, AttentionMaskType attentionMaskType, int[]? tokenIds)
+    {
+        int windowSize = slidingWindowSize;
+        for (int batchIdx = 0; batchIdx < batchSize; ++batchIdx)
+            for (int stepIdx = 0; stepIdx < steps; ++stepIdx)
+            {
+                int queryStep = startTimestep + stepIdx;
+                int offset = batchIdx * batchOffset + stepIdx * contextSize;
+                // Left mask: cache columns [0, ring_buffer_size - 1].
+                if (startTimestep > 0)
+                {
+                    int lastCachedStep = startTimestep - 1;
+                    int currentCacheCol = ((lastCachedStep % ringBufferSize) + ringBufferSize) % ringBufferSize;
+                    for (int col = 0; col < ringBufferSize; ++col)
+                    {
+                        int rawDiff = currentCacheCol - col;
+                        int wrappedDiff = rawDiff >= 0 ? rawDiff : rawDiff + ringBufferSize;
+                        int colStep = lastCachedStep - wrappedDiff;
+                        bool isValidCachedCol = colStep >= 0 && colStep < startTimestep;
+                        bool isCausal = colStep <= queryStep;
+                        bool isWithinWindow = colStep >= queryStep - windowSize + 1;
+                        if (isValidCachedCol && isCausal && isWithinWindow) FillRange(elemType, mask, offset + col, offset + col + 1);
+                    }
+                }
+                // Right mask: the chunk's columns [ring_buffer_size, ring_buffer_size + steps - 1].
+                if (attentionMaskType == AttentionMaskType.VisionBidirectional && tokenIds is not null && queryStep < tokenIds.Length &&
+                    tokenIds[queryStep] == MultiModalSpecialTokens.Vision)
+                {
+                    int startChunkIdx = Math.Max(0, stepIdx - windowSize + 1);
+                    int endTokenIdx = Math.Min(tokenIds.Length, queryStep + windowSize);
+                    int firstFutureNonVisionToken = FirstNonVision(tokenIds, queryStep, endTokenIdx);
+                    int endChunkIdx = Math.Min(steps, firstFutureNonVisionToken - startTimestep);
+                    if (endChunkIdx > startChunkIdx)
+                        FillRange(elemType, mask, offset + ringBufferSize + startChunkIdx, offset + ringBufferSize + endChunkIdx);
+                }
+                else
+                {
+                    for (int chunkKeyIdx = 0; chunkKeyIdx < steps; ++chunkKeyIdx)
+                    {
+                        bool isCausal = chunkKeyIdx <= stepIdx;
+                        if (attentionMaskType == AttentionMaskType.Bidirectional) isCausal = true;
+                        bool isWithinWindow = chunkKeyIdx >= stepIdx - windowSize + 1 && chunkKeyIdx <= stepIdx + windowSize - 1;
+                        if (isCausal && isWithinWindow)
+                            FillRange(elemType, mask, offset + ringBufferSize + chunkKeyIdx, offset + ringBufferSize + chunkKeyIdx + 1);
+                    }
+                }
+            }
+    }
+
+    /// <summary>
+    /// Port of <c>FillRingBufferDecodeAttentionMask</c>: the [batch, 1, steps, ring_buffer_size] decode / verifier mask.
+    /// A query attends to the cache slots within the sliding window that are written (distance &lt;= query step) and
+    /// not overwritten by the later steps of the run (distance &lt;= ring_buffer_size - steps).
+    /// </summary>
+    private static void FillRingBufferDecodeAttentionMask(ElementType elemType, Span<byte> mask, int batchSize, int batchOffset, int ringBufferSize,
+        int startTimestep, int steps, int slidingWindowSize)
+    {
+        int windowSize = slidingWindowSize;
+        for (int batchIdx = 0; batchIdx < batchSize; ++batchIdx)
+            for (int stepIdx = 0; stepIdx < steps; ++stepIdx)
+            {
+                int queryStep = startTimestep + stepIdx;
+                int offset = batchIdx * batchOffset + stepIdx * ringBufferSize;
+                for (int col = 0; col < ringBufferSize; ++col)
+                {
+                    int diff = queryStep - col;
+                    int distance = ((diff % ringBufferSize) + ringBufferSize) % ringBufferSize;
+                    if (distance <= windowSize - 1 && distance <= queryStep && distance <= ringBufferSize - steps)
+                        FillRange(elemType, mask, offset + col, offset + col + 1);
+                }
+            }
+    }
+
+    /// <summary>std::find_if over [begin, end) for the first non-vision token; end when there is none.</summary>
+    private static int FirstNonVision(int[] tokenIds, int begin, int end)
+    {
+        for (int i = begin; i < end; i++)
+            if (tokenIds[i] != MultiModalSpecialTokens.Vision) return i;
+        return end;
+    }
+
+    /// <summary>Port of <c>GetAttentionMaskParams</c>: the global / local mask types and the sliding window size of the
+    /// executor metadata; causal masks without metadata, and a local type that defaults to the global one.</summary>
+    public static AttentionMaskParams GetAttentionMaskParams(ExecutorMetadata? executorMetadata)
+    {
+        var p = new AttentionMaskParams();
+        if (executorMetadata is { LlmExecutorMetadata.AttentionMaskSettings: { } maskSettings })
+        {
+            if (maskSettings.HasAttentionMaskType && maskSettings.AttentionMaskType != AttentionMaskType.Unspecified)
+                p = p with { GlobalType = maskSettings.AttentionMaskType };
+            p = maskSettings.HasLocalAttentionMaskType && maskSettings.LocalAttentionMaskType != AttentionMaskType.Unspecified
+                ? p with { LocalType = maskSettings.LocalAttentionMaskType }
+                : p with { LocalType = p.GlobalType };
+            if (maskSettings.HasSlidingWindowSize) p = p with { SlidingWindowSize = maskSettings.SlidingWindowSize };
+        }
+        return p;
+    }
+
+    /// <summary>Port of <c>IsPrunedBoolHostMask</c>: a boolean mask that fell back to host memory.</summary>
+    private static bool IsPrunedBoolHostMask(TensorBuffer? buffer) =>
+        buffer is not null && buffer.TensorType.ElementType == ElementType.Bool && buffer.BufferType == TensorBufferType.HostMemory;
+
+    private static bool IsBidirectionalMaskType(AttentionMaskType type) =>
+        type is AttentionMaskType.Bidirectional or AttentionMaskType.VisionBidirectional;
+
+    /// <summary>Port of <c>ShouldSkipGlobalCausalAttentionMask</c>: whether the host-side masks can be left alone because
+    /// the GPU graph computes causal masking from the param tensor (pruned boolean masks on host memory).</summary>
+    public static bool ShouldSkipGlobalCausalAttentionMask(Backend backend, bool gpuOptimizedSingleBufferCache, ModelSignatures signatures,
+        AttentionMaskParams attnParams, TensorBuffer? attnMaskBuffer = null, TensorBuffer? attnMaskLocalBuffer = null)
+    {
+        if (backend != Backend.Gpu || !gpuOptimizedSingleBufferCache || signatures.InputAttnMask is null || signatures.InputInt32Param is null ||
+            IsBidirectionalMaskType(attnParams.GlobalType))
+            return false;
+        if (!IsPrunedBoolHostMask(attnMaskBuffer)) return false;
+        if (signatures.InputAttnMaskLocal is not null)
+            return !IsBidirectionalMaskType(attnParams.LocalType) && IsPrunedBoolHostMask(attnMaskLocalBuffer);
+        return true;
+    }
+
+    /// <summary>
+    /// Port of <c>FillAttentionMaskImpl</c>: causal, bidirectional and vision-bidirectional masks with an optional sliding
+    /// window, and the ring-buffer local masks (<paramref name="mode"/>) of models with a sliding-window KV cache. The
+    /// mask is [batch, seq_len, 1, max_kv_len] ([batch, 1, chunk_len, kv_len] for ring-buffer masks).
+    /// <paramref name="tokenIds"/> are the token ids of the full context (vision-bidirectional masks).
+    /// </summary>
+    private static void FillAttentionMaskImpl(TensorBuffer mask, bool? initIsF16, int startTimestep, int steps, AttentionMaskType attentionMaskType,
+        int[]? tokenIds, int? slidingWindowSize, RingBufferAttentionMaskMode? mode)
     {
         var dims = mask.TensorType.Layout.Dimensions;
         if (dims.Length != 4) throw LiteRtLmException.InvalidArgument("Attention mask must be 4D.");
-        int batch = dims[0], contextSize = dims[3];
+        int batchSize = dims[0], contextSize = dims[3];
+        var elemType = mask.TensorType.ElementType;
         if (initIsF16.HasValue) InitializeAttentionMaskBuffer(mask, initIsF16.Value);
-        else if (mask.TensorType.ElementType == ElementType.Bool) mask.AsSpan<byte>().Clear();
-        long elements = 1;
-        foreach (int d in dims) elements *= d;
-        int batchOffset = (int)(elements / batch);
-        if (type == AttentionMaskType.VisionBidirectional) throw LiteRtLmException.Unimplemented("Vision bidirectional attention masks are not ported yet.");
-        for (int b = 0; b < batch; b++)
+        long maskSize = mask.PackedSize;
+        int batchOffset = (int)(maskSize / batchSize);
+        var raw = mask.AsBytes();
+        switch (elemType)
+        {
+            case ElementType.Bool:
+                if (!initIsF16.HasValue) raw.Clear();
+                break;
+            case ElementType.Float32: batchOffset /= sizeof(float); break;
+            case ElementType.Float16: batchOffset /= 2; break;
+            default: throw LiteRtLmException.InvalidArgument("Unsupported attention mask data type.");
+        }
+        int chunkLen = dims[2];
+        int ringBufferSize = contextSize - chunkLen;
+        if (slidingWindowSize is int window && mode is { } m && dims[1] == 1)
+        {
+            if (m == RingBufferAttentionMaskMode.Prefill && dims[2] > 1 && ringBufferSize > 0 && ringBufferSize >= window)
+            {
+                FillRingBufferPrefillAttentionMask(elemType, raw, batchSize, batchOffset, contextSize, startTimestep, steps, ringBufferSize, window,
+                    attentionMaskType, tokenIds);
+                return;
+            }
+            if (m == RingBufferAttentionMaskMode.Decode && dims[2] == 1 && contextSize >= window)
+            {
+                FillRingBufferDecodeAttentionMask(elemType, raw, batchSize, batchOffset, contextSize, startTimestep, steps, window);
+                return;
+            }
+            if (m == RingBufferAttentionMaskMode.Verify && contextSize >= window)
+            {
+                FillRingBufferDecodeAttentionMask(elemType, raw, batchSize, batchOffset, contextSize, startTimestep, steps, window);
+                return;
+            }
+        }
+        if (attentionMaskType == AttentionMaskType.VisionBidirectional && tokenIds is null)
+            throw LiteRtLmException.InvalidArgument("Empty token ids with vision bidirectional attention mask type is not allowed.");
+        for (int b = 0; b < batchSize; b++)
             for (int step = 0; step < steps; step++)
             {
                 int queryStep = startTimestep + step;
                 int offset = b * batchOffset + step * contextSize;
-                int causalStart = slidingWindowSize.HasValue ? Math.Max(0, queryStep - slidingWindowSize.Value + 1) : 0;
-                int causalEnd = queryStep + 1;
-                if (type == AttentionMaskType.Bidirectional)
+                if (attentionMaskType == AttentionMaskType.VisionBidirectional && queryStep < tokenIds!.Length &&
+                    tokenIds[queryStep] == MultiModalSpecialTokens.Vision)
                 {
-                    causalEnd = Math.Min(contextSize, startTimestep + steps);
-                    if (slidingWindowSize.HasValue) causalEnd = Math.Min(causalEnd, queryStep + slidingWindowSize.Value);
+                    int startK = slidingWindowSize is int w0 ? Math.Max(0, queryStep - w0 + 1) : 0;
+                    int endK = tokenIds.Length;
+                    if (slidingWindowSize is int w1) endK = Math.Min(endK, queryStep + w1 + 1);
+                    // Image tokens attend to all past tokens, but not to future non-vision tokens.
+                    int firstFutureNonVisionToken = FirstNonVision(tokenIds, queryStep, endK);
+                    FillRange(elemType, raw, offset + startK, offset + firstFutureNonVisionToken);
                 }
-                FillRange(mask, offset + causalStart, offset + causalEnd);
+                else
+                {
+                    int causalStart = slidingWindowSize.HasValue ? Math.Max(0, queryStep - slidingWindowSize.Value + 1) : 0;
+                    int causalEnd = queryStep + 1;
+                    if (attentionMaskType == AttentionMaskType.Bidirectional)
+                    {
+                        causalEnd = Math.Min(contextSize, startTimestep + steps);
+                        if (slidingWindowSize.HasValue) causalEnd = Math.Min(causalEnd, queryStep + slidingWindowSize.Value);
+                    }
+                    FillRange(elemType, raw, offset + causalStart, offset + causalEnd);
+                }
             }
     }
+
+    /// <summary>Port of <c>FillAttentionMask</c>: fills the mask over what it holds (a bool mask is cleared first).</summary>
+    public static void FillAttentionMask(TensorBuffer mask, int startTimestep, int steps, AttentionMaskType attentionMaskType,
+        int[]? tokenIds = null, int? slidingWindowSize = null, RingBufferAttentionMaskMode? mode = null) =>
+        FillAttentionMaskImpl(mask, null, startTimestep, steps, attentionMaskType, tokenIds, slidingWindowSize, mode);
+
+    /// <summary>Port of <c>InitializeAndFillAttentionMask</c>: masks every position (the FP16 floor for a float mask when
+    /// <paramref name="isF16"/>), then fills the mask.</summary>
+    public static void InitializeAndFillAttentionMask(TensorBuffer mask, bool isF16, int startTimestep, int steps, AttentionMaskType attentionMaskType,
+        int[]? tokenIds = null, int? slidingWindowSize = null, RingBufferAttentionMaskMode? mode = null) =>
+        FillAttentionMaskImpl(mask, isF16, startTimestep, steps, attentionMaskType, tokenIds, slidingWindowSize, mode);
 
     /// <summary>Port of <c>InitializeEmbeddingLookups</c>: the text embedding lookup (with the end-of-audio and
     /// end-of-vision embeddings) from the tf_lite_embedder model and the per-layer embedding lookup from the
     /// tf_lite_per_layer_embedder model, each null when the model is absent. <paramref name="getModel"/> returns the
     /// TFLite model of a model type (e.g. "tf_lite_embedder"), or null.</summary>
-    /// <remarks>Port note: external weights (GetExternalWeightResources) are not ported; the models carry their
-    /// weights.</remarks>
+    /// <remarks>Port addition: without model resources there are no TFLiteWeights sections, so the models' external
+    /// weights resolve only from files next to them (see the <see cref="ModelResources"/> overload).</remarks>
     public static (EmbeddingLookupManager? EmbeddingLookup, EmbeddingLookupManager? PerLayerEmbeddingLookup) InitializeEmbeddingLookups(
         LiteRT.Environment env, Func<string, Model?> getModel)
     {
