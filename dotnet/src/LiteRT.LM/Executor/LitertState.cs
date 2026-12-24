@@ -1,5 +1,6 @@
 // Port of runtime/executor/litert/state.{h,cc} (HeuristicBasedCreate, MetadataBasedCreate, GetStateBuffers, SyncShapes,
-// Resize, CommitRun, Reset) for the kInplace and kPingPong allocation policies.
+// Resize, CommitRun, Reset, SelectAndCopyFrom / BroadcastAndCopyFrom between the batch-1 state and the decode state of
+// several output heads) for the kInplace and kPingPong allocation policies.
 using Litert.Lm.Proto;
 using LiteRT;
 using StateBufferType = Litert.Lm.Proto.StateBuffer.Types.Type;
@@ -207,6 +208,41 @@ public sealed class LitertState : IDisposable
         else contextSize = int.MaxValue;
         var types = bank1.Keys.ToDictionary(n => n, n => linear.Contains(n) ? StateBufferType.LinearAttention : StateBufferType.Unspecified);
         return new LitertState(batchSize, contextSize, bank1, bank2, types, policy, dynamicDims);
+    }
+
+    /// <summary>Port of <c>SelectAndCopyFrom</c>: copies the batch entry <paramref name="batchIndex"/> of
+    /// <paramref name="other"/> (a state with a larger batch) into this state. The KV caches are laid out as
+    /// [batch * X, ...] or [1, batch * X, ...], so an entry is a contiguous block of this state's buffer size.</summary>
+    public void SelectAndCopyFrom(LitertState other, int batchIndex)
+    {
+        if (_bank2 is not null || other._bank2 is not null) throw LiteRtLmException.Internal("Check failed: !bank_2_state_buffers_.has_value()");
+        if (other.BatchSize <= BatchSize) throw LiteRtLmException.Internal($"Check failed: {other.BatchSize} > {BatchSize}");
+        if (batchIndex >= other.BatchSize) throw LiteRtLmException.Internal($"Check failed: {batchIndex} < {other.BatchSize}");
+        if (NumEntries != other.NumEntries) throw LiteRtLmException.Internal($"Check failed: {NumEntries} == {other.NumEntries}");
+        foreach (var (name, buffer) in _bank1)
+        {
+            if (!other._bank1.TryGetValue(name, out var src)) throw LiteRtLmException.Internal($"Check failed: the other state has {name}");
+            int size = (int)buffer.PackedSize;
+            src.AsSpan<byte>().Slice(batchIndex * size, size).CopyTo(buffer.AsSpan<byte>()[..size]);
+        }
+    }
+
+    /// <summary>Port of <c>BroadcastAndCopyFrom</c>: copies the batch-1 state <paramref name="other"/> into every batch
+    /// entry of this state.</summary>
+    public void BroadcastAndCopyFrom(LitertState other)
+    {
+        if (_bank2 is not null || other._bank2 is not null) throw LiteRtLmException.Internal("Check failed: !bank_2_state_buffers_.has_value()");
+        if (other.BatchSize != 1) throw LiteRtLmException.Internal($"Check failed: {other.BatchSize} == 1");
+        if (BatchSize <= other.BatchSize) throw LiteRtLmException.Internal($"Check failed: {BatchSize} > {other.BatchSize}");
+        if (NumEntries != other.NumEntries) throw LiteRtLmException.Internal($"Check failed: {NumEntries} == {other.NumEntries}");
+        foreach (var (name, buffer) in _bank1)
+        {
+            if (!other._bank1.TryGetValue(name, out var src)) throw LiteRtLmException.Internal($"Check failed: the other state has {name}");
+            int srcSize = (int)src.PackedSize;
+            var srcBytes = src.AsSpan<byte>()[..srcSize];
+            var dst = buffer.AsSpan<byte>();
+            for (int i = 0; i < BatchSize; i++) srcBytes.CopyTo(dst.Slice(i * srcSize, srcSize));
+        }
     }
 
     /// <summary>Whether the KV cache has a dynamic dimension (a dynamic-shape model).</summary>

@@ -19,7 +19,11 @@
 // Executor metadata (from the model resources): the global / local attention mask types and sliding window
 // (GetAttentionMaskParams; ring-buffer local masks for sliding-window KV caches) and the state buffers of the
 // LitertState (MetadataBasedCreate). The resources also give the external weights (SetExternalWeightOptions).
-// Not ported yet: LoRA, multiple output heads, samplers that handle the decode input.
+// Several output heads (a decode signature whose logits have a batch dimension > 1): the decode state (decode_state_, a
+// LitertState of the decode signature with one batch entry per head) takes the prefill state broadcast to every head on
+// the first decode (PrepareFirstDecode, with ProcessedTokens::BroadcastTokenCandidates), and the first prefill after a
+// decode selects head 0 back into the batch-1 state (PrepareFirstPrefillAfterDecode, ReduceTokenCandidates).
+// Not ported yet: LoRA, samplers that handle the decode input.
 using System.Diagnostics;
 using Litert.Lm.Proto;
 using LiteRT.LM.Components;
@@ -36,6 +40,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     private readonly Model _model;
     private readonly CompiledModel _compiled;
     private LitertState _state;
+    // decode_state_: the decode signature's state with one batch entry per output head (null with one head).
+    private readonly LitertState? _decodeState;
     // LlmLiteRtCompiledModelExecutorDynamic: kv_increament_size_, prefill_chunk_size_.
     private readonly bool _dynamic;
     private readonly int _kvIncrementSize;
@@ -102,8 +108,12 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         ModelSignatures signatures, ModelSignatures prefillSignatures, SortedDictionary<int, string> prefillMap,
         Dictionary<string, TensorBuffer> decodeInputs, Dictionary<string, TensorBuffer> decodeOutputs,
         EmbeddingLookupManager? embeddingLookup, EmbeddingLookupManager? perLayerEmbeddingLookup, LiteRT.Environment env, Options options,
-        Func<string, Model?>? getModel, bool dynamic = false, int kvIncrementSize = 0, int prefillChunkSize = -1)
+        Func<string, Model?>? getModel, bool dynamic = false, int kvIncrementSize = 0, int prefillChunkSize = -1, LitertState? decodeState = null,
+        int outputBatchSize = 1)
     {
+        _decodeState = decodeState;
+        // The runtime config starts with one output head per batch entry of the decode signature.
+        RuntimeConfig = new RuntimeConfig { OutputHeads = outputBatchSize };
         _dynamic = dynamic;
         _kvIncrementSize = kvIncrementSize;
         _prefillChunkSize = prefillChunkSize;
@@ -219,6 +229,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         Options options, EmbeddingLookupManager? embeddingLookup, EmbeddingLookupManager? perLayerEmbeddingLookup, Func<string, Model?>? getModel,
         ModelResources? resources)
     {
+        LitertState? decodeState = null;
         try
         {
             var selected = settings.SelectedSignatures;
@@ -248,15 +259,21 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
             }
             var logitsDims = decodeOutputs[signatures.OutputLogits].TensorType.Layout.Dimensions;
             if (logitsDims.Length != 3) throw LiteRtLmException.Internal("Output logits must be (batch, seq, vocab)");
-            if (logitsDims[0] != 1) throw LiteRtLmException.Unimplemented("Decode with several output heads is not ported yet.");
+            int batchSize = logitsDims[0];
             bool loadMtpDrafter = LoadsMtpDrafterAtCreation(settings, getModel);
+            if (loadMtpDrafter && batchSize != 1)
+                throw LiteRtLmException.Internal("Check failed: batch_size == 1: Speculative decoding (MTP) only supports a single output head.");
+            // A decode batch larger than 1 gets decode-only KV cache buffers.
+            if (batchSize > 1)
+                decodeState = LitertState.Create(compiled, model, ExecutorUtils.DecodeSignatureRunner, GetExecutorMetadata(resources),
+                    LitertState.AllocationPolicy.Inplace, batchSize, clear);
             var prefillSig = model.GetSignature(prefillKey);
             var prefillSignatures = ExecutorUtils.GetModelSignaturesFromInputOutputNames(prefillSig.InputNames, prefillSig.OutputNames, strict: false);
             var prefillMap = ExecutorUtils.GetPrefillRunnerSetFromModel(model, compiled, ExecutorUtils.PrefillSignatureRunner,
                 prefillSignatures.InputPositions, selected);
             if (prefillMap.Count == 0) throw LiteRtLmException.Internal("No prefill runner available.");
             var executor = new LlmLiteRtCompiledModelExecutor(settings, model, compiled, state, signatures, prefillSignatures, prefillMap, decodeInputs,
-                decodeOutputs, embeddingLookup, perLayerEmbeddingLookup, env, options, getModel);
+                decodeOutputs, embeddingLookup, perLayerEmbeddingLookup, env, options, getModel, decodeState: decodeState, outputBatchSize: batchSize);
             executor.SetResources(resources);
             executor._draftVerifier = LlmLiteRtDraftVerifier.Create(model, compiled, ExecutorUtils.DecodeSignatureRunner, state, settings,
                 embeddingLookup, perLayerEmbeddingLookup, executor.RunSignature, executor._executorMetadata);
@@ -266,6 +283,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         }
         catch
         {
+            decodeState?.Dispose();
             compiled.Dispose();
             throw;
         }
@@ -422,13 +440,26 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     /// placeholders take the vision / audio embeddings of <paramref name="inputs"/> in order.</summary>
     public override void Prefill(ExecutorInputs inputs)
     {
-        PrepareFirstPrefillAfterDecode();
-        if (inputs.TokenIds.Length == 0) throw LiteRtLmException.Internal("Prefill token ids must be non-empty.");
+        // For now, the input and processed tokens are reduced for prefill to the first candidate. This should be
+        // updated if the user selects the decode output candidate.
+        const int TokenIndexToReduce = 0;
+        PrepareFirstPrefillAfterDecode(TokenIndexToReduce);
+        ReadOnlySpan<int> ids = inputs.TokenIds;
+        if (!_dynamic)
+        {
+            // Accept batch size 1 or output_heads, though prefill handles only the first batch element.
+            int inputBatchSize = inputs.TokenIdsBatchSize;
+            if (inputBatchSize != 1 && inputBatchSize != OutputHeads)
+                throw LiteRtLmException.Internal($"Check failed: input_batch_size == output_heads ({inputBatchSize} vs. {OutputHeads})");
+            int inputLength = ids.Length / inputBatchSize;
+            ids = ids.Slice(TokenIndexToReduce * inputLength, inputLength);
+        }
+        if (ids.Length == 0) throw LiteRtLmException.Internal("Prefill token ids must be non-empty.");
         _embeddingLookup?.UpdateMultiModalEmbeddings(inputs.VisionEmbeddings, inputs.ProjectedAudioEmbeddings);
         try
         {
-            if (_dynamic) PrefillTokensDynamic(inputs.TokenIds, inputs.VisionData?.VisionGridSizes ?? [], inputs);
-            else PrefillTokens(inputs.TokenIds, inputs.VisionData?.VisionGridSizes ?? [], inputs);
+            if (_dynamic) PrefillTokensDynamic(ids, inputs.VisionData?.VisionGridSizes ?? [], inputs);
+            else PrefillTokens(ids, inputs.VisionData?.VisionGridSizes ?? [], inputs);
         }
         finally
         {
@@ -1009,8 +1040,17 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         }
     }
 
-    /// <summary>Port of <c>PrepareFirstPrefillAfterDecode</c> (one output head).</summary>
-    private void PrepareFirstPrefillAfterDecode()
+    /// <summary>The runtime config's output heads (output_heads.value_or(1)).</summary>
+    private int OutputHeads => RuntimeConfig.OutputHeads ?? 1;
+
+    /// <summary>The state the decode signature runs on: decode_state_ with several output heads, state_ otherwise.</summary>
+    private LitertState ActiveDecodeState =>
+        OutputHeads > 1 ? _decodeState ?? throw LiteRtLmException.Internal("Check failed: active_state != nullptr") : _state;
+
+    /// <summary>Port of <c>PrepareFirstPrefillAfterDecode</c>: with several output heads, the candidate
+    /// <paramref name="tokenIndexToReduce"/> of the processed tokens and of the decode state becomes the batch-1
+    /// state the prefill continues.</summary>
+    private void PrepareFirstPrefillAfterDecode(int tokenIndexToReduce)
     {
         _mtpPrimed = false;
         // A prefill into an empty KV cache starts a new conversation (a new session, or a session that was reset).
@@ -1018,16 +1058,29 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         if (!RuntimeState.RanDecode && !_forcePrepareNeeded) return;
         _forcePrepareNeeded = false;
         RuntimeState.RanDecode = false;
+        if (OutputHeads > 1)
+        {
+            _processedTokens.ReduceTokenCandidates(tokenIndexToReduce);
+            if (_decodeState is null) throw LiteRtLmException.Internal("Check failed: decode_state_ != nullptr");
+            _state.SelectAndCopyFrom(_decodeState, tokenIndexToReduce);
+        }
     }
 
     // ---- Decode -------------------------------------------------------------------------------------------
 
-    /// <summary>Port of <c>PrepareFirstDecode</c> (one output head).</summary>
+    /// <summary>Port of <c>PrepareFirstDecode</c>: with several output heads, the processed tokens and the batch-1 state
+    /// are broadcast to every head (the decode state).</summary>
     private void PrepareFirstDecode()
     {
         if (RuntimeState.RanDecode && !_forcePrepareNeeded) return;
         _forcePrepareNeeded = false;
+        // Mark that decode ran at least once.
         RuntimeState.RanDecode = true;
+        int outputHeads = OutputHeads;
+        if (outputHeads <= 1) return;
+        _processedTokens.BroadcastTokenCandidates(outputHeads);
+        if (_decodeState is null) throw LiteRtLmException.Internal("Check failed: decode_state_ != nullptr");
+        _decodeState.BroadcastAndCopyFrom(_state);
     }
 
     /// <summary>Port of <c>GetTokenToDecode</c>: the given token replaces the pending one when it is set.</summary>
@@ -1036,11 +1089,18 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         RollBackProcessedTokens();
         if (!inputTokenIds.IsEmpty)
         {
-            if (inputTokenIds.Length != 1) throw LiteRtLmException.Internal("Decode takes one token per output head.");
+            int outputHeads = OutputHeads;
+            // Input token ids provided (one per output head), so use them regardless of a pending input token.
+            if (inputTokenIds.Length != outputHeads)
+                throw LiteRtLmException.Internal($"Check failed: input_tensor_size == output_heads * sizeof(int32_t) ({inputTokenIds.Length * sizeof(int)} " +
+                    $"vs. {outputHeads * sizeof(int)})");
             if (inputTokenIds[0] >= 0)
             {
+                // The token is provided by the user: it replaces the pending input token.
                 _processedTokens.InvalidatePendingInputToken();
-                _processedTokens.AddPendingInputToken([new TokenData(inputTokenIds[0])]);
+                var token = new TokenData[outputHeads];
+                for (int i = 0; i < outputHeads; i++) token[i] = new TokenData(inputTokenIds[i]);
+                _processedTokens.AddPendingInputToken(token);
             }
         }
         // Multimodal embeddings given in the inputs become the pending input token decoding consumes.
@@ -1097,8 +1157,15 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         }
         var pos = _decodeInputBuffers[_signatures.InputPositions];
         var posDims = pos.TensorType.Layout.Dimensions;
-        if (posDims[0] != 1) throw LiteRtLmException.Internal("Decode positions for several output heads are not ported yet.");
-        pos.AsSpan<int>()[0] = step;
+        if (posDims[0] == 1) pos.AsSpan<int>()[0] = step;
+        else
+        {
+            int outputHeads = OutputHeads;
+            if (posDims[0] != outputHeads) throw LiteRtLmException.Internal($"Check failed: {posDims[0]} == {outputHeads}");
+            int offset = (int)(pos.PackedSize / outputHeads / sizeof(int));
+            var posSpan = pos.AsSpan<int>();
+            for (int i = 0; i < outputHeads; i++) posSpan[i * offset] = step;
+        }
         {
             var runtimeState = RuntimeState;
             var pendingMrope = runtimeState.PendingMropePos;
@@ -1134,10 +1201,12 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         PrepareAttentionMasks(_decodeInputBuffers, step, 1, RingBufferAttentionMaskMode.Decode);
         var inputs = new Dictionary<string, TensorBuffer>(_decodeInputBuffers);
         var outputs = new Dictionary<string, TensorBuffer>(_decodeOutputBuffers) { [_signatures.OutputLogits] = outputLogits };
-        if (_state.IsDynamic) _state.SyncShapes(_compiled, ExecutorUtils.DecodeSignatureRunner);
-        _state.AddStateBuffers(inputs, outputs);
+        // BindTensorsAndRunDecode: the decode state with several output heads.
+        var activeState = ActiveDecodeState;
+        if (activeState.IsDynamic) activeState.SyncShapes(_compiled, ExecutorUtils.DecodeSignatureRunner);
+        activeState.AddStateBuffers(inputs, outputs);
         RunSignature(ExecutorUtils.DecodeSignatureRunner, inputs, outputs);
-        _state.CommitRun();
+        activeState.CommitRun();
     }
 
     /// <summary>Port of the part of <c>LlmLiteRtCompiledModelExecutorDynamic::DecodeInternal</c> before the base
@@ -1478,6 +1547,44 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         internal RuntimeState Mrope = new();
         /// <summary>CloneLocalOrRecurrentState: the recurrent state at the save.</summary>
         internal Dictionary<string, byte[]>? LocalOrRecurrentState;
+        /// <summary>The batch size of the state it was copied from (GetBatchSize: the decode state's with several heads).</summary>
+        internal int LocalOrRecurrentStateBatchSize = 1;
+    }
+
+    /// <summary>Port of <c>CloneLocalOrRecurrentState</c>: the decode state's when several output heads ran decode last,
+    /// the batch-1 state's otherwise.</summary>
+    private (Dictionary<string, byte[]> State, int BatchSize) CloneLocalOrRecurrentState()
+    {
+        bool useDecodeState = OutputHeads > 1 && RuntimeState.RanDecode && _decodeState is not null;
+        var activeState = useDecodeState ? _decodeState! : _state;
+        return (activeState.CopyLocalOrRecurrentState(), activeState.BatchSize);
+    }
+
+    /// <summary>Port of <c>RestoreLocalOrRecurrentState</c>: into the state of the saved state's batch size.</summary>
+    private void RestoreLocalOrRecurrentState(Dictionary<string, byte[]>? state, int batchSize)
+    {
+        _mtpPrimed = false;
+        if (state is null) return;
+        var target = batchSize > 1 ? _decodeState ?? throw LiteRtLmException.Internal("Check failed: target != nullptr") : _state;
+        target.RestoreLocalOrRecurrentState(state);
+    }
+
+    /// <summary>Port of <c>CloneState</c>: a copy of the decode state with several output heads, of the batch-1 state
+    /// otherwise, with its batch size.</summary>
+    private (Dictionary<string, byte[]> State, int BatchSize) CloneState()
+    {
+        var activeState = ActiveDecodeState;
+        return (activeState.CloneActive(), activeState.BatchSize);
+    }
+
+    /// <summary>Port of <c>RestoreState</c>: into the state of the snapshot's batch size (CPU buffers are copied in
+    /// place).</summary>
+    private void RestoreState(Dictionary<string, byte[]>? state, int batchSize)
+    {
+        _mtpPrimed = false;
+        if (state is null) return;
+        var target = batchSize > 1 ? _decodeState ?? throw LiteRtLmException.Internal("Check failed: decode_state_ != nullptr") : _state;
+        target.RestoreActive(state);
     }
 
     /// <summary>Port of <c>SaveContext</c>: the processed tokens, the decode flag, the mRoPE state and the recurrent state
@@ -1485,9 +1592,11 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     /// port has no local (sliding-window) caches.</summary>
     public override SavedContext SaveContext()
     {
+        var (localOrRecurrentState, batchSize) = CloneLocalOrRecurrentState();
         var saved = new SavedContext
         {
-            Tokens = _processedTokens.Clone(), RanDecode = RuntimeState.RanDecode, LocalOrRecurrentState = _state.CopyLocalOrRecurrentState(),
+            Tokens = _processedTokens.Clone(), RanDecode = RuntimeState.RanDecode, LocalOrRecurrentState = localOrRecurrentState,
+            LocalOrRecurrentStateBatchSize = batchSize,
         };
         saved.Mrope.CopyMropeFrom(RuntimeState);
         return saved;
@@ -1500,9 +1609,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     /// <summary>Port of <c>RestoreContext(ProcessedContext)</c> of a context that <see cref="SaveContext"/> saved.</summary>
     public void RestoreContext(SavedContext context)
     {
-        // RestoreLocalOrRecurrentState.
-        _mtpPrimed = false;
-        if (context.LocalOrRecurrentState is { } recurrent) _state.RestoreLocalOrRecurrentState(recurrent);
+        RestoreLocalOrRecurrentState(context.LocalOrRecurrentState, context.LocalOrRecurrentStateBatchSize);
         _processedTokens = context.Tokens.Clone();
         RuntimeState.CurrentStep = _processedTokens.TokenCount;
         RuntimeState.RanDecode = context.RanDecode;
@@ -1516,6 +1623,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     {
         internal ProcessedTokens Tokens = new();
         internal Dictionary<string, byte[]>? State;
+        /// <summary>The batch size of the state (GetBatchSize: the decode state's with several heads).</summary>
+        internal int StateBatchSize = 1;
         internal RuntimeConfig Config = new();
         internal int CurrentStep;
         internal bool RanDecode;
@@ -1529,10 +1638,12 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     /// <summary>Port of <c>CloneContext</c>.</summary>
     public LlmContext CloneContext()
     {
+        var (state, batchSize) = CloneState();
         var context = new LlmContext
         {
             Tokens = _processedTokens.Clone(),
-            State = _state.CloneActive(),
+            State = state,
+            StateBatchSize = batchSize,
             Config = new RuntimeConfig { SamplerParams = RuntimeConfig.SamplerParams?.Clone(), OutputHeads = RuntimeConfig.OutputHeads },
             CurrentStep = RuntimeState.CurrentStep,
             RanDecode = RuntimeState.RanDecode,
@@ -1548,6 +1659,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         {
             Tokens = c.Tokens.Clone(),
             State = c.State?.ToDictionary(kv => kv.Key, kv => (byte[])kv.Value.Clone()),
+            StateBatchSize = c.StateBatchSize,
             Config = new RuntimeConfig { SamplerParams = c.Config.SamplerParams?.Clone(), OutputHeads = c.Config.OutputHeads },
             CurrentStep = c.CurrentStep,
             RanDecode = c.RanDecode,
@@ -1562,10 +1674,15 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     {
         internal ProcessedTokens Tokens = new();
         internal Dictionary<string, byte[]>? State;
+        internal int StateBatchSize = 1;
     }
 
     /// <summary>CloneContext()->RetrieveProcessedContext(): a copy of the processed tokens and KV state.</summary>
-    public override ProcessedContext CloneProcessedContext() => new() { Tokens = _processedTokens.Clone(), State = _state.CloneActive() };
+    public override ProcessedContext CloneProcessedContext()
+    {
+        var (state, batchSize) = CloneState();
+        return new() { Tokens = _processedTokens.Clone(), State = state, StateBatchSize = batchSize };
+    }
 
     /// <summary>Port of <c>GetRuntimeConfig</c>: a copy.</summary>
     public override RuntimeConfig GetRuntimeConfig() =>
@@ -1590,7 +1707,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
             : executorProcessedContext as ProcessedContext ?? throw LiteRtLmException.InvalidArgument("Invalid processed context.");
         var context = new LlmContext
         {
-            Tokens = processedContext?.Tokens ?? new ProcessedTokens(), State = processedContext?.State, Config = runtimeConfig,
+            Tokens = processedContext?.Tokens ?? new ProcessedTokens(), State = processedContext?.State,
+            StateBatchSize = processedContext?.StateBatchSize ?? 1, Config = runtimeConfig,
             CurrentStep = runtimeState.CurrentStep, RanDecode = runtimeState.RanDecode,
         };
         context.Mrope.CopyMropeFrom(runtimeState);
@@ -1609,7 +1727,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
             RuntimeState.CurrentStep = context.CurrentStep;
             RuntimeState.RanDecode = context.RanDecode;
             RuntimeState.CopyMropeFrom(context.Mrope);
-            _state.RestoreActive(context.State);
+            RestoreState(context.State, context.StateBatchSize);
         }
         else Reset();
         _forcePrepareNeeded = true;
@@ -1643,6 +1761,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
                 clearKvCacheBeforePrefill: true);
         }
         else _state.Reset();
+        _decodeState?.Reset();
     }
 
     public override void Dispose()
@@ -1653,6 +1772,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         foreach (var m in _prefillOutputBuffers.Values) foreach (var b in m.Values) b.Dispose();
         _mtpDrafter?.Dispose();
         _state.Dispose();
+        _decodeState?.Dispose();
         _compiled.Dispose();
         _embeddingLookup?.Dispose();
         _perLayerEmbeddingLookup?.Dispose();

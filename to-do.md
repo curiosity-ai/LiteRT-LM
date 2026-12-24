@@ -213,7 +213,23 @@ add discovered work. See `CLAUDE.md` for conventions.
       litert_compiled_model_executor_utils_test (`AttentionMaskUtilsTests`, not FillParallelDrafterAttentionMask: no
       parallel drafter) and the decode / prefill / rewind / restore cases of the checksum fake LM test on all its variants
       including the ring buffer (`ExecutorFakeLmTests`, upstream's FakeLmModelResources with FakeLmRingExecutorMetadata)
-- [ ] Executor: LoRA, several output heads (decode_state_ with batch = output heads, BroadcastTokenCandidates)
+- [ ] Executor: LoRA
+- [x] Executor: several output heads (2026-12-24): a decode signature whose logits have a batch > 1 gets the decode state
+      (decode_state_, `LitertState` of the decode signature with one entry per head; MTP needs one head) and starts with
+      output_heads = that batch; `PrepareFirstDecode` broadcasts the processed tokens (`BroadcastTokenCandidates`) and
+      the batch-1 state (`LitertState.BroadcastAndCopyFrom`), the first prefill after a decode reduces them to candidate 0
+      (`ReduceTokenCandidates`, `SelectAndCopyFrom`); decode takes one input token per head and writes the position of
+      every head; prefill takes [1, n] or [heads, n] token ids (`ExecutorInputs.TokenIdsBatchSize`, first row);
+      CloneState / RestoreState and the local / recurrent state copies follow the active state's batch size; Reset
+      resets both states. Ported: CreateExecutorTest_WithMtpDrafter, MultipleOutput_Decode,
+      MultipleOutput_DecodeLogits_EmptyInputs / _ValidInputs and the 8 LlmLiteRtCompiledModelExecutorLinearAttentionTest
+      cases of llm_litert_compiled_model_executor_test (`ExecutorMultipleOutputTests`, magic_test_decode_batch /
+      magic_test_none with upstream's TfLiteModelResources). Goldens: every head's logits against upstream's TFLite
+      interpreter (`tools/golden/make_multi_head_golden.py`, XNNPACK to 1e-5 and builtin kernels to 5e-3: greedy
+      decodes, per-head input tokens, a prefill after them, which continues from head 0 one position past the last decode
+      like upstream's executor), and a session with 11 candidates on the executor. Not ported: the
+      SamplerInputHandlingResetTest cases (samplers that handle the decode input). No upstream engine golden: the
+      testdata .litertlm models all decode one head, and litert-lm-api has no num_output_candidates
 - [x] `CompiledModel.Run(name map)` allocated per call (LINQ): fixed in LiteRT (positional and name-keyed Run are
       allocation-free once warm, `CompiledModelTests.WarmRunDoesNotAllocate`); packages repacked 2026-12-23
 - [ ] Magic-number configs helper, model signature utils

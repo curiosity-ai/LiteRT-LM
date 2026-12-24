@@ -1,7 +1,8 @@
 // Port of ExecutorInputs (runtime/executor/llm_executor_io_types.h) and runtime/util/executor_data_util.cc
 // (CombineExecutorVisionData, CombineExecutorAudioData).
 //
-// Port note: ExecutorTextData's token id tensor is an int[]; the vision / audio data are the executors' own
+// Port note: ExecutorTextData's token id tensor is an int[] with its batch size (the tensor's first dimension, one per
+// output head for a decode of several heads; <see cref="ExecutorInputs.TokenIdsBatchSize"/>); the vision / audio data are the executors' own
 // ExecutorVisionData / ExecutorAudioData (per-layer multimodal embeddings are not ported).
 using LiteRT.LM.Executor.Audio;
 using LiteRT.LM.Executor.Vision;
@@ -14,6 +15,10 @@ public sealed class ExecutorInputs(int[] tokenIds, ExecutorVisionData? visionDat
 {
     /// <summary>ExecutorTextData::GetTokenIds.</summary>
     public int[] TokenIds { get; } = tokenIds;
+
+    /// <summary>The first dimension of ExecutorTextData's token id tensor: 1 for a [1, n] tensor, the number of output
+    /// heads for the [heads, 1] tokens of a decode of several heads (a prefill reads only the first row).</summary>
+    public int TokenIdsBatchSize { get; init; } = 1;
     public ExecutorVisionData? VisionData { get; } = visionData;
     public ExecutorAudioData? AudioData { get; } = audioData;
 
