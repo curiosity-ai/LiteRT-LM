@@ -2,10 +2,15 @@
 
 For the repository's test tokenizer.json and a set of small tokenizers trained here (one per family of components:
 GPT-2 / Llama-3 byte-level BPE, Llama-2-style byte-fallback BPE, Metaspace + Unigram, BERT WordPiece, WordLevel,
-suffix BPE, added tokens with every flag), writes the tokenizer.json and the encodings (add_special_tokens=False, as
+suffix BPE, added tokens with every flag, UnicodeScripts, BPE dropout 1.0) and the repository's test SentencePiece
+model converted like transformers 4.x's T5 / ALBERT converters (the Precompiled normalizer), writes the tokenizer.json and the encodings (add_special_tokens=False, as
 upstream calls it), decodings (with and without skip_special_tokens), token <-> id lookups and the vocabulary.
 
-Usage: python make_hf_tokenizer_golden.py <litert-lm root> <output dir>   (pip install tokenizers==0.21.0)
+The converted SentencePiece tokenizers are written with "precompiled_charsmap" set to SPM_CHARSMAP_PLACEHOLDER; the
+test puts back the charsmap of runtime/components/testdata/sentencepiece.model (keeps 300 KB of base64 out of the
+repository).
+
+Usage: python make_hf_tokenizer_golden.py <litert-lm root> <output dir>   (pip install tokenizers==0.21.0 sentencepiece)
 """
 import json
 import os
@@ -52,6 +57,9 @@ CORPUS = [t for t in TEXTS if t] * 3 + [
     "0 1 2 3 4 5 6 7 8 9 10 11 12 100 1000 2024",
 ] * 5
 
+SPM_MODEL = "runtime/components/testdata/sentencepiece.model"
+SPM_CHARSMAP_PLACEHOLDER = "@" + SPM_MODEL
+
 LLAMA3_PATTERN = (r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|"
                   r"\s*[\r\n]+|\s+(?!\S)|\s+")
 
@@ -95,6 +103,30 @@ def section_json(root, rel, begin, end):
         f.seek(begin)
         data = f.read(end - begin)
     return zlib.decompress(data[8:]).decode("utf-8")
+
+
+def spm_converted(root, flavor):
+    """The repository's Unigram SentencePiece model as transformers 4.x's T5Converter (SpmConverter) / AlbertConverter convert it."""
+    from sentencepiece import sentencepiece_model_pb2
+    m = sentencepiece_model_pb2.ModelProto()
+    with open(os.path.join(root, SPM_MODEL), "rb") as f:
+        m.ParseFromString(f.read())
+    vocab = [(p.piece, p.score) for p in m.pieces]
+    unk_id = m.trainer_spec.unk_id
+    model = models.Unigram(vocab, unk_id, byte_fallback=False)
+    tok = Tokenizer(model)
+    charsmap = normalizers.Precompiled(m.normalizer_spec.precompiled_charsmap)
+    if flavor == "t5":
+        # SpmConverter.normalizer: Precompiled, then collapse runs of spaces.
+        tok.normalizer = normalizers.Sequence([charsmap, normalizers.Replace(tokenizers.Regex(" {2,}"), " ")])
+    else:
+        # AlbertConverter.normalizer (keep_accents=False, do_lower_case=True).
+        tok.normalizer = normalizers.Sequence([
+            normalizers.Replace("``", '"'), normalizers.Replace("''", '"'), normalizers.NFKD(), normalizers.StripAccents(),
+            normalizers.Lowercase(), charsmap, normalizers.Replace(tokenizers.Regex(" {2,}"), " ")])
+    tok.pre_tokenizer = pre_tokenizers.Metaspace(replacement="▁", prepend_scheme="always")
+    tok.decoder = decoders.Metaspace(replacement="▁", prepend_scheme="always")
+    return tok
 
 
 def builders():
@@ -162,38 +194,95 @@ def builders():
     j["model"]["byte_fallback"] = True
     yield "unigram_bytefallback_ctc", Tokenizer.from_str(json.dumps(j))
 
+    yield "spm_t5_precompiled", spm_converted(sys.argv[1], "t5")
+    yield "spm_albert_precompiled", spm_converted(sys.argv[1], "albert")
+
+    t = trained(models.Unigram(), trainers.UnigramTrainer(vocab_size=300, unk_token="<unk>", special_tokens=["<unk>"], show_progress=False),
+                normalizer=normalizers.NFKC(),
+                pre_tokenizer=pre_tokenizers.Sequence([pre_tokenizers.WhitespaceSplit(), pre_tokenizers.UnicodeScripts(),
+                                                       pre_tokenizers.Metaspace(prepend_scheme="always")]),
+                decoder=decoders.Metaspace(prepend_scheme="always"))
+    yield "unigram_unicode_scripts", t
+
+    # Dropout 1.0 skips every merge (deterministic); the BPE is otherwise llama2_bytefallback's.
+    t = trained(models.BPE(unk_token="<unk>", dropout=1.0), trainers.BpeTrainer(vocab_size=300, special_tokens=["<unk>"], show_progress=False),
+                pre_tokenizer=pre_tokenizers.Whitespace())
+    yield "bpe_dropout_full", t
+
+
+def write_golden(name, tok, out, rng, write_tokenizer=True):
+    if write_tokenizer:
+        text = tok.to_str()
+        if name.startswith("spm_"):
+            j = json.loads(text)
+            for n in j["normalizer"]["normalizers"]:
+                if n["type"] == "Precompiled":
+                    n["precompiled_charsmap"] = SPM_CHARSMAP_PLACEHOLDER
+            text = json.dumps(j, ensure_ascii=False)
+        with open(os.path.join(out, name + ".tokenizer.json"), "w", encoding="utf-8") as f:
+            f.write(text)
+    size = tok.get_vocab_size(with_added_tokens=True)
+    encodings = [{"text": t, "ids": tok.encode(t, add_special_tokens=False).ids} for t in TEXTS]
+    decodes = []
+    special_ids = [i for i in range(size) if tok.id_to_token(i) in {a.content for a in tok.get_added_tokens_decoder().values() if a.special}]
+    for e in encodings:
+        for skip in (False, True):
+            decodes.append({"ids": e["ids"], "skip": skip, "text": tok.decode(e["ids"], skip_special_tokens=skip)})
+    for _ in range(30):
+        ids = [rng.randrange(size + 3) for _ in range(rng.randrange(1, 12))] + rng.sample(special_ids, min(len(special_ids), 1))
+        rng.shuffle(ids)
+        for skip in (False, True):
+            decodes.append({"ids": ids, "skip": skip, "text": tok.decode(ids, skip_special_tokens=skip)})
+    tokens = [tok.id_to_token(i) for i in range(size)]
+    lookups = [{"token": t, "id": tok.token_to_id(t)} for t in [tokens[0], tokens[min(17, size - 1)], tokens[-1], "NON_EXISTENT_TOKEN", "", "<mask>", "the"]]
+    tokens = [t if t is not None else "" for t in tokens]
+    # Large vocabularies: the first and last 50 tokens and every 97th one, by id.
+    sample = sorted(set(range(min(50, size))) | set(range(max(0, size - 50), size)) | set(range(0, size, 97)))
+    golden = {"name": name, "vocab_size": size, "token_samples": [[i, tokens[i]] for i in sample],
+              "encodings": encodings, "decodes": decodes, "lookups": lookups}
+    with open(os.path.join(out, name + ".golden.json"), "w", encoding="utf-8") as f:
+        json.dump(golden, f, ensure_ascii=False)
+    print(f"{name}: vocab {size}, {len(encodings)} encodings, {len(decodes)} decodes")
+
+
+def component_texts():
+    """Texts for the component golden: TEXTS, a sweep of the BMP and astral planes, and grapheme cluster edge cases."""
+    texts = [t for t in TEXTS if t]
+    bmp = [c for c in range(0x20, 0x10000) if not 0xD800 <= c <= 0xDFFF]
+    for i in range(0, len(bmp), 7 * 64):
+        texts.append("".join(chr(c) for c in bmp[i:i + 7 * 64:7]))
+    texts.append("".join(chr(c) for c in range(0x10000, 0x30000, 331)))
+    texts += [
+        "e\u0301\u0302 o\u0308\u0304 \u1100\u1161\u11a8 \uac00\u11a8 \u0915\u094d\u0937 \u0e01\u0e33",
+        "\U0001f468\u200d\U0001f469\u200d\U0001f467 \U0001f1ef\U0001f1f5\U0001f1fa \U0001f44d\U0001f3fd \u2764\ufe0f",
+        "\r\n\n\r a\u200db \u00ad\u200b x\u0300\u0301\u0302\u0303\u0304 \uff21\uff22\uff23 \u2460\u2461 \u3300 \ufb01\ufb02",
+        "\u2122\x1eg \u3042\u3099 \u30ab\u309a \u30fc\u30fc \u0041\u030a\u212b",
+    ]
+    return texts
+
+
+def write_components_golden(root, out):
+    """Precompiled (the repository's SentencePiece charsmap) normalize_str and UnicodeScripts pre_tokenize_str."""
+    from sentencepiece import sentencepiece_model_pb2
+    m = sentencepiece_model_pb2.ModelProto()
+    with open(os.path.join(root, SPM_MODEL), "rb") as f:
+        m.ParseFromString(f.read())
+    precompiled = normalizers.Precompiled(m.normalizer_spec.precompiled_charsmap)
+    scripts = pre_tokenizers.UnicodeScripts()
+    cases = [{"text": t, "precompiled": precompiled.normalize_str(t),
+              "unicode_scripts": [piece for piece, _ in scripts.pre_tokenize_str(t)]} for t in component_texts()]
+    with open(os.path.join(out, "components.json"), "w", encoding="utf-8") as f:
+        json.dump({"charsmap": SPM_CHARSMAP_PLACEHOLDER, "cases": cases}, f, ensure_ascii=False)
+    print(f"components: {len(cases)} texts")
+
 
 def main():
     out = sys.argv[2]
     os.makedirs(out, exist_ok=True)
     rng = random.Random(1234)
+    write_components_golden(sys.argv[1], out)
     for name, tok in builders():
-        if name != "repo_smollm" and not name.startswith("litertlm_"):
-            with open(os.path.join(out, name + ".tokenizer.json"), "w", encoding="utf-8") as f:
-                f.write(tok.to_str())
-        size = tok.get_vocab_size(with_added_tokens=True)
-        encodings = [{"text": t, "ids": tok.encode(t, add_special_tokens=False).ids} for t in TEXTS]
-        decodes = []
-        special_ids = [i for i in range(size) if tok.id_to_token(i) in {a.content for a in tok.get_added_tokens_decoder().values() if a.special}]
-        for e in encodings:
-            for skip in (False, True):
-                decodes.append({"ids": e["ids"], "skip": skip, "text": tok.decode(e["ids"], skip_special_tokens=skip)})
-        for _ in range(30):
-            ids = [rng.randrange(size + 3) for _ in range(rng.randrange(1, 12))] + rng.sample(special_ids, min(len(special_ids), 1))
-            rng.shuffle(ids)
-            for skip in (False, True):
-                decodes.append({"ids": ids, "skip": skip, "text": tok.decode(ids, skip_special_tokens=skip)})
-        tokens = [tok.id_to_token(i) for i in range(size)]
-        lookups = [{"token": t, "id": tok.token_to_id(t)} for t in [tokens[0], tokens[min(17, size - 1)], tokens[-1], "NON_EXISTENT_TOKEN", "", "<mask>", "the"]]
-        tokens = [t if t is not None else "" for t in tokens]
-        # Large vocabularies: the first and last 50 tokens and every 97th one, by id.
-        sample = sorted(set(range(min(50, size))) | set(range(max(0, size - 50), size)) | set(range(0, size, 97)))
-        golden = {"name": name, "vocab_size": size, "token_samples": [[i, tokens[i]] for i in sample],
-                  "encodings": encodings, "decodes": decodes, "lookups": lookups}
-        with open(os.path.join(out, name + ".golden.json"), "w", encoding="utf-8") as f:
-            json.dump(golden, f, ensure_ascii=False)
-        print(f"{name}: vocab {size}, {len(encodings)} encodings, {len(decodes)} decodes")
-
+        write_golden(name, tok, out, rng, write_tokenizer=name != "repo_smollm" and not name.startswith("litertlm_"))
 
 if __name__ == "__main__":
     main()

@@ -1,5 +1,6 @@
 // Pre-tokenizers of the HuggingFace tokenizers crate 0.21.0 (src/pre_tokenizers: byte_level.rs, digits.rs, split.rs,
-// metaspace.rs, whitespace.rs, punctuation.rs, bert.rs, delimiter.rs, sequence.rs) on PreTokenizedString
+// metaspace.rs, whitespace.rs, punctuation.rs, bert.rs, delimiter.rs, sequence.rs, unicode_scripts/pre_tokenizer.rs) on
+// PreTokenizedString
 // (tokenizer/pre_tokenizer.rs).
 using System.Text;
 using System.Text.Json;
@@ -83,6 +84,7 @@ internal static class HfPreTokenizers
             "BertPreTokenizer" => new Sequence([new CharSplit(HfChars.IsWhitespace, SplitDelimiterBehavior.Removed),
                 new CharSplit(HfChars.IsPunctuation, SplitDelimiterBehavior.Isolated)]),
             "CharDelimiterSplit" => DelimiterSplit(HfJson.Char(e, "delimiter", new Rune(' '))),
+            "UnicodeScripts" => new UnicodeScripts(),
             _ => throw LiteRtLmException.Unimplemented($"The HuggingFace pre-tokenizer '{type}' is not supported by the C# port yet."),
         };
     }
@@ -168,6 +170,33 @@ internal static class HfPreTokenizers
             }
             if (prev != s.Length) m.Add((prev, s.Length, false));
             return HfPieces.SplitBy(p, HfPattern.Invert(m), SplitDelimiterBehavior.Removed);
+        });
+    }
+
+    /// <summary>
+    /// <c>UnicodeScripts</c>: splits where the script changes (Hiragana, Katakana and U+30FC count as Han; spaces
+    /// belong to every script, and so do characters the table does not list).
+    /// </summary>
+    internal sealed class UnicodeScripts : IHfPreTokenizer
+    {
+        public void PreTokenize(List<Piece> pieces) => HfPieces.Split(pieces, p =>
+        {
+            string s = p.Text;
+            var ranges = new List<int>();
+            HfScript? lastScript = null;
+            for (int i = 0; i < s.Length;)
+            {
+                var r = HfChars.RuneAt(s, i, out int len);
+                var script = HfUnicodeScripts.FixedScript(r);
+                if (script != HfScript.Any && lastScript != HfScript.Any && lastScript != script) ranges.Add(i);
+                if (script != HfScript.Any) lastScript = script;
+                i += len;
+            }
+            ranges.Add(s.Length);
+            var result = new List<Piece>(ranges.Count);
+            for (int k = 0; k + 1 < ranges.Count; k++)
+                result.Add(new Piece(s[ranges[k]..ranges[k + 1]], p.AtOriginalStart && ranges[k] == 0));
+            return result;
         });
     }
 

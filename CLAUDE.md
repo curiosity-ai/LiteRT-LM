@@ -45,6 +45,7 @@ dotnet/
                                peek / unpack, CLI; protobuf text format, TOML reader)
   tests/LiteRT.LM.Tests/       xUnit: ported upstream tests + golden tests vs litert-lm-api
   tools/gen_schema.py          litertlm_header_schema.fbs -> C# reader generator (from the LiteRT port)
+  tools/gen_hf_unicode_scripts.py  tokenizers crate scripts.rs -> Tokenizer/HuggingFace/HfUnicodeScripts.g.cs
   tools/litertlm_builder/      port of litertlm_builder_cli.py (dotnet run tools/litertlm_builder/litertlm_builder.cs -- ...)
   tools/litertlm_peek/         port of litertlm_peek_main.py
 ```

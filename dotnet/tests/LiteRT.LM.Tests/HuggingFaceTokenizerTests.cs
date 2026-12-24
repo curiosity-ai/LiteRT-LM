@@ -97,6 +97,17 @@ public class HuggingFaceTokenizerTests
         });
     }
 
+    private const string SpmModel = "runtime/components/testdata/sentencepiece.model";
+
+    /// <summary>Puts the precompiled_charsmap of <see cref="SpmModel"/> back into a tokenizer.json (SPM_CHARSMAP_PLACEHOLDER).</summary>
+    internal static string WithSpmCharsmap(string json)
+    {
+        var proto = Sentencepiece.ModelProto.Parser.ParseFrom(File.ReadAllBytes(Path.Combine(TestData.Root, SpmModel)));
+        string placeholder = "\"@" + SpmModel + "\"";
+        Assert.Contains(placeholder, json);
+        return json.Replace(placeholder, "\"" + Convert.ToBase64String(proto.NormalizerSpec.PrecompiledCharsmap.Span) + "\"");
+    }
+
     public static TheoryData<string> Goldens()
     {
         var d = new TheoryData<string>();
@@ -114,6 +125,9 @@ public class HuggingFaceTokenizerTests
             "litertlm_test_hf_tokenizer" => HuggingFaceTokenizer.CreateFromJson(LiteRT.LM.Schema.LitertlmReader.ReadAnyHfTokenizerJson(TestData.Runtime("test_hf_tokenizer.litertlm"))),
             "litertlm_deepseek" => HuggingFaceTokenizer.CreateFromJson(
                 LiteRT.LM.Schema.LitertlmReader.ReadAnyHfTokenizerJson(TestData.Runtime("test_lm_deepseek_metadata_tokenizer.litertlm"))),
+            // The converted SentencePiece tokenizers: the generator leaves out the charsmap of the model they come from.
+            _ when name.StartsWith("spm_", StringComparison.Ordinal) => HuggingFaceTokenizer.CreateFromJson(WithSpmCharsmap(
+                File.ReadAllText(Path.Combine(GoldenDir, name + ".tokenizer.json")))),
             _ => HuggingFaceTokenizer.CreateFromFile(Path.Combine(GoldenDir, name + ".tokenizer.json")),
         };
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(GoldenDir, name + ".golden.json")));

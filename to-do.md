@@ -78,18 +78,26 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] HuggingFace tokenizer (`Tokenizer/HuggingFaceTokenizer.cs`, `Tokenizer/HuggingFace/`): a port of what upstream
       uses of the Rust `tokenizers` crate 0.21.0 (through mlc-ai's tokenizers-cpp shim): added vocabulary (leftmost-
       longest matching, lstrip / rstrip / single_word / normalized, ids assigned like `add_tokens`), normalizers
-      (NFC/NFD/NFKC/NFKD, Lowercase, Strip, StripAccents, Nmt, Replace, Prepend, ByteLevel, BertNormalizer, Sequence),
-      pre-tokenizers (ByteLevel, Split, Digits, Metaspace, Whitespace, WhitespaceSplit, Punctuation, BertPreTokenizer,
-      CharDelimiterSplit, Sequence), models (BPE with byte_fallback / fuse_unk / ignore_merges / affixes, WordPiece,
+      (NFC/NFD/NFKC/NFKD, Lowercase, Strip, StripAccents, Nmt, Replace, Prepend, ByteLevel, BertNormalizer, Precompiled,
+      Sequence), pre-tokenizers (ByteLevel, Split, Digits, Metaspace, Whitespace, WhitespaceSplit, Punctuation,
+      BertPreTokenizer, CharDelimiterSplit, UnicodeScripts, Sequence), models (BPE with byte_fallback / fuse_unk /
+      ignore_merges / affixes / dropout, WordPiece,
       WordLevel, Unigram), decoders (ByteLevel, Metaspace, Replace, ByteFallback, Fuse, Strip, WordPiece, BPEDecoder,
       CTC, Sequence), truncation / padding. Goldens from the `tokenizers` 0.21.0 wheel on 11 tokenizers (the test
       tokenizer.json, the two `.litertlm` HF sections, and trained ones covering each component family;
       `tools/golden/make_hf_tokenizer_golden.py`), plus the ported `huggingface_tokenizer_test.cc`. `Engine.Create`
       reads `HF_Tokenizer_Zlib` sections; `test_lm_deepseek_metadata_tokenizer.litertlm` tokenizes and greedy-decodes
       like the engine (`HfEngineGoldenTests`)
-- [ ] HuggingFace tokenizer leftovers: the `Precompiled` normalizer (SentencePiece charsmap, for converted T5 / ALBERT
-      tokenizers), the `UnicodeScripts` pre-tokenizer, BPE dropout (random). Oniguruma regexes run on .NET's engine
-      (supplementary-plane characters are mapped to same-category BMP stand-ins; Unicode table versions may differ)
+- [x] HuggingFace tokenizer leftovers: the `Precompiled` normalizer (spm_precompiled's double-array charsmap, per
+      grapheme cluster; T5 / ALBERT conversions of the repository's SentencePiece model as goldens, and the published
+      t5-small / albert-base-v2 tokenizer.json files checked once against the wheel, not committed), the
+      `UnicodeScripts` pre-tokenizer (`tools/gen_hf_unicode_scripts.py` generates the crate's script table), BPE dropout
+      (`Random.Shared` draws, uncached like the crate; dropout 1.0 golden). Crate unit tests ported in
+      `HfComponentsTests` plus a `components.json` golden (Precompiled.normalize_str / UnicodeScripts over a code
+      point sweep). Not ported: precompiled.rs' expansion_followed_by_removal (alignment bookkeeping, which the port
+      does not track)
+- [ ] HuggingFace tokenizer: Oniguruma regexes run on .NET's engine (supplementary-plane characters are mapped to
+      same-category BMP stand-ins; Unicode table versions may differ, as for grapheme clusters in `Precompiled`)
 - [x] `BufferedStreamingDetokenizer` (incomplete UTF-8 across tokens)
 - [x] Ported `tokenizer_test.cc` (`TokenizerTests`, with a delegate-based stand-in for the gmock tokenizer; the port
       gained `Tokenizer.TokenIdsToTensorBuffer` / `TensorBufferToTokenIds`), `buffered_streaming_detokenizer_test.cc`

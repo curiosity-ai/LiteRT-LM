@@ -62,13 +62,17 @@ internal static class HfModels
         private readonly Dictionary<(int, int), (int Rank, int NewId)> _merges;
         private readonly string? _unkToken, _prefix, _suffix;
         private readonly bool _fuseUnk, _byteFallback, _ignoreMerges;
+        private readonly float? _dropout;
         private readonly Dictionary<string, int[]> _cache = new(StringComparer.Ordinal);
         private readonly Lock _cacheLock = new();
         private const int CacheCapacity = 10_000, MaxCachedLength = 256;
 
         private Bpe(Dictionary<string, int> vocab, List<(string, string)> merges, string? unk, string? prefix, string? suffix,
-            bool fuseUnk, bool byteFallback, bool ignoreMerges)
+            bool fuseUnk, bool byteFallback, bool ignoreMerges, float? dropout = null)
         {
+            // BpeBuilder::build validates the dropout.
+            if (dropout is float p && !(p >= 0f && p <= 1f)) throw LiteRtLmException.InvalidArgument("Dropout should be between 0 and 1, inclusive");
+            _dropout = dropout;
             _vocab = vocab;
             _vocabR = Reverse(vocab);
             _unkToken = unk;
@@ -94,8 +98,7 @@ internal static class HfModels
 
         public static Bpe Parse(JsonElement e)
         {
-            if (e.TryGetProperty("dropout", out var d) && d.ValueKind == JsonValueKind.Number && d.GetDouble() > 0)
-                throw LiteRtLmException.Unimplemented("BPE dropout is random and is not supported by the C# port.");
+            float? dropout = e.TryGetProperty("dropout", out var d) && d.ValueKind == JsonValueKind.Number ? d.GetSingle() : null;
             var vocab = ObjectVocab(e);
             var merges = new List<(string, string)>();
             foreach (var m in e.GetProperty("merges").EnumerateArray())
@@ -112,8 +115,12 @@ internal static class HfModels
             }
             return new Bpe(vocab, merges, HfJson.String(e, "unk_token"), HfJson.String(e, "continuing_subword_prefix"),
                 HfJson.String(e, "end_of_word_suffix"), HfJson.Bool(e, "fuse_unk", false), HfJson.Bool(e, "byte_fallback", false),
-                HfJson.Bool(e, "ignore_merges", false));
+                HfJson.Bool(e, "ignore_merges", false), dropout);
         }
+
+        /// <summary>A BPE model from a vocabulary and merges (<c>BPE::builder()</c>), for tests.</summary>
+        internal static Bpe Create(Dictionary<string, int> vocab, List<(string, string)> merges, float? dropout = null) =>
+            new(vocab, merges, null, null, null, false, false, false, dropout);
 
         public int VocabSize => _vocab.Count;
         public IEnumerable<string> VocabTokens => _vocab.Keys;
@@ -123,6 +130,12 @@ internal static class HfModels
         public void Tokenize(string sequence, List<int> ids)
         {
             if (sequence.Length == 0) return;
+            if (_dropout is float p && p != 0f)
+            {
+                // BPE::tokenize with dropout: merge_word every time, without the cache (nor ignore_merges).
+                ids.AddRange(MergeWord(sequence, p));
+                return;
+            }
             if (_ignoreMerges && _vocab.TryGetValue(sequence, out int whole))
             {
                 ids.Add(whole);
@@ -147,7 +160,7 @@ internal static class HfModels
         }
 
         /// <summary><c>BPE::merge_word</c>: one symbol per character (or byte-fallback / unk symbols), then <c>merge_all</c>.</summary>
-        private int[] MergeWord(string w)
+        private int[] MergeWord(string w, float? dropout = null)
         {
             var symbols = new List<int>(w.Length);
             int? unk = null;
@@ -189,11 +202,17 @@ internal static class HfModels
                 }
             }
             if (unk is int last) symbols.Add(last);
-            return MergeAll(symbols);
+            return MergeAll(symbols, dropout);
         }
 
-        /// <summary><c>Word::merge_all</c>: always the lowest-ranked available merge, leftmost first.</summary>
-        private int[] MergeAll(List<int> chars)
+        /// <summary>
+        /// <c>Word::merge_all</c>: always the lowest-ranked available merge, leftmost first. With dropout, each merge
+        /// popped is skipped with probability <paramref name="dropout"/> (skipped merges go back on the queue once one
+        /// is applied).
+        /// </summary>
+        /// <remarks>Port note: the random numbers come from <see cref="Random.Shared"/>, not Rust's <c>thread_rng</c>,
+        /// so a dropout tokenization matches the crate's distribution but not its exact draws.</remarks>
+        private int[] MergeAll(List<int> chars, float? dropout = null)
         {
             int n = chars.Count;
             var c = chars.ToArray();
@@ -209,8 +228,17 @@ internal static class HfModels
             var queue = new PriorityQueue<(int Pos, int NewId), (int Rank, int Pos)>();
             for (int i = 0; i + 1 < n; i++)
                 if (_merges.TryGetValue((c[i], c[i + 1]), out var m)) queue.Enqueue((i, m.NewId), (m.Rank, i));
-            while (queue.TryDequeue(out var top, out _))
+            var skip = new List<((int Pos, int NewId) Merge, (int Rank, int Pos) Priority)>();
+            while (queue.TryDequeue(out var top, out var topPriority))
             {
+                if (dropout is float d && Random.Shared.NextSingle() < d)
+                {
+                    skip.Add((top, topPriority));
+                    continue;
+                }
+                // Re-insert the skipped elements.
+                foreach (var (m0, p0) in skip) queue.Enqueue(m0, p0);
+                skip.Clear();
                 int pos = top.Pos;
                 if (!alive[pos] || next[pos] == -1) continue;
                 int right = next[pos];

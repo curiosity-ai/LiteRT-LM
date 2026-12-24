@@ -1,9 +1,12 @@
 // Normalizers of the HuggingFace tokenizers crate 0.21.0 (src/normalizers: unicode.rs, strip.rs, replace.rs, prepend.rs,
-// bert.rs, byte_level.rs, mod.rs) and the NormalizedString operations they use (tokenizer/normalizer.rs).
+// bert.rs, byte_level.rs, precompiled.rs, mod.rs), the NormalizedString operations they use (tokenizer/normalizer.rs)
+// and spm_precompiled 0.1.4 (src/lib.rs: Precompiled, DoubleArray) for the Precompiled normalizer.
 // Port note: alignments between original and normalized text are not tracked (the port returns ids, not offsets).
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Unicode;
 
 namespace LiteRT.LM.Tokenizer.HuggingFace;
 
@@ -32,6 +35,7 @@ internal static class HfNormalizers
             "Replace" => new Replace(HfJson.Pattern(e.GetProperty("pattern")), e.GetProperty("content").GetString()!),
             "Prepend" => new Prepend(e.GetProperty("prepend").GetString()!),
             "ByteLevel" => new ByteLevel(),
+            "Precompiled" => Precompiled.Parse(e),
             "BertNormalizer" => new Bert(HfJson.Bool(e, "clean_text", true), HfJson.Bool(e, "handle_chinese_chars", true),
                 e.TryGetProperty("strip_accents", out var sa) && sa.ValueKind != JsonValueKind.Null ? sa.GetBoolean() : null,
                 HfJson.Bool(e, "lowercase", true)),
@@ -177,6 +181,126 @@ internal static class HfNormalizers
         private static bool IsChineseChar(int c) => c is (>= 0x4E00 and <= 0x9FFF) or (>= 0x3400 and <= 0x4DBF) or (>= 0x20000 and <= 0x2A6DF)
             or (>= 0x2A700 and <= 0x2B73F) or (>= 0x2B740 and <= 0x2B81F) or (>= 0x2B920 and <= 0x2CEAF) or (>= 0xF900 and <= 0xFAFF)
             or (>= 0x2F800 and <= 0x2FA1F);
+    }
+
+    /// <summary>
+    /// <c>Precompiled</c>: SentencePiece's normalization rules compiled into a <c>precompiled_charsmap</c> (a
+    /// Darts double-array trie over UTF-8 and the replacement strings), applied per grapheme cluster as the crate does:
+    /// a whole grapheme shorter than 6 UTF-8 bytes when the trie has it, else each of its characters.
+    /// </summary>
+    /// <remarks>Port note: grapheme clusters come from .NET's <see cref="StringInfo"/> (UAX #29 extended clusters),
+    /// not the unicode-segmentation crate; their Unicode versions may differ. Where the crate would panic on a corrupt
+    /// trie (an index out of range) the port treats the key as unmatched.</remarks>
+    internal sealed class Precompiled : IHfNormalizer
+    {
+        private readonly uint[] _trie;
+        private readonly byte[] _normalized;
+
+        private Precompiled(uint[] trie, byte[] normalized)
+        {
+            _trie = trie;
+            _normalized = normalized;
+        }
+
+        public static Precompiled Parse(JsonElement e)
+        {
+            byte[] charsmap;
+            try
+            {
+                charsmap = Convert.FromBase64String(e.GetProperty("precompiled_charsmap").GetString()!);
+            }
+            catch (FormatException ex)
+            {
+                throw LiteRtLmException.InvalidArgument($"Invalid precompiled_charsmap: {ex.Message}");
+            }
+            return From(charsmap);
+        }
+
+        /// <summary><c>Precompiled::from</c>: [u32 trie size in bytes][trie: u32 units][normalized strings, '\0'-ended].</summary>
+        public static Precompiled From(ReadOnlySpan<byte> charsmap)
+        {
+            if (charsmap.Length < 4) throw LiteRtLmException.InvalidArgument("Cannot parse precompiled_charsmap");
+            uint trieSize = BinaryPrimitives.ReadUInt32LittleEndian(charsmap);
+            long units = trieSize / 4;
+            if (4 + units * 4 > charsmap.Length) throw LiteRtLmException.InvalidArgument("Cannot parse precompiled_charsmap");
+            var trie = new uint[units];
+            for (int i = 0; i < units; i++) trie[i] = BinaryPrimitives.ReadUInt32LittleEndian(charsmap[(4 + 4 * i)..]);
+            var normalized = charsmap[(int)(4 + units * 4)..].ToArray();
+            if (!Utf8.IsValid(normalized)) throw LiteRtLmException.InvalidArgument("Cannot parse precompiled_charsmap");
+            return new Precompiled(trie, normalized);
+        }
+
+        private static bool HasLeaf(uint unit) => ((unit >> 8) & 1) == 1;
+
+        private static int Value(uint unit) => (int)(unit & ((1u << 31) - 1));
+
+        private static uint Label(uint unit) => unit & ((1u << 31) | 0xFF);
+
+        private static uint Offset(uint unit) => (unit >> 10) << (int)((unit & (1u << 9)) >> 6);
+
+        /// <summary><c>DoubleArray::common_prefix_search</c>: the first (shortest) matching prefix's value, or -1.</summary>
+        private int FirstPrefixValue(ReadOnlySpan<byte> key)
+        {
+            if (_trie.Length == 0) return -1;
+            uint nodePos = 0;
+            uint unit = _trie[nodePos];
+            nodePos ^= Offset(unit);
+            foreach (byte c in key)
+            {
+                if (c == 0) break;
+                nodePos ^= c;
+                if (nodePos >= _trie.Length) return -1;
+                unit = _trie[nodePos];
+                if (Label(unit) != c) return -1;
+                nodePos ^= Offset(unit);
+                if (nodePos >= _trie.Length) return -1;
+                if (HasLeaf(unit)) return Value(_trie[nodePos]);
+            }
+            return -1;
+        }
+
+        /// <summary><c>Precompiled::transform</c>: the replacement of <paramref name="chunk"/>, or null.</summary>
+        internal string? Transform(ReadOnlySpan<byte> chunk)
+        {
+            int index = FirstPrefixValue(chunk);
+            if (index < 0 || index > _normalized.Length) return null;
+            int end = index;
+            while (end < _normalized.Length && _normalized[end] != 0) end++;
+            return Encoding.UTF8.GetString(_normalized, index, end - index);
+        }
+
+        public string Normalize(string s)
+        {
+            var sb = new StringBuilder(s.Length);
+            Span<byte> buffer = stackalloc byte[64];
+            int i = 0;
+            while (i < s.Length)
+            {
+                int len = StringInfo.GetNextTextElementLength(s.AsSpan(i));
+                var grapheme = s.AsSpan(i, len);
+                i += len;
+                int byteCount = Encoding.UTF8.GetByteCount(grapheme);
+                if (byteCount < 6)
+                {
+                    Encoding.UTF8.GetBytes(grapheme, buffer);
+                    if (Transform(buffer[..byteCount]) is string norm)
+                    {
+                        sb.Append(norm);
+                        continue;
+                    }
+                }
+                for (int j = 0; j < grapheme.Length;)
+                {
+                    int cl = char.IsHighSurrogate(grapheme[j]) && j + 1 < grapheme.Length && char.IsLowSurrogate(grapheme[j + 1]) ? 2 : 1;
+                    var part = grapheme.Slice(j, cl);
+                    j += cl;
+                    int n = Encoding.UTF8.GetBytes(part, buffer);
+                    if (Transform(buffer[..n]) is string norm) sb.Append(norm);
+                    else sb.Append(part);
+                }
+            }
+            return sb.ToString();
+        }
     }
 
     internal static string Filter(string s, Func<Rune, bool> keep)
