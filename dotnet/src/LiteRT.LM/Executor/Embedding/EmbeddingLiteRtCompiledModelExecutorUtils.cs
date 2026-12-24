@@ -1,7 +1,5 @@
 // Port of runtime/executor/embedding_litert_compiled_model_executor_utils.{h,cc} (the text encoder signature maps,
-// encoder input indices, batched signature validation and grouping) and the text encoder parts of
-// runtime/executor/model_signature_utils.{h,cc} (GetTextEncoderSignatures, GetAvailableSignatures,
-// SelectTextEncoderSignatures).
+// encoder input indices, batched signature validation and grouping).
 // Port note: absl::btree_map<int, size_t> becomes a SortedList<int, int> (lower_bound is a binary search on its keys).
 using LiteRT;
 using LiteRT.LM.Components;
@@ -32,9 +30,6 @@ public sealed record BatchedTextEncoderGroup(int SignatureIndex, int PaddedSeque
 
     public override int GetHashCode() => HashCode.Combine(SignatureIndex, PaddedSequenceLength, Inputs.Count);
 }
-
-/// <summary>Port of <c>SignatureInfo</c> (model_signature_utils.h) for text encoders.</summary>
-public sealed record TextEncoderSignatureInfo(string SignatureName, int Length, int BatchSize, int[] InputShape, int[] OutputShape);
 
 public static class EmbeddingExecutorUtils
 {
@@ -261,72 +256,4 @@ public static class EmbeddingExecutorUtils
         }
         return groups;
     }
-
-    // ---------------------------------------------------------------- model_signature_utils.cc (text encoders)
-
-    /// <summary>Port of <c>GetTextEncoderSignatures</c>: every signature with inputs, its length and batch size from the
-    /// embeddings input.</summary>
-    public static List<TextEncoderSignatureInfo> GetTextEncoderSignatures(Model model)
-    {
-        var infos = new List<TextEncoderSignatureInfo>();
-        for (int i = 0; i < model.NumSignatures; i++)
-        {
-            var signature = model.GetSignature(i);
-            if (signature.InputNames.Count == 0) continue;
-            int[] input = EmbeddingsDims(model, i, null);
-            int batchSize = 1, length = 0;
-            if (input.Length == 3)
-            {
-                batchSize = input[0];
-                length = input[1];
-            }
-            else if (input.Length is 2 or 1)
-            {
-                length = input[0];
-            }
-            int[] output = signature.OutputNames.Count > 0 ? [.. model.GetOutputTensorType(i, 0).Layout.Dimensions] : [];
-            infos.Add(new TextEncoderSignatureInfo(signature.Key, length, batchSize, input, output));
-        }
-        if (infos.Count == 0) throw LiteRtLmException.NotFound("No text encoder signatures found in model.");
-        return infos;
-    }
-
-    /// <summary>Port of <c>GetAvailableSignatures(resources, TF_LITE_TEXT_ENCODER)</c>.</summary>
-    public static List<TextEncoderSignatureInfo> GetAvailableTextEncoderSignatures(ModelResources resources) =>
-        GetTextEncoderSignatures(resources.GetTFLiteModel(EmbeddingModelType.TfLiteTextEncoder));
-
-    /// <summary>Port of <c>SelectTextEncoderSignatures</c>: the batch size 1 signatures selected by capacity, then the
-    /// batched signatures in the same length range.</summary>
-    public static SelectedSignaturesInfo SelectTextEncoderSignatures(IReadOnlyList<TextEncoderSignatureInfo> signatures, int? maxInputLength = null,
-        int? minInputLength = null)
-    {
-        if (maxInputLength is int max && max <= 0) throw LiteRtLmException.InvalidArgument($"max_input_length must be positive, got: {max}");
-        if (minInputLength is int min && min < 0) throw LiteRtLmException.InvalidArgument($"min_input_length must be non-negative, got: {min}");
-        if (signatures.Count == 0) throw LiteRtLmException.NotFound("No text encoder signatures found in model.");
-        var single = signatures.Where(s => s.BatchSize <= 1).ToList();
-        var batched = signatures.Where(s => s.BatchSize > 1).ToList();
-        if (single.Count == 0) throw LiteRtLmException.FailedPrecondition("No text encoder signature with batch size 1 found in model.");
-        var result = EngineVisionUtils.SelectSignaturesByCapacity(
-            [.. single.Select(s => new VisionSignatureInfo(s.SignatureName, s.Length, s.InputShape, s.OutputShape))], maxInputLength, minInputLength);
-        var names = result.SignatureNames.ToList();
-        var lengths = result.SignatureLengths.ToList();
-        int minLength = lengths.Min();
-        foreach (var sig in batched.OrderBy(s => s.Length))
-        {
-            if (sig.Length >= minLength && sig.Length <= result.MaxSignatureLength)
-            {
-                names.Add(sig.SignatureName);
-                lengths.Add(sig.Length);
-            }
-        }
-        return new SelectedSignaturesInfo(names, lengths, result.MaxSignatureLength);
-    }
-
-    /// <summary>Port of <c>SelectTextEncoderSignatures(resources, ...)</c>.</summary>
-    public static SelectedSignaturesInfo SelectTextEncoderSignatures(ModelResources resources, int? maxInputLength = null, int? minInputLength = null) =>
-        SelectTextEncoderSignatures(GetAvailableTextEncoderSignatures(resources), maxInputLength, minInputLength);
-
-    /// <summary>Port of <c>GetSignatureInputLength</c>.</summary>
-    public static int GetSignatureInputLength(int[] inputShape) =>
-        inputShape.Length == 0 ? 0 : inputShape.Length >= 2 ? inputShape[1] : inputShape[0];
 }

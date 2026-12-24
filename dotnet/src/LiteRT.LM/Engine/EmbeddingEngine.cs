@@ -90,7 +90,7 @@ public abstract class EmbeddingEngine : IDisposable
     public abstract EmbeddingMetadata? GetEmbeddingMetadata();
 
     /// <summary>The text encoder signatures selected at creation, or null.</summary>
-    public abstract SelectedSignaturesInfo? GetSelectedTextSignaturesInfo();
+    public abstract SelectedTextSignaturesInfo? GetSelectedTextSignaturesInfo();
 
     /// <summary>The vision signatures selected (at creation or first image), or null.</summary>
     public abstract SelectedVisionSignatureInfo? GetSelectedVisionSignatureInfo();
@@ -143,7 +143,7 @@ public sealed class EmbeddingEngineImpl : EmbeddingEngine
     private readonly ImagePreprocessParameter? _imagePreprocessParameter;
     private readonly AudioPreprocessor? _audioPreprocessor;
     private readonly EmbeddingMetadata? _metadata;
-    private readonly SelectedSignaturesInfo? _selectedTextSignaturesInfo;
+    private readonly SelectedTextSignaturesInfo? _selectedTextSignaturesInfo;
     private SelectedVisionSignatureInfo? _selectedVisionSignatureInfo;
     private readonly LazyMultimodalLoadingConfig? _lazyMultimodalLoadingConfig;
     // The resources and environment the engine owns (all the models of the executors).
@@ -155,14 +155,14 @@ public sealed class EmbeddingEngineImpl : EmbeddingEngine
         VisionExecutorBase? visionExecutor = null, AudioExecutorBase? audioExecutor = null,
         BenchmarkInfo? benchmarkInfo = null, SpecialTokens? specialTokens = null, ImagePreprocessor? imagePreprocessor = null,
         ImagePreprocessParameter? imagePreprocessParameter = null, AudioPreprocessor? audioPreprocessor = null, EmbeddingMetadata? metadata = null,
-        SelectedSignaturesInfo? selectedTextSignaturesInfo = null, SelectedVisionSignatureInfo? selectedVisionSignatureInfo = null)
+        SelectedTextSignaturesInfo? selectedTextSignaturesInfo = null, SelectedVisionSignatureInfo? selectedVisionSignatureInfo = null)
         : this(env, tokenizer, embeddingExecutor, visionExecutor, audioExecutor, benchmarkInfo, specialTokens, imagePreprocessor,
             imagePreprocessParameter, audioPreprocessor, metadata, selectedTextSignaturesInfo, selectedVisionSignatureInfo, null) { }
 
     private EmbeddingEngineImpl(LiteRT.Environment env, Tokenizer.Tokenizer? tokenizer, EmbeddingExecutorBase embeddingExecutor,
         VisionExecutorBase? visionExecutor, AudioExecutorBase? audioExecutor, BenchmarkInfo? benchmarkInfo,
         SpecialTokens? specialTokens, ImagePreprocessor? imagePreprocessor, ImagePreprocessParameter? imagePreprocessParameter,
-        AudioPreprocessor? audioPreprocessor, EmbeddingMetadata? metadata, SelectedSignaturesInfo? selectedTextSignaturesInfo,
+        AudioPreprocessor? audioPreprocessor, EmbeddingMetadata? metadata, SelectedTextSignaturesInfo? selectedTextSignaturesInfo,
         SelectedVisionSignatureInfo? selectedVisionSignatureInfo, LazyMultimodalLoadingConfig? lazyMultimodalLoadingConfig)
     {
         _env = env;
@@ -266,22 +266,9 @@ public sealed class EmbeddingEngineImpl : EmbeddingEngine
     private static SelectedVisionSignatureInfo SelectAndApplyVisionSignatures(ModelResources resources, int visionTokensPerImage,
         int? minVisionTokensPerImage, int maxNumPatches, VisionExecutorSettings visionExecutorSettings)
     {
-        var encoder = EngineVisionUtils.SelectVisionEncoderSignatures(
-            EngineVisionUtils.GetVisionModelSignatures(resources.GetTFLiteModel(EmbeddingModelType.TfLiteVisionEncoder)), visionTokensPerImage,
-            minVisionTokensPerImage);
+        var encoder = ModelSignatureUtils.SelectVisionEncoderSignatures(resources, visionTokensPerImage, minVisionTokensPerImage);
         visionExecutorSettings.EncoderSelectedSignatures = encoder.SignatureNames;
-        SelectedSignaturesInfo? adapter = null;
-        // SelectVisionAdapterSignatures(resources, ...): no adapter when its signatures cannot be read.
-        List<VisionSignatureInfo>? adapterSignatures = null;
-        try
-        {
-            adapterSignatures = EngineVisionUtils.GetVisionModelSignatures(resources.GetTFLiteModel(EmbeddingModelType.TfLiteVisionAdapter));
-        }
-        catch (LiteRtLmException)
-        {
-        }
-        if (adapterSignatures is { Count: > 0 })
-            adapter = EngineVisionUtils.SelectVisionAdapterSignatures(adapterSignatures, visionTokensPerImage, minVisionTokensPerImage);
+        var adapter = ModelSignatureUtils.SelectVisionAdapterSignatures(resources, visionTokensPerImage, minVisionTokensPerImage);
         if (adapter is not null) visionExecutorSettings.AdapterSelectedSignatures = adapter.SignatureNames;
         return new SelectedVisionSignatureInfo(encoder.SignatureNames, encoder.SignatureLengths, encoder.MaxSignatureLength,
             adapter?.SignatureNames ?? [], adapter?.SignatureLengths ?? [], maxNumPatches);
@@ -312,10 +299,10 @@ public sealed class EmbeddingEngineImpl : EmbeddingEngine
 
     /// <summary>Port of <c>SetTextEncoderSignaturesFromSettings</c>: the text encoder signatures selected by the input
     /// length bounds (null when neither is set, which loads every signature).</summary>
-    private static SelectedSignaturesInfo? SetTextEncoderSignaturesFromSettings(ModelResources resources, EmbeddingEngineSettings settings)
+    private static SelectedTextSignaturesInfo? SetTextEncoderSignaturesFromSettings(ModelResources resources, EmbeddingEngineSettings settings)
     {
         if (!settings.MaxInputLength.HasValue && !settings.MinInputLength.HasValue) return null;
-        var info = EmbeddingExecutorUtils.SelectTextEncoderSignatures(resources, settings.MaxInputLength, settings.MinInputLength);
+        var info = ModelSignatureUtils.SelectTextEncoderSignatures(resources, settings.MaxInputLength, settings.MinInputLength);
         settings.MainExecutorSettings.SelectedSignatures = info.SignatureNames;
         return info;
     }
@@ -522,7 +509,7 @@ public sealed class EmbeddingEngineImpl : EmbeddingEngine
         LiteRT.Environment? env = null;
         EmbeddingLookupManager? embeddingLookup = null, perLayerEmbeddingLookup = null;
         CompiledTextEncoderInfo? compiledTextEncoderInfo = null;
-        SelectedSignaturesInfo? selectedTextSignaturesInfo = null;
+        SelectedTextSignaturesInfo? selectedTextSignaturesInfo = null;
         BenchmarkInfo? benchmarkInfo = null;
         if (settings.IsBenchmarkEnabled)
         {
@@ -1141,7 +1128,7 @@ public sealed class EmbeddingEngineImpl : EmbeddingEngine
 
     public override EmbeddingMetadata? GetEmbeddingMetadata() => _metadata;
 
-    public override SelectedSignaturesInfo? GetSelectedTextSignaturesInfo() => _selectedTextSignaturesInfo;
+    public override SelectedTextSignaturesInfo? GetSelectedTextSignaturesInfo() => _selectedTextSignaturesInfo;
 
     public override SelectedVisionSignatureInfo? GetSelectedVisionSignatureInfo() => _selectedVisionSignatureInfo;
 

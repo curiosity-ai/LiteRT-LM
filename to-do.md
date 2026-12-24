@@ -290,7 +290,16 @@ add discovered work. See `CLAUDE.md` for conventions.
       testdata .litertlm models all decode one head, and litert-lm-api has no num_output_candidates
 - [x] `CompiledModel.Run(name map)` allocated per call (LINQ): fixed in LiteRT (positional and name-keyed Run are
       allocation-free once warm, `CompiledModelTests.WarmRunDoesNotAllocate`); packages repacked 2026-12-23
-- [ ] Magic-number configs helper, model signature utils
+- [x] Model signature utils (`Executor/ModelSignatureUtils.cs`: `SignatureInfo`, `GetAvailableSignatures`,
+      `SelectSignaturesByCapacity`, `SelectText/VisionEncoder/VisionAdapterSignatures`, `GetSignatureInputLength`;
+      the duplicates in `EngineVisionUtils` / `EmbeddingExecutorUtils` now use it) + ported
+      `model_signature_utils_test.cc` (19 cases)
+- [x] Magic-number configs helper (`Executor/MagicNumberConfigsHelper.cs`, with the `AdvancedSettings` fields it reads:
+      prefill batch sizes, output candidates, context length expansion, verification) + ported
+      `magic_number_configs_helper_test.cc` (all 31 cases, on runtime/testdata/magic_test_*.tflite and the in-code
+      idx_block models)
+- [ ] Apply the magic-number configs / verifications: the LiteRT port has no environment options for them, so
+      `GetLiteRtEnvOptions`' results are computed but not passed on (models with magic numbers keep their shapes)
 - [x] `FakeLlmExecutor` / `DiffusionLlmFakeLlmExecutor` (`tests/LiteRT.LM.Tests/FakeLlmExecutor.cs`; upstream's target is
       testonly) with fake_llm_executor_test.cc ported (`FakeLlmExecutorTests`). For it, the executor interface
       `LlmExecutor` (llm_executor_base.h: `Executor/LlmExecutor.cs`, with `ExecutorDecodeParams` / `ExecutorPrefillParams`

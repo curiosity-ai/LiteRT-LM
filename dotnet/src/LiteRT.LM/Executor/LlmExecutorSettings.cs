@@ -14,6 +14,16 @@ public sealed class AdvancedSettings
     public bool ErrorOnInvalidSampledTokenId { get; set; }
     /// <summary>Diagnostic override of the adaptive speculative decoding policy configuration (null: the defaults).</summary>
     public MtpGatingConfig? MtpGatingConfig { get; set; }
+    /// <summary>The prefill lengths the magic numbers of the prefill signatures are matched with
+    /// (MagicNumberConfigsHelper), in ascending order.</summary>
+    public SortedSet<int> PrefillBatchSizes { get; set; } = [];
+    /// <summary>The target number of the decode batch size magic number.</summary>
+    public int NumOutputCandidates { get; set; } = 1;
+    /// <summary>Whether a max_num_tokens above the exported context magic number expands the context (the caller
+    /// validates the model's position support).</summary>
+    public bool AllowContextLengthExpansion { get; set; }
+    /// <summary>Whether the magic number configs are verified against the model's test_* signatures.</summary>
+    public bool VerifyMagicNumbers { get; set; }
 }
 
 /// <summary>Port of <c>LlmExecutorSettings</c>.</summary>

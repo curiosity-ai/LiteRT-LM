@@ -1159,7 +1159,7 @@ public class EmbeddingEngineTests
 
     // ---------------------------------------------------------------- signature selection
 
-    private static SelectedSignaturesInfo? CreateAndGetTextSignatures(EmbeddingEngineSettings settings, EmbeddingMetadata? resourceMetadata = null)
+    private static SelectedTextSignaturesInfo? CreateAndGetTextSignatures(EmbeddingEngineSettings settings, EmbeddingMetadata? resourceMetadata = null)
     {
         ModelResources resources = CreateTestModelResources(ModelPath);
         if (resourceMetadata is not null) resources = new FakeEmbeddingEngineResources(resources, overrideMetadata: true, metadata: resourceMetadata);
@@ -1213,7 +1213,7 @@ public class EmbeddingEngineTests
     public void CreateWithMetadataMinInputLengthAutoSelectsSignatures(bool fromResources)
     {
         var settings = Settings();
-        SelectedSignaturesInfo info;
+        SelectedTextSignaturesInfo info;
         if (fromResources)
         {
             info = CreateAndGetTextSignatures(settings, new EmbeddingMetadata { MinInputLength = 128 })!;
