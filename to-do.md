@@ -244,6 +244,12 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [ ] `LlmExecutorSettings`, io types, `ExecutorStats`: `ExecutorStats` (with the executor's `GetExecutorStats` /
       `ResetExecutorStats`) and `BenchmarkInfo` / `BenchmarkTurnData` (`Engine/BenchmarkInfo.cs`, io_types_test.cc's
       BenchmarkInfo tests ported) are done; still open: the rest of `LlmExecutorSettings` and the other io types
+- [x] `CreateCompilationOptions` registers LiteRT's gated delta net custom ops (`gated_delta_update`, `gdn_tril_inv`;
+      `GatedDeltaNetCustomOps.RegisterGatedDeltaNetCustomOps` in the LiteRT port, checked there against upstream's
+      kernels) on the LLM executor's (and MTP drafter's) CPU options (`CompilationOptionsTests`, 2026-12-24)
+- [ ] With the LiteRT port now lowering `odml.rms_norm` / `odml.swiglu` composites like XNNPACK (default mode), check
+      whether the conversation goldens' 2e-2 near-tie allowance for the test_lm models (see "Default mode on test_lm")
+      can be tightened against upstream's engine
 - [x] `LlmLiteRtCompiledModelExecutor` (static, CPU, token inputs) on the C# `CompiledModel`: signature
       detection, prefill work groups, pending-token flow, causal masks, kInplace / kPingPong `LitertState`,
       greedy and sampled decode, `DecodeLogits`, `SetCurrentStep`, `Reset`; runs `fake_gemma4.litertlm`

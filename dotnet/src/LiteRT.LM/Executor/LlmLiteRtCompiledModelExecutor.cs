@@ -204,10 +204,11 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     private static CompiledModel Compile(LiteRT.Environment env, Model model, Options options, ModelResources? resources) =>
         ExecutorUtils.CompileWithExternalWeights(env, model, options, resources, "tf_lite_prefill_decode");
 
-    /// <summary>Port of <c>CreateCompilationOptions</c> for the CPU.</summary>
-    private static Options CreateCpuOptions(LlmExecutorSettings settings)
+    /// <summary>Port of <c>CreateCompilationOptions</c> for the CPU (with the gated delta net custom ops registered).</summary>
+    internal static Options CreateCpuOptions(LlmExecutorSettings settings)
     {
         var options = new Options { HardwareAccelerators = HardwareAccelerator.Cpu };
+        LiteRT.Experimental.GatedDeltaNet.GatedDeltaNetCustomOps.RegisterGatedDeltaNetCustomOps(options);
         options.Cpu.NumThreads = settings.NumThreads;
         if (settings.ExactRequantization is bool exact) options.Cpu.ExactRequantization = exact;
         return options;
