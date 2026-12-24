@@ -1,7 +1,6 @@
 // Ports of python/litert_lm_builder/litertlm_peek_test.py, litertlm_core_test.py and litertlm_builder_cli_test.py.
 // Port notes: the CLI runs in process (LitertlmBuilderCli.Run) instead of as a subprocess; the peek cases that mock
-// get_model_type / the section objects build small files instead; the CLI cases that externalize weights expect the
-// port's NotSupportedException (non-zero exit).
+// get_model_type / the section objects build small files instead.
 using System.Text;
 using Google.Protobuf;
 using Litert.Lm.Proto;
@@ -125,7 +124,9 @@ public sealed class LitertlmPeekTests : IDisposable
         builder.AddTfLiteWeights(File_("weights.bin", weights), "prefill_decode");
         builder.AddGenericBinaryData(File_("extra.bin", binary));
         string path = Path.Combine(_tempDir, "multi_chunk.litertlm");
-        using (var f = new FileStream(path, FileMode.Create, FileAccess.ReadWrite)) builder.Build(f);
+        // Port note: upstream's test runs with google3's DEFAULT_WEIGHTS_IN_MODEL_GRAPH (true); with the OSS default the
+        // weights section, which has no model, would be dropped.
+        using (var f = new FileStream(path, FileMode.Create, FileAccess.ReadWrite)) builder.Build(f, new BuildOptions { WeightsInModelGraph = true });
         string dump = Path.Combine(_tempDir, "dump");
         LitertlmPeek.PeekLitertlmFile(path, dump, TextWriter.Null);
         Assert.Equal(weights, File.ReadAllBytes(Path.Combine(dump, "Section0_TFLiteWeights_tf_lite_prefill_decode.weight")));
@@ -485,12 +486,13 @@ public sealed class LitertlmBuilderCliTests : IDisposable
     }
 
     [Fact]
-    public void NoWeightsInModelGraphIsNotSupported()
+    public void NoWeightsInModelGraphAppendsWeightSections()
     {
-        // Port note: upstream appends TFLiteWeights sections; weight externalization is not ported.
-        var (code, _, stderr) = PackToml(UnpackTestModel(), "--weights-in-model-graph=false");
-        Assert.NotEqual(0, code);
-        Assert.Contains("NotSupportedException", stderr);
+        var (code, output, stderr) = PackToml(UnpackTestModel(), "--weights-in-model-graph=false");
+        Assert.True(code == 0, stderr);
+        string ss = PeekFile(output);
+        Assert.Contains("Data Type:    TFLiteModel", ss);
+        Assert.Contains("Data Type:    TFLiteWeights", ss);
     }
 
     [Fact]

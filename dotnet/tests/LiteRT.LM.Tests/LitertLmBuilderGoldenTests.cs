@@ -118,6 +118,7 @@ public sealed class LitertLmBuilderGoldenTests : IDisposable
             builder.Build(f, new BuildOptions
             {
                 SourceDateEpoch = SourceDateEpoch,
+                WeightsInModelGraph = true,
                 ValidateMetadata = recipe.TryGetProperty("validate_metadata", out var v) && v.GetBoolean(),
             });
 
@@ -134,7 +135,7 @@ public sealed class LitertLmBuilderGoldenTests : IDisposable
         // The unpacked model.toml packs the same sections again.
         var rebuilt = LitertLmFileBuilder.FromTomlFile(Path.Combine(dump, "model.toml"));
         using var ms = new MemoryStream();
-        rebuilt.Build(ms, new BuildOptions { SourceDateEpoch = SourceDateEpoch });
+        rebuilt.Build(ms, new BuildOptions { SourceDateEpoch = SourceDateEpoch, WeightsInModelGraph = true });
         Assert.Equal(builder.Sections.Select(s => s.DataType), rebuilt.Sections.Select(s => s.DataType));
     }
 

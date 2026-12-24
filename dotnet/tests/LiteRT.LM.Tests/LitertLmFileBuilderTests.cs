@@ -1,8 +1,8 @@
 // Port of python/litert_lm_builder/litertlm_builder_test.py (LitertlmBuilderTest, ResolveWeightExternalizationTest).
 // Port notes: Python's ValueError / AssertionError / KeyError / FileNotFoundError are ArgumentException /
 // InvalidOperationException / KeyNotFoundException / FileNotFoundException; mock.patch.dict of SOURCE_DATE_EPOCH is
-// BuildOptions.SourceDateEpoch. Weight externalization is not ported: the cases that mock _externalize_sections
-// check that building with weights outside the model graph is rejected instead.
+// BuildOptions.SourceDateEpoch; mock.patch of DEFAULT_WEIGHTS_IN_MODEL_GRAPH sets DefaultWeightsInModelGraphOverride. The
+// cases that mock _externalize_sections or the externalizer run the real one (see the comments on each).
 using System.Security.Cryptography;
 using System.Text;
 using Google.Protobuf;
@@ -64,6 +64,9 @@ public sealed class LitertLmFileBuilderTests : IDisposable
         """;
 
     private readonly string _tempDir = Directory.CreateTempSubdirectory("litertlm_builder_test").FullName;
+
+    // setUp: most tests use placeholder TFLite files that cannot be parsed for weight externalization.
+    public LitertLmFileBuilderTests() => LitertLmFileBuilder.DefaultWeightsInModelGraphOverride.Value = true;
 
     public void Dispose() => Directory.Delete(_tempDir, recursive: true);
 
@@ -1820,25 +1823,73 @@ public sealed class LitertLmFileBuilderTests : IDisposable
         Assert.Contains("weights_in_model_graph=False", Assert.Throws<ArgumentException>(() => LitertLmFileBuilder.ResolveWeightExternalization(true, true)).Message);
     }
 
-    // test_build_externalizes_weights / test_build_forwards_moe_weights_in_model_graph_to_externalizer /
-    // test_pack_dedupe_implies_weights_outside_model_graph mock the externalizer, which is not ported: building with
-    // weights outside the model graph is rejected.
+    // test_build_externalizes_weights: Python mocks _externalize_sections and checks the dedupe flag it gets; the port
+    // runs the externalizer on an empty builder and checks that a summary comes back.
     [Theory]
-    [InlineData(false, null)]
-    [InlineData(null, true)]
-    public void BuildExternalizesWeightsIsNotSupported(bool? weightsInModelGraph, bool? dedupe)
+    [InlineData(false, null, null)]
+    [InlineData(true, false, null)]
+    [InlineData(true, null, true)]
+    public void BuildExternalizesWeights(bool defaultInGraph, bool? weightsInModelGraph, bool? dedupe)
     {
+        LitertLmFileBuilder.DefaultWeightsInModelGraphOverride.Value = defaultInGraph;
         var builder = new LitertLmFileBuilder();
-        Assert.Throws<NotSupportedException>(() => builder.Build(new MemoryStream(), new BuildOptions { WeightsInModelGraph = weightsInModelGraph, DedupeSharedWeights = dedupe }));
+        Assert.Equal(new ExternalizationSummary(0, 0, 0),
+            builder.Build(new MemoryStream(), new BuildOptions { WeightsInModelGraph = weightsInModelGraph, DedupeSharedWeights = dedupe }));
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData(true)]
-    public void BuildKeepsWeightsInModelGraph(bool? weightsInModelGraph)
+    [InlineData(true, null)]
+    [InlineData(false, true)]
+    public void BuildKeepsWeightsInModelGraph(bool defaultInGraph, bool? weightsInModelGraph)
     {
+        LitertLmFileBuilder.DefaultWeightsInModelGraphOverride.Value = defaultInGraph;
         var builder = new LitertLmFileBuilder();
         Assert.Null(builder.Build(new MemoryStream(), new BuildOptions { WeightsInModelGraph = weightsInModelGraph }));
+    }
+
+    // test_build_forwards_moe_weights_in_model_graph_to_externalizer: Python fakes the externalizer; the port builds a
+    // model whose 10-input CUSTOM "moe" op has large constant weights and checks where they end up.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BuildForwardsMoeWeightsInModelGraphToExternalizer(bool moeWeightsInModelGraph)
+    {
+        var builder = new LitertLmFileBuilder();
+        string tflitePath = CreateDummyFile("model.tflite", ExternalizeTfliteFlatbufferTests.MoeModelBytes(10));
+        builder.AddTfLiteModel(tflitePath, "prefill_decode");
+        var summary = builder.Build(new MemoryStream(), new BuildOptions
+        {
+            WeightsInModelGraph = false, DedupeSharedWeights = false, MoeWeightsInModelGraph = moeWeightsInModelGraph, NumElementsThreshold = 8,
+        });
+        Assert.NotNull(summary);
+        Assert.Equal(1, summary.ModelsInspected);
+        // Inputs 3..8: six 16-element float32 constants.
+        Assert.Equal(moeWeightsInModelGraph ? 0 : 6 * 64, summary.NewlyExternalizedBytes);
+        Assert.Equal(moeWeightsInModelGraph ? 0 : 1, summary.ModelsWithExternalWeights);
+    }
+
+    private string EmptyToml()
+    {
+        string tomlPath = Path.Combine(_tempDir, "model.toml");
+        File.WriteAllText(tomlPath, "");
+        return tomlPath;
+    }
+
+    // test_pack_forwards_moe_weights_in_model_graph: an empty TOML packs with the externalizer (no models to inspect).
+    [Fact]
+    public void PackForwardsMoeWeightsInModelGraph()
+    {
+        var (_, summary) = LitertLmFileBuilder.PackWithSummary(EmptyToml(), Path.Combine(_tempDir, "out.litertlm"),
+            options: new BuildOptions { WeightsInModelGraph = false, MoeWeightsInModelGraph = false });
+        Assert.Equal(new ExternalizationSummary(0, 0, 0), summary);
+    }
+
+    [Fact]
+    public void PackDedupeImpliesWeightsOutsideModelGraph()
+    {
+        var (_, summary) = LitertLmFileBuilder.PackWithSummary(EmptyToml(), Path.Combine(_tempDir, "out.litertlm"),
+            options: new BuildOptions { DedupeSharedWeights = true });
+        Assert.Equal(new ExternalizationSummary(0, 0, 0), summary);
     }
 
     [Fact]

@@ -335,7 +335,7 @@ public sealed class LitertlmReadVerifiedHeaderTests : IDisposable
         builder.AddGenericBinaryData(TestData.Schema("data.bin"));
         builder.AddHfTokenizer(TestData.Schema("tokenizer.json"), "embedder");
         string path = Path.Combine(_dir, "builder.litertlm");
-        using (var f = new FileStream(path, FileMode.Create, FileAccess.ReadWrite)) builder.Build(f);
+        using (var f = new FileStream(path, FileMode.Create, FileAccess.ReadWrite)) builder.Build(f, new BuildOptions { WeightsInModelGraph = true });
 
         using (var header = LitertlmHeader.Read(path, new ReadHeaderOptions { Verify = true })) Assert.Equal(5, header.Sections.Count);
         Assert.Equal(File.ReadAllBytes(TestData.Schema("gemma3_tokenizer.spiece")), LitertlmReader.ReadSPTokenizer(path, 0));

@@ -5,10 +5,9 @@
 //  - Python's exceptions map to .NET ones: ValueError -> ArgumentException (TomlDecodeException and
 //    TextFormatParseException are FormatExceptions), AssertionError -> InvalidOperationException, KeyError ->
 //    KeyNotFoundException, FileNotFoundError -> FileNotFoundException.
-//  - Moving TFLite weights out of the model graphs (externalize_tflite_flatbuffer.py, which rewrites each TFLite
-//    FlatBuffer through the Python object API) is not ported: Build fails with NotSupportedException when weights
-//    are to be externalized, and DefaultWeightsInModelGraph is true (upstream's OSS default is false; its comment
-//    notes google3 keeps true).
+//  - Moving TFLite weights out of the model graphs uses ExternalizeTfliteFlatbuffer (externalize_tflite_flatbuffer.py),
+//    which rewrites each TFLite FlatBuffer through the FlatBuffers C# object API instead of the Python one: the
+//    rewritten models hold the same model as upstream's, not the same bytes (the TFLiteWeights sections are the same).
 //  - The HF tokenizer JSON is compressed with .NET's zlib (zlib-ng), whose deflate output differs from CPython's
 //    zlib at the same level: the section decompresses to the same JSON, but its bytes can differ from upstream's.
 //    Every other byte of the file matches upstream's builder for the same inputs, SOURCE_DATE_EPOCH and uuid.
@@ -141,9 +140,12 @@ public sealed record BuildOptions
 /// <summary>Port of <c>LitertLmFileBuilder</c>: the primary entry point for building a LiteRT-LM file.</summary>
 public sealed class LitertLmFileBuilder
 {
-    /// <summary>Port of <c>DEFAULT_WEIGHTS_IN_MODEL_GRAPH</c>. Port note: true, as weight externalization is not
-    /// ported.</summary>
-    public const bool DefaultWeightsInModelGraph = true;
+    /// <summary>Port of <c>DEFAULT_WEIGHTS_IN_MODEL_GRAPH</c> (OSS default: false, weights are externalized).</summary>
+    public static bool DefaultWeightsInModelGraph => DefaultWeightsInModelGraphOverride.Value ?? false;
+
+    /// <summary>Stands for upstream tests' <c>mock.patch.object(litertlm_builder, "DEFAULT_WEIGHTS_IN_MODEL_GRAPH", ...)</c>
+    /// on the current async flow.</summary>
+    internal static readonly AsyncLocal<bool?> DefaultWeightsInModelGraphOverride = new();
 
     /// <summary>Port of <c>DEFAULT_DEDUPE_SHARED_WEIGHTS</c>.</summary>
     public const bool DefaultDedupeSharedWeights = true;
@@ -976,14 +978,174 @@ public sealed class LitertLmFileBuilder
     public ExternalizationSummary? Build(Stream stream, BuildOptions? options = null)
     {
         options ??= new BuildOptions();
-        var (externalize, _) = ResolveWeightExternalization(options.WeightsInModelGraph, options.DedupeSharedWeights);
+        var (externalize, dedupe) = ResolveWeightExternalization(options.WeightsInModelGraph, options.DedupeSharedWeights);
         ResolvePendingModelTypes();
         if (options.ValidateMetadata) ValidateMetadata();
         if (externalize)
-            throw new NotSupportedException("Moving TFLite weights out of the model graph (weights_in_model_graph=False) is not supported by " +
-                "the .NET port; build with WeightsInModelGraph = true.");
+        {
+            string workDir = options.ExternalizationWorkDir ?? Directory.CreateTempSubdirectory("litertlm_externalize_").FullName;
+            try
+            {
+                var (sections, summary) = ExternalizeSections(workDir, options.NumElementsThreshold, options.WeightGroupName,
+                    dedupe, options.MoeWeightsInModelGraph);
+                BuildSections(stream, sections, options.SourceDateEpoch);
+                return summary;
+            }
+            finally
+            {
+                if (options.ExternalizationWorkDir is null) Directory.Delete(workDir, recursive: true);
+            }
+        }
         BuildSections(stream, _sections, options.SourceDateEpoch);
         return null;
+    }
+
+    private const string WeightGroupModelTypeSeparator = ":";
+
+    // _SHARED_WEIGHT_OWNER_MODEL_TYPES: models that own payloads shared across models when deduplicating external
+    // weights (every runtime keeps their weights in host memory).
+    private static readonly HashSet<string> SharedWeightOwnerModelTypes = ["tf_lite_embedder", "tf_lite_per_layer_embedder"];
+
+    private static SectionObject WithSource(SectionObject section, string path) =>
+        new(section.Metadata, section.DataType, FileDataWriter(path), path);
+
+    /// <summary>Port of <c>_externalize_sections</c>: externalizes the TFLite sections and returns the sections in file
+    /// order (models first, then the per-model weights) and a summary of the pass.</summary>
+    internal (List<SectionObject> Sections, ExternalizationSummary Summary) ExternalizeSections(string workDir, int numElementsThreshold,
+        string weightGroupName, bool dedupeSharedWeights = false, bool moeWeightsInModelGraph = true)
+    {
+        if (numElementsThreshold < 0) throw new ArgumentException("num_elements_threshold must be non-negative");
+        if (string.IsNullOrEmpty(weightGroupName) || weightGroupName is "." or ".." || System.IO.Path.GetFileName(weightGroupName) != weightGroupName
+            || weightGroupName.Contains('/'))
+            throw new ArgumentException("weight_group_name must be a non-empty file name, not a path");
+
+        Directory.CreateDirectory(workDir);
+        string externalizedDir = System.IO.Path.Combine(workDir, "externalized");
+        var weightsByModel = new Dictionary<string, SectionObject>();
+        foreach (var section in _sections)
+        {
+            if (section.DataType != AnySectionDataType.TFLiteWeights) continue;
+            string modelType = GetModelType(section) ?? throw new ArgumentException("TFLiteWeights section has no model_type");
+            weightsByModel[modelType] = section;
+        }
+
+        var modelSections = new List<SectionObject>();
+        var modelOrder = new List<string>();
+        var seenModelTypes = new HashSet<string>();
+        long newlyExternalizedBytes = 0;
+        for (int sectionIndex = 0; sectionIndex < _sections.Count; sectionIndex++)
+        {
+            var section = _sections[sectionIndex];
+            if (section.DataType == AnySectionDataType.TFLiteWeights) continue;
+            string? modelType = GetModelType(section);
+            if (section.DataType == AnySectionDataType.TFLiteModel)
+            {
+                if (modelType is null) throw new ArgumentException("TFLiteModel section has no model_type");
+                if (!seenModelTypes.Add(modelType)) throw new ArgumentException($"Duplicate TFLiteModel model_type: {modelType}");
+                if (section.SourcePath is null) throw new ArgumentException($"TFLiteModel {modelType} has no externalizable source path");
+                modelOrder.Add(modelType);
+
+                string inputModel = section.SourcePath;
+                if (!File.Exists(inputModel)) throw new FileNotFoundException($"TFLiteModel data path does not exist: {inputModel}");
+                weightsByModel.TryGetValue(modelType, out var existingWeightsSection);
+                string? existingWeights = null;
+                if (existingWeightsSection is not null)
+                {
+                    existingWeights = existingWeightsSection.SourcePath ?? throw new ArgumentException($"TFLiteWeights {modelType} has no source path");
+                    if (!File.Exists(existingWeights)) throw new FileNotFoundException($"TFLiteWeights data path does not exist: {existingWeights}");
+                }
+
+                string outputDir = System.IO.Path.Combine(externalizedDir, $"section_{sectionIndex}_{modelType}");
+                ExternalizeTfliteFlatbuffer.Externalize(inputModel, outputDir, weightGroupName, numElementsThreshold, existingWeights,
+                    externalizeMoeWeights: !moeWeightsInModelGraph);
+                string processedModel = System.IO.Path.Combine(outputDir, "model.tflite");
+                string processedWeights = System.IO.Path.Combine(outputDir, weightGroupName);
+                if (!File.Exists(processedModel) || !File.Exists(processedWeights))
+                    throw new ArgumentException($"Externalizer output is incomplete for {modelType}");
+
+                long existingSize = existingWeights is null ? 0 : new FileInfo(existingWeights).Length;
+                long processedSize = new FileInfo(processedWeights).Length;
+                if (processedSize < existingSize) throw new ArgumentException($"Externalizer dropped existing weights for {modelType}");
+                newlyExternalizedBytes += processedSize - existingSize;
+
+                if (processedSize != 0)
+                {
+                    section = WithSource(section, processedModel);
+                    weightsByModel[modelType] = existingWeightsSection is not null
+                        ? WithSource(existingWeightsSection, processedWeights)
+                        : new SectionObject([new Metadata("model_type", modelType, DType.String)], AnySectionDataType.TFLiteWeights,
+                            FileDataWriter(processedWeights), processedWeights);
+                }
+            }
+            modelSections.Add(section);
+        }
+
+        int redirectedBuffers = 0;
+        long deduplicatedBytes = 0;
+        if (dedupeSharedWeights)
+            (redirectedBuffers, deduplicatedBytes) = DedupeExternalWeights(modelSections, weightsByModel, modelOrder,
+                System.IO.Path.Combine(workDir, "deduped"), weightGroupName);
+
+        var orderedWeights = modelOrder.Where(weightsByModel.ContainsKey).Select(mt => weightsByModel[mt]).ToList();
+        // Write the owners' sections first so that a streaming loader has the shared payloads in memory before it loads
+        // the models referencing them (Python's list.sort is stable, as is OrderBy).
+        if (dedupeSharedWeights) orderedWeights = [.. orderedWeights.OrderBy(s => !SharedWeightOwnerModelTypes.Contains(GetModelType(s)!))];
+        return ([.. modelSections, .. orderedWeights],
+            new ExternalizationSummary(modelOrder.Count, orderedWeights.Count, newlyExternalizedBytes, redirectedBuffers, deduplicatedBytes));
+    }
+
+    /// <summary>Port of <c>_dedupe_external_weights</c>: keeps each byte-identical external payload in one TFLiteWeights
+    /// section (the embedders first, then by decreasing weights size); later models reference the owner's copy
+    /// through the group <c>&lt;weight_group_name&gt;:&lt;owner model_type&gt;</c>.</summary>
+    private static (int RedirectedBuffers, long DeduplicatedBytes) DedupeExternalWeights(List<SectionObject> modelSections,
+        Dictionary<string, SectionObject> weightsByModel, List<string> modelOrder, string workDir, string weightGroupName)
+    {
+        static string SourcePath(SectionObject section) =>
+            section.SourcePath ?? throw new ArgumentException($"Section {GetModelType(section)} has no source path");
+
+        var sectionIndexByModel = new Dictionary<string, int>();
+        for (int i = 0; i < modelSections.Count; i++)
+            if (modelSections[i].DataType == AnySectionDataType.TFLiteModel) sectionIndexByModel[GetModelType(modelSections[i])!] = i;
+
+        var candidates = modelOrder.Where(weightsByModel.ContainsKey)
+            .OrderBy(mt => !SharedWeightOwnerModelTypes.Contains(mt))
+            .ThenBy(mt => -new FileInfo(SourcePath(weightsByModel[mt])).Length)
+            .ThenBy(mt => modelOrder.IndexOf(mt)).ToList();
+
+        var owners = new Dictionary<ExternalizeTfliteFlatbuffer.WeightDigest, (string Group, long Offset, long Length)>();
+        int redirectedBuffers = 0;
+        long deduplicatedBytes = 0;
+        foreach (string modelType in candidates)
+        {
+            int modelIndex = sectionIndexByModel[modelType];
+            string modelPath = SourcePath(modelSections[modelIndex]);
+            string weightsPath = SourcePath(weightsByModel[modelType]);
+            var placements = ExternalizeTfliteFlatbuffer.CollectExternalWeightDigests(modelPath, weightsPath, weightGroupName);
+            var redirects = placements.Keys.Where(owners.ContainsKey).ToDictionary(d => d, d => owners[d]);
+            if (redirects.Count != 0)
+            {
+                string outputDir = System.IO.Path.Combine(workDir, modelType);
+                var result = ExternalizeTfliteFlatbuffer.RedirectExternalWeights(modelPath, weightsPath, outputDir, weightGroupName, redirects);
+                redirectedBuffers += result.RedirectedBuffers;
+                deduplicatedBytes += result.RemovedBytes;
+                modelPath = System.IO.Path.Combine(outputDir, "model.tflite");
+                weightsPath = System.IO.Path.Combine(outputDir, weightGroupName);
+                modelSections[modelIndex] = WithSource(modelSections[modelIndex], modelPath);
+                if (new FileInfo(weightsPath).Length != 0)
+                {
+                    weightsByModel[modelType] = WithSource(weightsByModel[modelType], weightsPath);
+                    placements = ExternalizeTfliteFlatbuffer.CollectExternalWeightDigests(modelPath, weightsPath, weightGroupName);
+                }
+                else
+                {
+                    weightsByModel.Remove(modelType);
+                    placements = [];
+                }
+            }
+            string ownerGroup = $"{weightGroupName}{WeightGroupModelTypeSeparator}{modelType}";
+            foreach (var (digest, (offset, length)) in placements) owners.TryAdd(digest, (ownerGroup, offset, length));
+        }
+        return (redirectedBuffers, deduplicatedBytes);
     }
 
     // _with_external_weights_min_runtime_version.

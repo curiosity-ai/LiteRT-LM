@@ -39,9 +39,18 @@ add discovered work. See `CLAUDE.md` for conventions.
       builder (`tools/golden/make_litertlm_builder_golden.py`, recipes in `tests/golden/litertlm_builder/cases.json`):
       the port writes the same bytes on 8 recipes (SOURCE_DATE_EPOCH and a uuid fixed), prints the same peek output and
       unpacks the same files on them and on 4 repository .litertlm files, and its text format prints / parses 6 text
-      protos like Python protobuf. Not ported: weight externalization (externalize_tflite_flatbuffer.py rewrites TFLite
-      FlatBuffers through the Python object API; building with weights outside the model graph throws
-      NotSupportedException, so `DefaultWeightsInModelGraph` is true). Deviation: tokenizer.json is compressed with
+      protos like Python protobuf. Weight externalization (2026-12-24): `ExternalizeTfliteFlatbuffer`
+      (externalize_tflite_flatbuffer.py: externalize, collect_external_weight_digests, redirect_external_weights) on
+      the FlatBuffers C# object API of LiteRT's schema.fbs (`Generated/TfliteSchema.g.cs`, `tools/gen_tflite_schema.sh`
+      with flatc 25.2.10; absent vectors unpack to null like Python's None), `_externalize_sections` /
+      `_dedupe_external_weights` in `Build`, `DefaultWeightsInModelGraph` false as in OSS upstream;
+      externalize_tflite_flatbuffer_test.py ported (23 of 25 tests, 29 cases; the 2 others test Python's numpy
+      paths) and the builder / CLI cases that mocked the externalizer run it. Validated against upstream's Python externalizer on the repository's 56 .tflite files (threshold 256, and
+      16 with MoE weights) and a 0.6B LLM: same weight blobs byte for byte, same models after a Python object-API
+      repack (the C# object API lays out the FlatBuffer in another order, so model bytes differ); unpack + `pack` of 6
+      .litertlm files, and a TOML whose embedder and decoder share payloads (deduplicated), give the same sections,
+      summaries and dumped files as upstream's builder, and upstream's runtime (litert-lm-api 0.21.0) generates the same text from the
+      port's externalized LLM file as from the original. Deviation: tokenizer.json is compressed with
       .NET's zlib (zlib-ng), whose deflate bytes differ from CPython's zlib (the section decompresses to the same JSON)
 - [x] `TFLiteWeights` sections (external weights for a TFLite section): `ExecutorUtils.GetExternalWeightResources` /
       `SetExternalWeightOptions` / `GetExternalBufferGroupNames` (group `tflite_weights` = the model's own section,
