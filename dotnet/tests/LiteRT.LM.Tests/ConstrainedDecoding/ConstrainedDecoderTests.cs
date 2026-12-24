@@ -1,8 +1,6 @@
 // Port of runtime/components/constrained_decoding/constrained_decoder_test.cc.
 //
-// Port note: only the host path of LiteRtLogitMaskRunner is ported, so the tests that pass force_graph_on_host (the
-// masking graphs) run on the host path; masked-out logits are -inf there, which satisfies upstream's
-// "< kDisallowedLogitThreshold" checks.
+// The tests that pass force_graph_on_host run LiteRtLogitMaskRunner's mask graphs on LiteRT's CPU, like upstream.
 using LiteRT;
 using LiteRT.LM.Components.ConstrainedDecoding;
 using Xunit;
@@ -67,6 +65,13 @@ public sealed class ConstrainedDecoderTests
         return buffer;
     }
 
+    private static readonly LiteRT.Environment Env = LiteRT.Environment.Create();
+
+    /// <summary>ConstrainedDecoder::Create(..., HwAccelerators::kCpu, force_graph_on_host=true): the mask graphs on the
+    /// CPU.</summary>
+    private static ConstrainedDecoder GraphDecoder(IConstraint constraint, int batchSize) =>
+        ConstrainedDecoder.Create(constraint, batchSize, Env, HardwareAccelerator.Cpu, forceGraphOnHost: true);
+
     /// <summary>A constraint that only accepts the token sequence "a", "b", &lt;eos&gt;.</summary>
     private static IConstraint CreateAbConstraint() => new FakeConstraint([TokenA, TokenB, EosId], VocabSize);
 
@@ -81,7 +86,7 @@ public sealed class ConstrainedDecoderTests
     public void UpdateStateAndProcessLogitsBatchSize1()
     {
         var constraint = CreateAbConstraint();
-        var decoder = new ConstrainedDecoder(constraint, 1);
+        using var decoder = GraphDecoder(constraint, 1);
 
         using var tokenIds = CreateTensorBuffer([TokenA], [1, 1]);
         decoder.UpdateState(tokenIds);
@@ -112,7 +117,7 @@ public sealed class ConstrainedDecoderTests
     [Fact]
     public void UpdateStateAndProcessLogitsBatchSize2()
     {
-        var decoder = new ConstrainedDecoder(new BranchingConstraint(VocabSize), 2);
+        using var decoder = GraphDecoder(new BranchingConstraint(VocabSize), 2);
         // Feed different tokens ("a" and "c") to batch rows 0 and 1.
         using var tokenIds = CreateTensorBuffer([TokenA, TokenC], [2, 1]);
         decoder.UpdateState(tokenIds);
@@ -135,7 +140,7 @@ public sealed class ConstrainedDecoderTests
     [Fact]
     public void UpdateStateFailsWithWrongBatchSize()
     {
-        var decoder = new ConstrainedDecoder(CreateAbConstraint(), 2);
+        using var decoder = GraphDecoder(CreateAbConstraint(), 2);
         using var tokenIds = CreateTensorBuffer([TokenA], [1, 1]);
         Assert.Equal(StatusCode.Internal, Assert.Throws<LiteRtLmException>(() => decoder.UpdateState(tokenIds)).Code);
     }
@@ -143,7 +148,7 @@ public sealed class ConstrainedDecoderTests
     [Fact]
     public void ProcessLogitsFailsWithWrongBatchSize()
     {
-        var decoder = new ConstrainedDecoder(CreateAbConstraint(), 1);
+        using var decoder = GraphDecoder(CreateAbConstraint(), 1);
         using var tokenIds = CreateTensorBuffer([TokenA], [1, 1]);
         decoder.UpdateState(tokenIds);
         using var logits = CreateTensorBuffer(Filled(VocabSize * 2, 1.0f), [2, 1, VocabSize]);
@@ -153,7 +158,7 @@ public sealed class ConstrainedDecoderTests
     [Fact]
     public void ProcessLogitsWithPaddedVocabSize()
     {
-        var decoder = new ConstrainedDecoder(CreateAbConstraint(), 1);
+        using var decoder = GraphDecoder(CreateAbConstraint(), 1);
         using var tokenIds = CreateTensorBuffer([TokenA], [1, 1]);
         decoder.UpdateState(tokenIds);
         // Padded model vocabulary dimension (larger than the constraint's vocabulary size).

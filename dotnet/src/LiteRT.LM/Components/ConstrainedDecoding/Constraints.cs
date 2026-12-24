@@ -1,10 +1,7 @@
 // Port of runtime/components/constrained_decoding/: logit_mask.{h,cc}, constraint.h, composite_constraint.{h,cc},
-// constrained_decoder.{h,cc} (the host path of LiteRtLogitMaskRunner), repetition_penalty_{config.h,constraint.{h,cc}},
-// no_repeat_ngram_{config.h,constraint.{h,cc}} and suppress_tokens_{config.h,constraint.{h,cc}}.
-//
-// Port note: the accelerator graphs of LiteRtLogitMaskRunner are not ported. On the CPU with host-memory logits upstream
-// applies the masks on the host, as here. The LLGuidance constraints are in LlgConstraint.cs, the thinking budget
-// constraint in ThinkingBudgetConstraint.cs.
+// constrained_decoder.{h,cc}, repetition_penalty_{config.h,constraint.{h,cc}}, no_repeat_ngram_{config.h,constraint.{h,cc}}
+// and suppress_tokens_{config.h,constraint.{h,cc}}. LiteRtLogitMaskRunner is in LiteRtLogitMaskRunner.cs, the
+// LLGuidance constraints in LlgConstraint.cs, the thinking budget constraint in ThinkingBudgetConstraint.cs.
 
 using LiteRT;
 
@@ -227,6 +224,27 @@ public class SparseLogitMask(IReadOnlyList<SparseLogitMask.Entry> entries) : Log
     }
 }
 
+/// <summary>RepetitionPenaltyMask (repetition_penalty_constraint.h): repetition penalties as their sign-dependent sparse
+/// entries (positive logits divided by the penalty, negative ones multiplied) plus an additive bias.</summary>
+public sealed class RepetitionPenaltyMask(IReadOnlyList<RepetitionPenaltyMask.Entry> entries) : SparseLogitMask(ToSparseEntries(entries))
+{
+    /// <summary>A multiplicative penalty (>= 1) and an additive bias for one token.</summary>
+    public new readonly record struct Entry(int TokenId, float RepetitionPenalty = 1.0f, float Bias = 0.0f);
+
+    /// <summary>ToSparseEntries: only a penalty strictly greater than 1 rescales the logit; 1.0 or below contributes
+    /// nothing but its bias.</summary>
+    private static List<SparseLogitMask.Entry> ToSparseEntries(IReadOnlyList<Entry> entries)
+    {
+        var sparse = new List<SparseLogitMask.Entry>(entries.Count);
+        foreach (var e in entries)
+        {
+            bool penalize = e.RepetitionPenalty > 1.0f;
+            sparse.Add(new SparseLogitMask.Entry(e.TokenId, penalize ? 1.0f / e.RepetitionPenalty : 1.0f, e.Bias, penalize));
+        }
+        return sparse;
+    }
+}
+
 /// <summary>CompositeLogitMask: fuses the bitmaps, then applies the other masks and the sparse masks.</summary>
 public sealed class CompositeLogitMask : LogitMask
 {
@@ -412,18 +430,16 @@ public sealed class RepetitionPenaltyConstraint(int vocabSize, RepetitionPenalty
     public LogitMask? ComputeMask(object state)
     {
         var s = (State)state;
-        if (!config.Enabled || s.TokenCounts.Count == 0) return new SparseLogitMask([]);
-        var entries = new List<SparseLogitMask.Entry>(s.TokenCounts.Count);
+        if (!config.Enabled || s.TokenCounts.Count == 0) return new RepetitionPenaltyMask([]);
+        var entries = new List<RepetitionPenaltyMask.Entry>(s.TokenCounts.Count);
         float penalty = config.RepetitionPenalty;
         foreach (var (tokenId, count) in s.TokenCounts.OrderBy(kv => kv.Key))
         {
             if (count <= 0 || tokenId < 0 || tokenId >= vocabSize) continue;
             float bias = -(config.PresencePenalty + count * config.FrequencyPenalty);
-            // RepetitionPenaltyMask::ToSparseEntries.
-            bool penalize = penalty > 1.0f;
-            entries.Add(new SparseLogitMask.Entry(tokenId, penalize ? 1.0f / penalty : 1.0f, bias, penalize));
+            entries.Add(new RepetitionPenaltyMask.Entry(tokenId, penalty, bias));
         }
-        return new SparseLogitMask(entries);
+        return new RepetitionPenaltyMask(entries);
     }
 }
 
@@ -730,40 +746,56 @@ public sealed class CompositeConstraint : IConstraint
     }
 }
 
-/// <summary>ConstrainedDecoder: one constraint state per output candidate, applied to [batch, 1, vocab] logits.</summary>
-/// <remarks>Port note: only the host path of LiteRtLogitMaskRunner is ported, so the constructor (and
-/// <see cref="CreateForHost"/>) stands for both Create and CreateForHost.</remarks>
-public sealed class ConstrainedDecoder
+/// <summary>ConstrainedDecoder: one constraint state per output candidate, applied to [batch, 1, vocab] logits by a
+/// <see cref="LiteRtLogitMaskRunner"/> (on the host, or through its mask graphs on an accelerator).</summary>
+/// <remarks>Port note: the constructor stands for CreateForHost; the span overloads of ProcessLogits apply the masks on
+/// the host directly (ApplyMasksToSpan).</remarks>
+public sealed class ConstrainedDecoder : IDisposable
 {
     private readonly IConstraint _constraint;
     private readonly object[] _states;
+    private readonly LiteRtLogitMaskRunner _runner;
 
-    public ConstrainedDecoder(IConstraint constraint, int batchSize)
+    public ConstrainedDecoder(IConstraint constraint, int batchSize) : this(constraint, batchSize, LiteRtLogitMaskRunner.CreateForHost())
+    {
+    }
+
+    private ConstrainedDecoder(IConstraint constraint, int batchSize, LiteRtLogitMaskRunner runner)
     {
         if (constraint is null) throw LiteRtLmException.Internal("Constraint must not be null.");
         if (batchSize <= 0) throw LiteRtLmException.Internal("Batch size must be positive.");
         _constraint = constraint;
         _states = [.. Enumerable.Range(0, batchSize).Select(_ => constraint.Start())];
+        _runner = runner;
+    }
+
+    /// <summary>Create: a decoder whose masks <see cref="LiteRtLogitMaskRunner"/> applies for
+    /// <paramref name="accelerator"/> (None: on the host); <paramref name="forceGraphOnHost"/> is the runner's test-only
+    /// switch that sends host-memory logits through the mask graphs.</summary>
+    public static ConstrainedDecoder Create(IConstraint constraint, int batchSize, LiteRT.Environment env,
+        HardwareAccelerator accelerator = HardwareAccelerator.None, bool forceGraphOnHost = false)
+    {
+        if (constraint is null) throw LiteRtLmException.Internal("Constraint must not be null.");
+        if (batchSize <= 0) throw LiteRtLmException.Internal("Batch size must be positive.");
+        return new ConstrainedDecoder(constraint, batchSize, LiteRtLogitMaskRunner.Create(env, accelerator, forceGraphOnHost));
     }
 
     /// <summary>CreateForHost: a decoder that masks logits on the host.</summary>
     public static ConstrainedDecoder CreateForHost(IConstraint constraint, int batchSize = 1) => new(constraint, batchSize);
 
-    /// <summary>ProcessLogits(TensorBuffer): masks [batch_size, 1, vocab_size] float32 or float16 logits in place
-    /// (LiteRtLogitMaskRunner::ApplySlices' host-memory path).</summary>
+    public void Dispose() => _runner.Dispose();
+
+    /// <summary>ProcessLogits(TensorBuffer): masks [batch_size, 1, vocab_size] float32 or float16 logits in place with one
+    /// mask per sequence (LiteRtLogitMaskRunner::ApplyBatch).</summary>
     public void ProcessLogits(TensorBuffer logits)
     {
-        var type = logits.TensorType;
-        var dims = type.Layout.Dimensions;
+        var dims = logits.TensorType.Layout.Dimensions;
         if (dims.Length != 3) throw LiteRtLmException.Internal("Only support logits with dimensions [batch_size, 1, vocab_size].");
         if (dims[1] != 1) throw LiteRtLmException.Internal("Only support sequence length 1.");
         CheckBatchSize(dims[0]);
-        switch (type.ElementType)
-        {
-            case ElementType.Float32: ProcessLogits(logits.AsSpan<float>(), dims[0], dims[2]); break;
-            case ElementType.Float16: ProcessLogits(logits.AsSpan<Half>(), dims[0], dims[2]); break;
-            default: throw LiteRtLmException.Internal("Unsupported logits element type.");
-        }
+        var masks = new LogitMask?[_states.Length];
+        for (int b = 0; b < masks.Length; b++) masks[b] = _constraint.ComputeMask(_states[b]);
+        _runner.ApplyBatch(logits, masks);
     }
 
     /// <summary>ProcessLogits (ApplyMasksToSpan on host memory).</summary>

@@ -164,7 +164,7 @@ public sealed class RepetitionPenaltyConstraintTests
         var constraint = new RepetitionPenaltyConstraint(vocabSize, config);
         var state = constraint.Start();
         foreach (int t in tokens) state = constraint.ComputeNext(state, t);
-        var mask = Assert.IsType<SparseLogitMask>(constraint.ComputeMask(state));
+        var mask = Assert.IsType<RepetitionPenaltyMask>(constraint.ComputeMask(state));
         Assert.Equal(MaskType.Sparse, mask.Type);
         return LogitsVariant.Apply(mask, logits, half);
     }
@@ -180,7 +180,7 @@ public sealed class RepetitionPenaltyConstraintTests
         var state = constraint.Start();
         Assert.False(constraint.IsEnded(state));
         // Before seeing any tokens, the mask is a no-op.
-        Assert.Empty(Assert.IsType<SparseLogitMask>(constraint.ComputeMask(state)).Entries);
+        Assert.Empty(Assert.IsType<RepetitionPenaltyMask>(constraint.ComputeMask(state)).Entries);
         var logits = Apply(new RepetitionPenaltyConfig(1.2f, 0.0f, 0.0f, 0), 3, [1], [2.0f, 1.2f, 3.0f], half);
         Eq(2.0f, logits[0]);
         Eq(3.0f, logits[2]);

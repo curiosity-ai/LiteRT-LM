@@ -10,6 +10,7 @@
     <ProjectReference Include="../LiteRT.LM.LLGuidance/LiteRT.LM.LLGuidance.csproj" />
     <PackageReference Include="LiteRT" Version="$(LiteRTVersion)" />
     <PackageReference Include="Google.Protobuf" Version="3.31.1" />
+    <PackageReference Include="Google.FlatBuffers" Version="25.2.10" />
     <PackageReference Include="Grpc.Tools" Version="2.72.0" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>

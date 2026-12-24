@@ -67,7 +67,8 @@ add discovered work. See `CLAUDE.md` for conventions.
 ## Phase 2 — tokenizers (runtime/components/tokenizer, support/tokenizer)
 
 - [x] `Tokenizer` interface (`TextToTokenIds`, `TokenIdsToText`, `TokenToId`, `MergeTokenIds`, `TokenIdsToTexts`)
-- [ ] `Tokenizer.TokenIdsToTensorBuffer` / `TensorBufferToTokenIds` (with the executor)
+- [x] `Tokenizer.TokenIdsToTensorBuffer` / `TensorBufferToTokenIds` (in `Tokenizer.cs`, with tokenizer_test.cc's
+      TextToTensorBuffer / TensorBufferToTokenIds cases in `TokenizerTests`; checked off 2026-12-24)
 - [x] SentencePiece port (`Tokenizer/SentencePiece/`, from SentencePiece 0.2.3 + LiteRT-LM's `sentencepiece.patch`):
       unigram (Viterbi `EncodeOptimized`), BPE (libstdc++ heap order for ties), char, word; normalizer with the
       precompiled Darts charsmap; byte fallback; decoder. Token-for-token equal to the sentencepiece wheel and the
@@ -379,7 +380,8 @@ add discovered work. See `CLAUDE.md` for conventions.
       embedding lookup tests are ported and pass (the windowed cast embedders are rebuilt by
       `tools/golden/make_windowed_cast_embedder_models.py`); the 3 external weight cases too (see TFLiteWeights
       sections, Phase 1): all 110 pass
-- [ ] `input_embeddings` prefill in the LLM executor
+- [x] `input_embeddings` prefill in the LLM executor (done with the embedding lookups above: prefill and decode fill
+      `input_embeddings` from the text embedder; checked off 2026-12-24)
 - [x] LoRA loading (`LoraManager`): see "Executor: LoRA"
 - [x] External weight scoped files and in-memory weight maps in the LiteRT Options (LiteRT `Options.SetExternalWeightScopedFile`,
       `SetWeightInMemoryMap`; packages repacked 2026-12-24)
@@ -846,9 +848,22 @@ Stage 3 — integration (done):
   `LlgConstraintProvider.EmulateWithoutByteLevelBpe` hook and port tests check the fixed behavior; vocabularies with
   invalid UTF-8 pieces come through `ITokenBytesVocabulary` (the port's `GetTokens` returns .NET strings); tool
   descriptions are System.Text.Json nodes (nlohmann's `contains` / auto-vivification emulated)
-- [ ] Not ported: litert_logit_mask_runner (accelerator graphs; the host path applies masks like upstream on CPU),
-      constraint_provider_factory_noop_test / llg_constraint_provider_noop (builds without llguidance). (The constraint
-      cases of conversation_test.cc are now ported in `ConversationTests`.)
+- [x] litert_logit_mask_runner (2026-12-24, `Components/ConstrainedDecoding/LiteRtLogitMaskRunner.cs`): the host fast
+      path, the staging buffers (incremental dirty-token resets, disallowed stamps, FP16 bans with weight 0 and -65504),
+      the seven mask graph variants (bias / weight / sign-dependent, reciprocal or explicit weight_neg) written as TFLite
+      flatbuffers (`MaskGraphWriter`, standing for LiteRT's tensor graph builder) and compiled lazily with LiteRT's
+      CompiledModel, in place on the caller's buffer, the copy-back graph for GPU accelerators, and the host fallback for
+      masks the graphs cannot express. `ConstrainedDecoder.Create(constraint, batch, env, accelerator, forceGraphOnHost)`
+      and `ProcessLogits(TensorBuffer)` through the runner; `RepetitionPenaltyMask` (repetition_penalty_constraint.h),
+      which the repetition penalty constraint now returns. Tests: all 37 cases of litert_logit_mask_runner_test.cc
+      (`LiteRtLogitMaskRunnerTests`, graphs on LiteRT's CPU like upstream), and constrained_decoder_test's
+      force_graph_on_host cases now run the graphs. FP16 graphs needed FLOAT16 SUB / DIV / RELU in the LiteRT port
+      (XNNPACK's f16 path; LiteRT commit 50f0ec4). Port notes: upstream's GPU options for the mask graphs (external tensor
+      patterns) have no LiteRT-port counterpart, and the GPU path is unvalidated (no GPU); `Tasks` still creates the
+      decoder for the host (the C# executor exposes no environment), which on the CPU is the path upstream's kCpu runner
+      takes for host-memory logits.
+- [ ] Not ported: constraint_provider_factory_noop_test / llg_constraint_provider_noop (builds without llguidance). (The
+      constraint cases of conversation_test.cc are now ported in `ConversationTests`.)
 - [x] Also ported (`DecodingConstraintUnitTests.cs`): suppress_tokens_{config,constraint}_test,
       no_repeat_ngram_{config,constraint}_test (without the hash-collision cases: the port keys prefixes by their
       tokens), repetition_penalty_{config,constraint}_test (float logits; the masks have no tflite::half path); a
@@ -862,8 +877,8 @@ Stage 3 — integration (done):
       `CompositeState`, `AddUnownedConstraint`, `ComputeBitmap` (with the Unimplemented-to-mask fallback),
       `ConstrainedDecoder.CreateForHost` and the TensorBuffer `ProcessLogits` / `UpdateState` (float32 and float16
       logits; the executor now masks float16 logits instead of failing). Port bug fixed: a negative vocabulary size made
-      BitmapLogitMask.Apply throw (upstream disallows every logit). The masking graphs (force_graph_on_host) are not
-      ported, so those cases run on the host path
+      BitmapLogitMask.Apply throw (upstream disallows every logit). (The masking graphs are now ported: see
+      litert_logit_mask_runner below.)
 - [ ] Perf: avoid the per-token llg clone (a state pool or in-place commit when the old state is dropped). Measured
       (PerTokenOverhead128kVocabulary, 128000-token JSON walk): the clone is ~6 us and 36 KB of ~117 us and 148 KB per
       token, so it would need an API change (consuming ComputeNext) for ~5%; the rest of the allocation is the per-state
