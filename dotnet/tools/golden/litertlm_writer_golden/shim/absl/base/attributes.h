@@ -1,0 +1,2 @@
+#pragma once
+#define ABSL_ATTRIBUTE_LIFETIME_BOUND

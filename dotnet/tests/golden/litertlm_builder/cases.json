@@ -1,0 +1,90 @@
+{
+ "_comment": "Recipes run by upstream's builder (tools/golden/make_litertlm_builder_golden.py) and by the port (LitertLmFileBuilderGoldenTests). Paths are relative to the repository root. Every case is built with SOURCE_DATE_EPOCH=1700000000 and a fixed uuid.",
+ "cases": {
+  "llm_textproto": {
+   "ops": [
+    {"op": "system", "key": "Authors", "value": "The ODML Authors", "dtype": "string"},
+    {"op": "system", "key": "uuid", "value": "0e7d4a7c-6c6a-4d2b-9a43-1d7f0c5c9b21", "dtype": "string"},
+    {"op": "system", "key": "i8", "value": -5, "dtype": "int8"},
+    {"op": "system", "key": "u8", "value": 200, "dtype": "uint8"},
+    {"op": "system", "key": "i16", "value": -300, "dtype": "int16"},
+    {"op": "system", "key": "u16", "value": 60000, "dtype": "uint16"},
+    {"op": "system", "key": "i32", "value": -70000, "dtype": "int32"},
+    {"op": "system", "key": "u32", "value": 4000000000, "dtype": "uint32"},
+    {"op": "system", "key": "i64", "value": -9000000000, "dtype": "int64"},
+    {"op": "system", "key": "u64", "value": 18000000000000000000, "dtype": "uint64"},
+    {"op": "system", "key": "f32", "value": 0.1, "dtype": "float32"},
+    {"op": "system", "key": "f64", "value": 2.5, "dtype": "double"},
+    {"op": "system", "key": "yes", "value": true, "dtype": "bool"},
+    {"op": "system", "key": "zero", "value": 0, "dtype": "int32"},
+    {"op": "sp_tokenizer", "path": "schema/testdata/gemma3_tokenizer.spiece",
+     "additional_metadata": [{"key": "vocab_size", "value": 262144, "dtype": "int32"}]},
+    {"op": "tflite_model", "path": "runtime/testdata/dummy_vision_encoder.tflite", "model_type": "prefill_decode",
+     "backend_constraint": "cpu, GPU", "prefer_activation_type": "FP16",
+     "additional_metadata": [{"key": "License", "value": "Example", "dtype": "string"}]},
+    {"op": "tflite_model", "path": "runtime/testdata/dummy_vision_adapter.tflite", "model_type": "TF_LITE_VISION_ADAPTER"},
+    {"op": "llm_metadata", "path": "dotnet/tests/golden/litertlm_builder/inputs/llm.pbtext",
+     "min_runtime_version": "0.12.3", "supports_thinking": true},
+    {"op": "executor_metadata", "path": "dotnet/tests/golden/litertlm_builder/inputs/executor.pbtext"},
+    {"op": "generic_binary_data", "path": "schema/testdata/data.bin",
+     "additional_metadata": [{"key": "type", "value": "abc", "dtype": "string"}, {"key": "sha256", "value": "stale", "dtype": "string"}]},
+    {"op": "set_backend_constraint", "model_type": "vision_adapter", "backend_constraint": "npu"}
+   ],
+   "validate_metadata": false
+  },
+  "llm_binary_pending_int": {
+   "ops": [
+    {"op": "system", "key": "uuid", "value": "my-custom-uuid-123", "dtype": "string"},
+    {"op": "system", "key": "creation_timestamp", "value": "2020-01-01T00:00:00Z", "dtype": "string"},
+    {"op": "tflite_model", "path": "dotnet/tests/golden/litertlm_builder/inputs/model.tflite", "model_type": 1},
+    {"op": "tflite_weights", "path": "dotnet/tests/golden/litertlm_builder/inputs/model.weights", "model_type": 1},
+    {"op": "sp_tokenizer", "path": "dotnet/tests/golden/litertlm_builder/inputs/sp.model", "model_type": 2},
+    {"op": "hf_tokenizer", "path": "dotnet/tests/golden/litertlm_builder/inputs/hf_tokenizer.zlib"},
+    {"op": "llm_metadata", "path": "schema/testdata/llm_metadata.pb"}
+   ]
+  },
+  "embedding": {
+   "ops": [
+    {"op": "system", "key": "uuid", "value": "embedding-uuid", "dtype": "string"},
+    {"op": "tflite_model", "path": "dotnet/tests/golden/litertlm_builder/inputs/model.tflite", "model_type": "text_encoder"},
+    {"op": "tflite_model", "path": "runtime/testdata/dummy_vision_encoder.tflite", "model_type": "vision_encoder"},
+    {"op": "embedding_metadata", "path": "dotnet/tests/golden/litertlm_builder/inputs/embedding.pbtext"},
+    {"op": "tflite_weights", "path": "dotnet/tests/golden/litertlm_builder/inputs/model.weights", "model_type": "text_encoder"}
+   ],
+   "validate_metadata": true
+  },
+  "text2speech": {
+   "ops": [
+    {"op": "system", "key": "uuid", "value": "tts-uuid", "dtype": "string"},
+    {"op": "text2speech_metadata", "path": "dotnet/tests/golden/litertlm_builder/inputs/text2speech.pbtext"},
+    {"op": "tflite_model", "path": "dotnet/tests/golden/litertlm_builder/inputs/model.tflite", "model_type": 2}
+   ]
+  },
+  "any2any": {
+   "ops": [
+    {"op": "system", "key": "uuid", "value": "any2any-uuid", "dtype": "string"},
+    {"op": "any2any_metadata", "path": "dotnet/tests/golden/litertlm_builder/inputs/any2any.pbtext"},
+    {"op": "tflite_model", "path": "dotnet/tests/golden/litertlm_builder/inputs/model.tflite", "model_type": "LLM_BACKBONE"}
+   ]
+  },
+  "any2any_unregistered": {
+   "ops": [
+    {"op": "system", "key": "uuid", "value": "any2any-uuid", "dtype": "string"},
+    {"op": "any2any_metadata", "path": "dotnet/tests/golden/litertlm_builder/inputs/any2any_unregistered.pbtext"}
+   ]
+  },
+  "toml": {
+   "toml": "# A TOML configuration.\n[system_metadata]\nentries = [\n  { key = \"author\", value_type = \"String\", value = \"The ODML Authors\" },\n  { key = \"uuid\", value_type = \"String\", value = 'toml-uuid' },\n  { key = \"count\", value_type = \"Int32\", value = 1_000 },\n  { key = \"ratio\", value_type = \"Float32\", value = 0.25 },\n  { key = \"flag\", value_type = \"Bool\", value = false },\n]\n\n[[section]]\nsection_type = \"LlmMetadata\"\ndata_path = \"schema/testdata/llm_metadata.pbtext\"\nsupports_thinking = true\nsupports_function_calling = false\nmax_num_patches = 4\npooling_kernel_size = 2\n\n[[section]]\nsection_type = \"SP_Tokenizer\"\ndata_path = \"dotnet/tests/golden/litertlm_builder/inputs/sp.model\"\n\n[[section]]\nsection_type = \"TFLiteModel\"\nmodel_type = \"EMBEDDER\"\ndata_path = \"dotnet/tests/golden/litertlm_builder/inputs/model.tflite\"\nbackend_constraint = \"gpu\"\n\n[[section]]\nsection_type = \"TFLiteModel\"\nmodel_type = \"PREFILL_DECODE\"\ndata_path = \"dotnet/tests/golden/litertlm_builder/inputs/model.tflite\"\nadditional_metadata = [\n  { key = \"License\", value_type = \"String\", value = \"Example\" }\n]\n\n[[section]]\nsection_type = \"GenericBinaryData\"\ndata_path = \"schema/testdata/data.bin\"\n\n[[section]]\nsection_type = \"ExecutorMetadata\"\ndata_path = \"dotnet/tests/golden/litertlm_builder/inputs/executor.pbtext\"\n"
+  },
+  "empty": {
+   "ops": [
+    {"op": "system", "key": "uuid", "value": "empty-uuid", "dtype": "string"}
+   ]
+  }
+ },
+ "peek_files": ["schema/testdata/test_tok_tfl_llm.litertlm", "schema/testdata/test_tokenizer_tflite.litertlm",
+                "schema/testdata/test_hf_tokenizer.litertlm", "runtime/testdata/test_lm_tflite_weights.litertlm"],
+ "text_format": ["llm.pbtext:LlmMetadata", "executor.pbtext:ExecutorMetadata", "embedding.pbtext:EmbeddingMetadata",
+                 "text2speech.pbtext:Text2SpeechMetadata", "any2any.pbtext:Any2AnyMetadata",
+                 "any2any_unregistered.pbtext:Any2AnyMetadata"]
+}

@@ -1,0 +1,9 @@
+embedding_model_type {
+  embedding_gemma_v2 {
+    patch_width: 16
+    patch_height: 16
+    max_num_patches: 1260
+    pooling_kernel_size: 3
+    start_of_image_token { token_str: "<|image>" }
+  }
+}

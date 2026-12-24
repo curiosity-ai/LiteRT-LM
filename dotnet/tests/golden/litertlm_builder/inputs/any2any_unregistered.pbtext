@@ -1,0 +1,6 @@
+any2any_model_type {
+  custom_model {
+    type_url: "type.googleapis.com/example.custom.JanusPro"
+    value: "\010*\022\003abc"
+  }
+}

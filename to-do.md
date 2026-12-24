@@ -18,8 +18,31 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] Section readers: TFLite model (memory-mapped section, `FlatBufferModel.BuildFromFile(path, offset, length)`
       added to the LiteRT port), SP tokenizer, LlmMetadata, binary data, zlib HF tokenizer json, `ReadAny*`
 - [x] Ported `litertlm_read_test.cc` (core cases)
-- [ ] Remaining `litertlm_read_test.cc` cases (header move semantics are C++-only; model-builder round trips)
-- [ ] `litertlm_writer` / `litertlm_builder` (packing tool) — low priority
+- [x] Remaining `litertlm_read_test.cc` cases (`LitertlmReadVerifiedHeaderTests`, one test per upstream case: the
+      verified-header cases, ReadVerifiedHeaderAcceptsFilesOfTheModelBuilder on the three schema test files), plus round
+      trips of files written by the writer and the builder ports through the section readers and `LitertLmLoader`. Not
+      ported: HeaderBufferConstructorAndMove and the move checks of ReadVerifiedHeaderReturnsWhereTheHeaderEnds (C++ move
+      semantics). Port bug found: `LitertlmHeader.Read(ReadOnlySpan<byte>)` threw ArgumentNullException on an empty span
+- [x] `litertlm_writer` (`LiteRT.LM.Builder/LitertlmWriter.cs`, port of schema/core/litertlm_writer.{h,cc} and the
+      CreateKeyValuePair templates of litertlm_header.h; `Util/ScopedFileIo.cs` ports runtime/util/scoped_file_io with
+      `ScopedFile.OpenWritable`): all 23 litertlm_writer_test.cc cases and the 13 scoped_file_io_test.cc cases, plus
+      byte-for-byte equality with upstream's writer on 7 cases (`tools/golden/litertlm_writer_golden`: the unmodified
+      litertlm_writer.cc compiled with small absl / ScopedFile shims and flatbuffers 2.0.8). The header is built with
+      Google.FlatBuffers in the field order of flatc's C++ Create functions (`LitertlmHeaderBuilder`)
+- [x] `litertlm_builder` (python/litert_lm_builder: `LitertLmFileBuilder`, `LitertlmPeek`, `LitertlmCore`,
+      `LitertlmBuilderCli`; tools `tools/litertlm_builder` and `tools/litertlm_peek`): sections from files, metadata
+      protos in binary or text format (`TextFormat`: a port of Python protobuf's text_format printer and parser, Any
+      expansion included), TF-free / prefixed / proto-enum model types with pending resolution, backend constraints,
+      validate_metadata, TOML configurations (`Toml`, a TOML 1.0 reader standing in for tomllib), SHA-256 per section,
+      the TFLiteWeights min_runtime_version bump, peek / unpack / pack. Ported: litertlm_builder_test.py (112 cases),
+      litertlm_peek_test.py, litertlm_core_test.py, litertlm_builder_cli_test.py (in process). Goldens from upstream's
+      builder (`tools/golden/make_litertlm_builder_golden.py`, recipes in `tests/golden/litertlm_builder/cases.json`):
+      the port writes the same bytes on 8 recipes (SOURCE_DATE_EPOCH and a uuid fixed), prints the same peek output and
+      unpacks the same files on them and on 4 repository .litertlm files, and its text format prints / parses 6 text
+      protos like Python protobuf. Not ported: weight externalization (externalize_tflite_flatbuffer.py rewrites TFLite
+      FlatBuffers through the Python object API; building with weights outside the model graph throws
+      NotSupportedException, so `DefaultWeightsInModelGraph` is true). Deviation: tokenizer.json is compressed with
+      .NET's zlib (zlib-ng), whose deflate bytes differ from CPython's zlib (the section decompresses to the same JSON)
 - [x] `TFLiteWeights` sections (external weights for a TFLite section): `ExecutorUtils.GetExternalWeightResources` /
       `SetExternalWeightOptions` / `GetExternalBufferGroupNames` (group `tflite_weights` = the model's own section,
       `tflite_weights:<model_type>` = another model's), handed to LiteRT's new `Options.SetExternalWeightScopedFile`

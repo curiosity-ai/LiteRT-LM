@@ -1,6 +1,6 @@
 // Port of runtime/util/scoped_file.h (litert::support::ScopedFile, support/util/scoped_file.h) and
-// runtime/util/memory_mapped_file.h (MemoryMappedFile): an open, read-only model file and a read-only mapping of
-// (part of) a file.
+// runtime/util/memory_mapped_file.h (MemoryMappedFile): an open model file (read-only, or writable for the
+// .litertlm writer) and a read-only mapping of (part of) a file.
 // Port note: the LiteRT port loads a model from a file range by path (Model.CreateFromFile(path, offset, length)), so
 // a ScopedFile keeps the path it was opened from next to its handle.
 using System.IO.MemoryMappedFiles;
@@ -8,10 +8,16 @@ using Microsoft.Win32.SafeHandles;
 
 namespace LiteRT.LM.Util;
 
-/// <summary>Port of <c>ScopedFile</c>: a file opened for reading, closed when disposed.</summary>
+/// <summary>Port of <c>ScopedFile</c>: an open file, closed when disposed.</summary>
 public sealed class ScopedFile : IDisposable
 {
     private SafeFileHandle? _handle;
+
+    /// <summary>Port of the default constructor: a file that is not open (<see cref="IsValid"/> is false).</summary>
+    public ScopedFile()
+    {
+        Path = "";
+    }
 
     private ScopedFile(string path, SafeFileHandle handle)
     {
@@ -38,6 +44,29 @@ public sealed class ScopedFile : IDisposable
             throw LiteRtLmException.Internal($"Failed to open file: {path}: {e.Message}");
         }
     }
+
+    /// <summary>Port of <c>ScopedFile::OpenWritable</c>: opens an existing file for reading and writing.</summary>
+    public static ScopedFile OpenWritable(string path)
+    {
+        try
+        {
+            return new ScopedFile(path, File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, FileOptions.RandomAccess))
+            {
+                IsWritable = true,
+            };
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw LiteRtLmException.NotFound($"Failed to open file: {path}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            throw LiteRtLmException.Internal($"Failed to open file: {path}: {e.Message}");
+        }
+    }
+
+    /// <summary>Whether the file was opened with <see cref="OpenWritable"/>.</summary>
+    public bool IsWritable { get; private init; }
 
     /// <summary>Port of <c>IsValid</c>.</summary>
     public bool IsValid => _handle is { IsInvalid: false, IsClosed: false };

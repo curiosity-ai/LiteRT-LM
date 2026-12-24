@@ -1,0 +1,23 @@
+# An LlmMetadata text proto with most kinds of fields (parsed and printed by both text format implementations).
+start_token { token_str: "<bos>" }
+stop_tokens { token_str: "<eos>" }
+stop_tokens { token_ids { ids: [106, -1, 2147483647] } }
+prompt_templates {
+  user { prefix: "<start_of_turn>user\n" suffix: "<end_of_turn>\n" }
+  model < prefix: '<start_of_turn>model\n' >
+}
+sampler_params { type: TOP_P k: 40 p: 0.95 temperature: 0.1 seed: -7 backend: 2 }
+max_num_tokens: 0x400
+llm_model_type {
+  gemma3n {
+    start_of_image_token { token_str: "<start_of_image>" }
+    image_tensor_height: 768
+    image_tensor_width: 768
+  }
+}
+jinja_prompt_template: "{{ bos_token }}{% for m in messages %}\t\"\\é€😀\x41\101\a\001\177{% endfor %}"
+channels { channel_name: "thought" start: "<think>" end: "</think>" is_reasoning_channel: true }
+channels { channel_name: "plain"; start: "" end: "" },
+kv_cache_init_value: -9223372036854775808
+supports_function_calling: false
+pad_token { token_ids {} }

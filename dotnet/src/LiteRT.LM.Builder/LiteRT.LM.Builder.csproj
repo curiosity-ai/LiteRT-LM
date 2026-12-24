@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Writer, builder and inspector of LiteRT-LM .litertlm files (C# port of schema/core/litertlm_writer and python/litert_lm_builder).</Description>
+    <RootNamespace>LiteRT.LM.Builder</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../LiteRT.LM/LiteRT.LM.csproj" />
+    <!-- The header FlatBuffer is built with the C# port of flatbuffers' builder, which lays out the same bytes as the
+         C++ and Python builders for the same sequence of calls. -->
+    <PackageReference Include="Google.FlatBuffers" Version="25.2.10" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="LiteRT.LM.Tests" />
+  </ItemGroup>
+</Project>

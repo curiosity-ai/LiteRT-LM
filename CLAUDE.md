@@ -41,8 +41,12 @@ dotnet/
   src/LiteRT.LM.Schema/        port of schema/core: .litertlm header reader (Generated/ is GENERATED)
   src/LiteRT.LM/               port of runtime/: protos (compiled in place from runtime/proto),
                                tokenizers, components, executor, engine, conversation
+  src/LiteRT.LM.Builder/       port of schema/core/litertlm_writer and python/litert_lm_builder (builder,
+                               peek / unpack, CLI; protobuf text format, TOML reader)
   tests/LiteRT.LM.Tests/       xUnit: ported upstream tests + golden tests vs litert-lm-api
   tools/gen_schema.py          litertlm_header_schema.fbs -> C# reader generator (from the LiteRT port)
+  tools/litertlm_builder/      port of litertlm_builder_cli.py (dotnet run tools/litertlm_builder/litertlm_builder.cs -- ...)
+  tools/litertlm_peek/         port of litertlm_peek_main.py
 ```
 
 Upstream ↔ port mapping:
@@ -51,6 +55,8 @@ Upstream ↔ port mapping:
 |---------------------------------------------------|--------------------------------------------|
 | `schema/core/litertlm_header_schema.fbs`          | `LiteRT.LM.Schema/Generated/LitertlmHeader.g.cs` |
 | `schema/core/litertlm_{header,read}.{h,cc}`       | `LiteRT.LM.Schema/LitertlmHeader.cs`        |
+| `schema/core/litertlm_writer.{h,cc}`             | `LiteRT.LM.Builder/LitertlmWriter.cs`       |
+| `python/litert_lm_builder/*.py`                   | `LiteRT.LM.Builder/*.cs`                    |
 | `runtime/proto/*.proto`                           | compiled by Grpc.Tools, namespace `Litert.Lm.Proto` |
 | `runtime/components/*`                            | `LiteRT.LM/Components/*.cs`                 |
 | `runtime/components/tokenizer/*`, `support/tokenizer/*` | `LiteRT.LM/Tokenizer/*.cs`            |

@@ -1,0 +1,11 @@
+input_sample_rate_hz: 16000
+output_sample_rate_hz: 24000
+supported_languages: "en-US"
+any2any_model_type {
+  custom_model {
+    [type.googleapis.com/litert.lm.proto.MiniCpmO] {
+      llm_hidden_size: 3584
+      tts_hidden_size: 768
+    }
+  }
+}

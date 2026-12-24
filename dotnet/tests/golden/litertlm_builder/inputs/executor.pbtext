@@ -1,0 +1,3 @@
+llm_executor_metadata {
+  max_history_size: 5
+}

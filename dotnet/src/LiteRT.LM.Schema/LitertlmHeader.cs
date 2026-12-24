@@ -162,6 +162,8 @@ public sealed unsafe class LitertlmHeader : IDisposable
     /// <summary>Port of <c>ReadHeaderFromLiteRTLM(const void* data, size_t length)</c>.</summary>
     public static LitertlmHeader Read(ReadOnlySpan<byte> data, ReadHeaderOptions? options = null)
     {
+        // An empty span pins to a null pointer, which UnmanagedMemoryStream rejects.
+        if (data.IsEmpty) return Read(new MemoryStream([]), options);
         fixed (byte* p = data)
         using (var ms = new UnmanagedMemoryStream(p, data.Length))
             return Read(ms, options);

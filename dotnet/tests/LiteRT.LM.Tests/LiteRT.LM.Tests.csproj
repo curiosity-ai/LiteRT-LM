@@ -12,5 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/LiteRT.LM/LiteRT.LM.csproj" />
+    <ProjectReference Include="../../src/LiteRT.LM.Builder/LiteRT.LM.Builder.csproj" />
   </ItemGroup>
 </Project>
