@@ -34,6 +34,7 @@ public class LiteRtLmException(StatusCode code, string message, Exception? inner
     public static LiteRtLmException FailedPrecondition(string message) => new(StatusCode.FailedPrecondition, message);
     public static LiteRtLmException Unimplemented(string message) => new(StatusCode.Unimplemented, message);
     public static LiteRtLmException OutOfRange(string message) => new(StatusCode.OutOfRange, message);
+    public static LiteRtLmException AlreadyExists(string message) => new(StatusCode.AlreadyExists, message);
 
     /// <summary>Port of <c>DependentTaskFailedError</c> (util/status_macros.h): an Internal error that marks a task
     /// skipped because a task it depends on failed (TaskState kDependentTaskFailed).</summary>

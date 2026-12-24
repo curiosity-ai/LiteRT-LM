@@ -5,7 +5,8 @@
 // executor metadata (FakeLmRingExecutorMetadata) lists the global and local state buffers and the window size, so the
 // executor builds its state from the metadata (MetadataBasedCreate) and fills the ring-buffer local attention masks.
 // The draft verification cases of the same test are in ExecutorDraftVerificationTests.
-// Not ported: the LoRA variant (the port has no LoRA support).
+// The LoRA variant (checksum_fake_lm_lora.tflite: LoRA weight inputs and lora_param_tensor) runs with zero LoRA buffers,
+// and FakeLmLoraParamTensorTest checks them in the pre-graph-run callback.
 using Litert.Lm.Proto;
 using LiteRT.LM.Components;
 using LiteRT.LM.Components.EmbeddingLookup;
@@ -32,6 +33,7 @@ public sealed class ExecutorFakeLmTests
     [
         [new Case("TokenInput", "checksum_fake_lm.tflite")],
         [new Case("TokenInputWithoutVerify", "checksum_fake_lm_no_verify.tflite")],
+        [new Case("TokenInputWithLoraParamTensor", "checksum_fake_lm_lora.tflite")],
         [new Case("TokenInputWithInvalidVerify", "checksum_fake_lm_invalid_verify.tflite")],
         [new Case("EmbeddingInput", "checksum_fake_lm_embedding_input.tflite", "checksum_fake_lm_embedder.tflite")],
         [new Case("RecurrentState", "checksum_fake_lm_recurrent.tflite", Variant: FakeLmVariant.Recurrent)],
@@ -158,6 +160,36 @@ public sealed class ExecutorFakeLmTests
             _embeddingLookup?.Dispose();
             _resources.Dispose();
         }
+    }
+
+    /// <summary>FakeLmLoraParamTensorTest.ZeroLoraBuffersFillLoraParamTensorRange: running a LoRA-capable model without
+    /// an active LoRA binds zero LoRA weight buffers and fills lora_param_tensor with the channel range on every prefill
+    /// and decode pass.</summary>
+    [Fact]
+    public void ZeroLoraBuffersFillLoraParamTensorRange()
+    {
+        using var f = new Fixture(new Case("TokenInputWithLoraParamTensor", "checksum_fake_lm_lora.tflite"));
+        int prefillChecks = 0, decodeChecks = 0;
+        f.Executor.PreGraphRunCallback = (signatureName, _, tensorBuffers) =>
+        {
+            Assert.True(tensorBuffers.TryGetValue("lora_param_tensor", out var param));
+            // Element 0 is the start index (0); the rest are the largest non-rank extent across LoRA inputs:
+            // max(4 * 16, 48) = 64.
+            Assert.Equal([0, 64, 64, 64, 64, 64, 64], param!.AsSpan<int>()[..(int)(param.PackedSize / 4)].ToArray());
+            foreach (string weightName in new[] { "key_w_prime_left_0", "query_w_prime_right_0" })
+            {
+                Assert.True(tensorBuffers.TryGetValue(weightName, out var weight), weightName);
+                Assert.All(weight!.AsSpan<ushort>()[..(int)(weight.PackedSize / 2)].ToArray(), v => Assert.Equal(0, v));
+            }
+            if (signatureName == "decode") ++decodeChecks;
+            else ++prefillChecks;
+        };
+        f.Prefill(3, 1, 4);
+        var outputTokens = f.Executor.Decode(null, null);
+        Assert.True(prefillChecks > 0);
+        Assert.True(decodeChecks > 0);
+        // Zeroed LoRA weights leave the base model's checksum output intact.
+        Assert.Equal(FakeLmNextToken([3, 1, 4], FakeLmVariant.KvCache), Assert.Single(Assert.Single(outputTokens)));
     }
 
     [Theory]

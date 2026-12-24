@@ -8,7 +8,6 @@
 //   ShouldShareProducerBufferDecisionLogic: buffer sharing between device and host buffers does not exist on CPU.
 //   ProfilingCollectsAudioStats, BenchmarkEncode's timing output: profiling / latency stats are not ported (the
 //     BenchmarkEncode smoke checks are ported).
-//   UseLoRANulloptRepopulatesLoRAParamTensor: LoRA loading (LoraManager) is not ported.
 using System.Runtime.InteropServices;
 using LiteRT.LM.Executor;
 using LiteRT.LM.Executor.Audio;
@@ -682,7 +681,7 @@ public sealed class AudioExecutorTests
 
             executor.RestoreContext(newContext);
             executor.Reset();
-            // Upstream also calls UseLoRA(std::nullopt) here; LoRA loading is not ported.
+            executor.UseLoRA(null);
         }
         finally
         {
@@ -900,6 +899,29 @@ public sealed class AudioExecutorTests
 
         // The model adds a penalty to its output for any other `lora_param_tensor`, and the zeroed LoRA weights add
         // nothing.
+        AssertNear(ExpectedLoRAModelFeatures(0.0f), EncodeOnesWithLoRAModel(executor), 1e-4f);
+    }
+
+    [Fact]
+    public void UseLoRANulloptRepopulatesLoRAParamTensor()
+    {
+        using var executor = CreateAudioExecutor(AudioLoRAModelPath);
+        executor.LoadLoRA(1, ModelAssets.Create(TestData.Runtime("test_lora_rank32_f16_all_ones.tflite")));
+        executor.UseLoRA(1);
+
+        // The all-ones LoRA weights add 2, and the LoRA's `lora_param_tensor` holds the LoRA channel range.
+        AssertNear(ExpectedLoRAModelFeatures(2.0f), EncodeOnesWithLoRAModel(executor), 1e-4f);
+
+        // Deactivating the LoRA rebinds zeroed LoRA weights and a new `lora_param_tensor`, which must hold the LoRA
+        // channel range again.
+        executor.UseLoRA(null);
+        var inputBuffers = executor.EncoderInputBuffersMap;
+        Assert.True(inputBuffers.ContainsKey("lora_param_tensor"));
+        var param = inputBuffers["lora_param_tensor"];
+        int[] loraParams = param.AsSpan<int>()[..(int)param.TensorType.Layout.NumElements].ToArray();
+        Assert.Equal([0, LoRAModelParamEnd, LoRAModelParamEnd, LoRAModelParamEnd, LoRAModelParamEnd, LoRAModelParamEnd, LoRAModelParamEnd],
+            loraParams);
+
         AssertNear(ExpectedLoRAModelFeatures(0.0f), EncodeOnesWithLoRAModel(executor), 1e-4f);
     }
 

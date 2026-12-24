@@ -30,7 +30,7 @@ public sealed class AudioSessionAdvanced : Session
 
     /// <summary>Runs <paramref name="work"/> on the executor with this session loaded (serialized with the engine's
     /// other work and holding the executor lock).</summary>
-    private T WithAudioExecutor<T>(Func<AudioLiteRtCompiledModelExecutor, T> work) => Engine.RunSerialized(() =>
+    private T WithAudioExecutor<T>(Func<AudioExecutorBase, T> work) => Engine.RunSerialized(() =>
     {
         lock (Engine.ExecutorLock)
         {

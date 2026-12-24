@@ -2,12 +2,11 @@
 // (GetAudioExecutorPropertiesFromModelResources) and the CPU part of audio/audio_executor_settings.h.
 //
 // Port note: only the CPU backend exists, so the encoder and adapter always use host buffers and upstream's buffer
-// sharing between them (ShouldShareProducerBuffer) reduces to copies. LoRA loading (LoraManager) is not ported: the
-// LoRA weight inputs stay zero and lora_param_tensor holds the LoRA channel range (lora_util.cc
-// InitLoRAParamTensorIfPresent), as upstream leaves them when no LoRA is in use. Run options and latency stats are not
-// ported.
-using System.Text.RegularExpressions;
+// sharing between them (ShouldShareProducerBuffer) reduces to copies. LoRA: LoadLoRA / UseLoRA through the encoder's
+// LoraManager ("serving_default"); without a LoRA in use, the LoRA weight inputs are zero and lora_param_tensor holds
+// the LoRA channel range (lora_util.cc InitLoRAParamTensorIfPresent). Run options and latency stats are not ported.
 using LiteRT.LM.Components;
+using LiteRT.LM.Util;
 using LiteRT.LM.Schema;
 
 namespace LiteRT.LM.Executor.Audio;
@@ -23,9 +22,18 @@ public sealed class AudioExecutorSettings : IExecutorSettingsBase
     public bool EnableMixedPrecision { get; set; }
     public bool Fp16Fp32Accum { get; set; }
     public string CacheDir { get; set; } = "";
+    /// <summary>Port of <c>GetLoraRank</c> / <c>SetLoraRank</c> (0: LoRA disabled). Not used by the CPU executor.</summary>
+    public uint LoraRank { get; set; }
+    /// <summary>Port of <c>SetSupportedLoraRanks</c> / <c>GetSupportedLoraRanks</c>. Not used by the CPU executor.</summary>
+    public List<uint> SupportedLoraRanks { get; set; } = [];
 
     /// <summary>A copy (upstream copies the settings by value).</summary>
-    public AudioExecutorSettings Clone() => (AudioExecutorSettings)MemberwiseClone();
+    public AudioExecutorSettings Clone()
+    {
+        var clone = (AudioExecutorSettings)MemberwiseClone();
+        clone.SupportedLoraRanks = [.. SupportedLoraRanks];
+        return clone;
+    }
 }
 
 /// <summary>AudioExecutorProperties.</summary>
@@ -66,64 +74,9 @@ public sealed class AudioLiteRtCompiledModelExecutor : AudioExecutorBase
     private const string PrevPrefix = "prev_";
     private const string FeatureStatesNamePattern = "feature_state";
 
-    private const string LoRAParamTensorName = "lora_param_tensor";
+    private const string LoRAParamTensorName = LoraUtil.LoRAParamTensorName;
 
-    // runtime/util/lora_util.cc: kLoRAInputNamePattern, IsLoRAInputName, IsLoRABufferInputName.
-    // Port note: RE2 FullMatch becomes ^...\z, and \d becomes [0-9] (.NET's \d also matches non-ASCII digits).
-    private static readonly Regex LoRAInputNamePattern = new(
-        @"^(?:(?:query|key|value|post)_w_prime_(?:left|right)_?[0-9]+|lora_atten_(?:q|k|v|o)_(?:a|b)_prime_weight_[0-9]+|" +
-        @"transformer\.layer_[0-9]+\.attn\.(?:q|k|v|attn_vec_einsum)\.w_prime_(?:left|right))\z", RegexOptions.CultureInvariant);
-
-    private static bool IsLoRAInputName(string name) => LoRAInputNamePattern.IsMatch(name);
-
-    private static bool IsLoRABufferInputName(string name) => IsLoRAInputName(name) || name == LoRAParamTensorName;
-
-    /// <summary>lora_util.cc ComputeLoRAParamTensorEnd: the largest non-rank extent of the LoRA inputs.</summary>
-    private static int ComputeLoRAParamTensorEnd(List<int[]> loraInputDims)
-    {
-        if (loraInputDims.Count == 0) throw LiteRtLmException.Internal($"{LoRAParamTensorName} is an input but there are no LoRA inputs.");
-        int FindSharedRank(int minCandidate)
-        {
-            int rank = 0;
-            foreach (int candidate in loraInputDims[0])
-            {
-                if (candidate < minCandidate || (rank > 0 && candidate >= rank)) continue;
-                if (loraInputDims.All(d => d.Contains(candidate))) rank = candidate;
-            }
-            return rank;
-        }
-        int modelRank = FindSharedRank(2);
-        if (modelRank == 0) modelRank = FindSharedRank(1);
-        if (modelRank <= 0) throw LiteRtLmException.Internal("Could not find a LoRA rank shared by all LoRA inputs.");
-        long maxExtent = 0;
-        foreach (var dims in loraInputDims)
-        {
-            if (dims.Length == 0) throw LiteRtLmException.Internal("LoRA input has empty dimensions.");
-            long numElements = 1;
-            foreach (int dim in dims)
-            {
-                if (dim <= 0) throw LiteRtLmException.Internal($"LoRA input has non-positive dimension: {dim}");
-                numElements *= dim;
-            }
-            maxExtent = Math.Max(maxExtent, numElements / modelRank);
-        }
-        if (maxExtent > int.MaxValue) throw LiteRtLmException.Internal("Check failed: max_extent <= int32 max");
-        return (int)maxExtent;
-    }
-
-    /// <summary>lora_util.cc InitLoRAParamTensorIfPresent / PopulateLoRAParamTensor / FillLoRAParamTensorValues.</summary>
-    private static void InitLoRAParamTensorIfPresent(Model model, Dictionary<string, TensorBuffer> inputs)
-    {
-        if (!inputs.TryGetValue(LoRAParamTensorName, out var paramBuffer)) return;
-        var loraDims = new List<int[]>();
-        foreach (string name in model.GetSignature(0).InputNames)
-            if (IsLoRAInputName(name)) loraDims.Add(model.GetInputTensorType(0, name).Layout.Dimensions.ToArray());
-        var bytes = paramBuffer.AsBytes();
-        var parameters = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, int>(bytes[..(int)paramBuffer.PackedSize]);
-        if (parameters.Length < 2) throw LiteRtLmException.Internal($"Unexpected size of {LoRAParamTensorName}");
-        parameters.Fill(ComputeLoRAParamTensorEnd(loraDims));
-        parameters[0] = 0;
-    }
+    private static bool IsLoRABufferInputName(string name) => LoraUtil.IsLoRABufferInputName(name);
 
     private static bool IsStreamingStateBufferName(string name) =>
         name != SegmentMaskName && !AudioInputNames.Contains(name) && !IsLoRABufferInputName(name);
@@ -144,6 +97,8 @@ public sealed class AudioLiteRtCompiledModelExecutor : AudioExecutorBase
         public string? OutputMaskName;
         public List<float> BufferedSpectrogram = [];
         public bool IsFirstChunk = true;
+        /// <summary>lora_manager_: created by the first LoadLoRA.</summary>
+        public LoraManager? LoraManager;
 
         public TensorBuffer Spectrogram => Inputs[SpectrogramName];
         public TensorBuffer? InputMask => InputMaskName is null ? null : Inputs[InputMaskName];
@@ -161,7 +116,7 @@ public sealed class AudioLiteRtCompiledModelExecutor : AudioExecutorBase
                 InputNames.Add(sig.InputNames[i]);
                 Inputs[sig.InputNames[i]] = inputs[i];
             }
-            InitLoRAParamTensorIfPresent(model, Inputs);
+            LoraUtil.InitLoRAParamTensorIfPresent(Compiled, SignatureKey, Inputs);
             SpectrogramName = AudioInputNames.FirstOrDefault(Inputs.ContainsKey)
                 ?? throw LiteRtLmException.InvalidArgument($"The Audio Encoder model must have an audio input buffer with name in {string.Join(", ", AudioInputNames)}");
             var outputs = Compiled.CreateOutputBuffers(0);
@@ -219,7 +174,57 @@ public sealed class AudioLiteRtCompiledModelExecutor : AudioExecutorBase
             return state;
         }
 
-        public void Dispose() => Compiled.Dispose();
+        /// <summary>Port of <c>AudioEncoder::LoadLoRA</c>.</summary>
+        public void LoadLoRA(uint loraId, ModelAssets modelAssets)
+        {
+            LoraManager ??= LoraManager.Create(Compiled, "serving_default");
+            LoraManager.LoadLoRA(loraId, modelAssets);
+        }
+
+        /// <summary>Port of <c>AudioEncoder::UseLoRA</c>: deactivating the LoRA rebinds zero LoRA weights and a new
+        /// lora_param_tensor.</summary>
+        public void UseLoRA(uint? loraId)
+        {
+            if (loraId.HasValue)
+            {
+                if (LoraManager is null) throw LiteRtLmException.FailedPrecondition("LoRA manager is not initialized. Please load LoRA first.");
+                LoraManager.UseLoRA(loraId);
+                return;
+            }
+            if (LoraManager?.GetCurrentLoRAId() is null) return;
+            LoraManager.UseLoRA(null);
+            foreach (string inputName in Inputs.Keys.ToList())
+            {
+                if (!IsLoRABufferInputName(inputName)) continue;
+                var zeroBuffer = Compiled.CreateInputBuffer(SignatureKey, inputName);
+                zeroBuffer.Clear();
+                Inputs[inputName].Dispose();
+                Inputs[inputName] = zeroBuffer;
+            }
+            LoraUtil.InitLoRAParamTensorIfPresent(Compiled, SignatureKey, Inputs);
+        }
+
+        /// <summary>The LoRA buffers of the current LoRA bound into the input map (EncodeInternal). Port note: an input
+        /// that already holds the LoRA's buffer keeps it (upstream rebinds a new duplicate on every encode).</summary>
+        public void BindCurrentLoRABuffers()
+        {
+            if (LoraManager?.GetCurrentLoRAId() is null) return;
+            foreach (var (name, buffer) in LoraManager.GetSignatureBuffers("serving_default"))
+            {
+                if (Inputs.TryGetValue(name, out var current))
+                {
+                    if (ReferenceEquals(current.Get(), buffer.Get())) continue;
+                    current.Dispose();
+                }
+                Inputs[name] = buffer.Duplicate();
+            }
+        }
+
+        public void Dispose()
+        {
+            Compiled.Dispose();
+            LoraManager?.Dispose();
+        }
     }
 
     private sealed class Adapter : IDisposable
@@ -254,7 +259,7 @@ public sealed class AudioLiteRtCompiledModelExecutor : AudioExecutorBase
         _encoderShrinkingFactor = shrink;
     }
 
-    public AudioExecutorProperties GetAudioExecutorProperties() => _properties;
+    public override AudioExecutorProperties GetAudioExecutorProperties() => _properties;
 
     /// <summary>Create from a .litertlm file: its tf_lite_audio_encoder_hw section and optional tf_lite_audio_adapter.</summary>
     public static AudioLiteRtCompiledModelExecutor Create(AudioExecutorSettings settings, LiteRT.Environment env, string litertlmPath)
@@ -427,6 +432,12 @@ public sealed class AudioLiteRtCompiledModelExecutor : AudioExecutorBase
 
     public override void Reset() => _encoder.Reset();
 
+    /// <summary>Port of <c>LoadLoRA</c>.</summary>
+    public override void LoadLoRA(uint loraId, ModelAssets modelAssets) => _encoder.LoadLoRA(loraId, modelAssets);
+
+    /// <summary>Port of <c>UseLoRA</c>.</summary>
+    public override void UseLoRA(uint? loraId) => _encoder.UseLoRA(loraId);
+
     // Test accessors (upstream's test fixture is a friend of the executor and reads these members).
     internal Dictionary<string, TensorBuffer> EncoderInputBuffersMap => _encoder.Inputs;
     internal TensorBuffer? EncoderOutputMaskBuffer => _encoder.OutputMask;
@@ -520,6 +531,7 @@ public sealed class AudioLiteRtCompiledModelExecutor : AudioExecutorBase
     {
         int numFrames = spectrogram.Length / _spectrogramFeatureDimensions;
         FillEncoderInputBuffers(spectrogram, mask, hasMask, numFrames);
+        _encoder.BindCurrentLoRABuffers();
         _encoder.Compiled.Run(_encoder.SignatureKey, _encoder.Inputs, _encoder.Outputs);
 
         int validTokens;
@@ -695,14 +707,14 @@ public sealed class AudioLiteRtCompiledModelExecutor : AudioExecutorBase
     // ---- Contexts (streaming encoders) ----
 
     /// <summary>CreateNewContext: a fresh streaming state (prev_mask set to ones); none for static encoders.</summary>
-    public AudioStreamingContext CreateNewContext()
+    public override AudioStreamingContext CreateNewContext()
     {
         if (!_encoder.IsStreaming) throw LiteRtLmException.Unimplemented("CreateNewContext is only supported for streaming models.");
         return new AudioStreamingContext(_encoder.BuildStateBuffers(copyCurrent: false));
     }
 
     /// <summary>CloneContext: a copy of the encoder's current streaming state.</summary>
-    public AudioStreamingContext CloneContext()
+    public override AudioStreamingContext CloneContext()
     {
         if (!_encoder.IsStreaming) throw LiteRtLmException.Unimplemented("CloneContext is only supported for streaming models.");
         return new AudioStreamingContext(_encoder.BuildStateBuffers(copyCurrent: true))
@@ -713,7 +725,7 @@ public sealed class AudioLiteRtCompiledModelExecutor : AudioExecutorBase
     }
 
     /// <summary>RestoreContext.</summary>
-    public void RestoreContext(AudioStreamingContext context)
+    public override void RestoreContext(AudioStreamingContext context)
     {
         if (!_encoder.IsStreaming) throw LiteRtLmException.Unimplemented("RestoreContext is only supported for streaming models.");
         foreach (var (name, bytes) in context.StateBuffers)

@@ -23,11 +23,21 @@
 // LitertState of the decode signature with one batch entry per head) takes the prefill state broadcast to every head on
 // the first decode (PrepareFirstDecode, with ProcessedTokens::BroadcastTokenCandidates), and the first prefill after a
 // decode selects head 0 back into the batch-1 state (PrepareFirstPrefillAfterDecode, ReduceTokenCandidates).
-// Not ported yet: LoRA, samplers that handle the decode input.
+// LoRA: the LoRA inputs (lora_util.h IsLoRABufferInputName) get no decode / prefill buffers of their own; every graph
+// run binds the buffers of the LoRA of the current context (LoraManager, created by the first LoadLoRA, for the decode
+// signature) or, without one, zero LoRA weights and the lora_param_tensor channel range (BindZeroLoRABuffers). The
+// LoRA id belongs to the processed context (CreateNewProcessedContext(lora_id), cloned / saved / restored with it).
+// Port note: upstream's open-source build strips the block of RunSignature that binds the LoRA manager's buffers
+// ("internal-only LoRA manager"), along with LoadLoRA / UseLoRA of the LLM executor and the lora id of cloned / saved
+// contexts; the litert-lm-api wheel the goldens come from applies a session's LoRA, and the port follows it (see
+// tools/golden/make_lora_golden.py). Bound buffers are not duplicated per run (upstream duplicates the handles), so
+// that graph runs do not allocate.
+// Not ported yet: samplers that handle the decode input.
 using System.Diagnostics;
 using Litert.Lm.Proto;
 using LiteRT.LM.Components;
 using LiteRT.LM.Components.EmbeddingLookup;
+using LiteRT.LM.Util;
 using LiteRT;
 
 namespace LiteRT.LM.Executor;
@@ -75,6 +85,11 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     /// of the pending token.</summary>
     private bool _mtpPrimed;
     private readonly SpeculativeDecodingController _speculativeDecodingController;
+    // The LoRAs loaded with LoadLoRA (lora_manager_; null until the first), the LoRA id of the current context
+    // (llm_context_->processed_context().lora_id()) and zero_lora_buffers_by_signature_.
+    private LoraManager? _loraManager;
+    private uint? _loraId;
+    private readonly Dictionary<string, Dictionary<string, TensorBuffer>> _zeroLoraBuffersBySignature = new(StringComparer.Ordinal);
 
     public RuntimeState RuntimeState { get; } = new();
     public RuntimeConfig RuntimeConfig { get; private set; } = new();
@@ -357,7 +372,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     /// <summary>The prefill signature of a dynamic-shape model (kPrefillSignatureRunner).</summary>
     private const string DynamicPrefillSignature = "prefill";
 
-    private static bool IsLoRABufferInputName(string name) => name.StartsWith("lora_", StringComparison.Ordinal);
+    private static bool IsLoRABufferInputName(string name) => LoraUtil.IsLoRABufferInputName(name);
 
     /// <summary>Port of <c>LoadsMtpDrafterAtCreation</c>.</summary>
     private static bool LoadsMtpDrafterAtCreation(LlmExecutorSettings settings, Func<string, Model?>? getModel) =>
@@ -939,10 +954,77 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
 
     private void RunSignature(string signature, Dictionary<string, TensorBuffer> inputs, Dictionary<string, TensorBuffer> outputs)
     {
+        // Binds the buffers of the current context's LoRA, otherwise zero LoRA buffers.
+        bool boundActiveLora = false;
+        if (_loraManager is not null && _loraId is uint loraId)
+        {
+            _loraManager.UseLoRA(loraId);
+            foreach (var (name, buffer) in _loraManager.GetSignatureBuffers(signature)) inputs[name] = buffer;
+            boundActiveLora = true;
+        }
+        if (!boundActiveLora) BindZeroLoRABuffers(signature, inputs);
         PreGraphRunCallback?.Invoke(signature, RuntimeState.CurrentStep, inputs);
         _compiled.Run(signature, inputs, outputs);
         PostGraphRunCallback?.Invoke(signature, RuntimeState.CurrentStep, outputs);
     }
+
+    /// <summary>Port of <c>BindZeroLoRABuffers</c>: binds zero LoRA weight buffers (and a populated lora_param_tensor
+    /// channel range) in <paramref name="signatureName"/> when no LoRA is active, created once per signature and shared
+    /// between signatures whose buffer types allow it.</summary>
+    private void BindZeroLoRABuffers(string signatureName, Dictionary<string, TensorBuffer> inputBuffers)
+    {
+        if (!_zeroLoraBuffersBySignature.TryGetValue(signatureName, out var signatureBuffers))
+        {
+            signatureBuffers = new Dictionary<string, TensorBuffer>(StringComparer.Ordinal);
+            foreach (string inputName in _compiled.GetSignatureInputNames(signatureName))
+            {
+                if (!IsLoRABufferInputName(inputName)) continue;
+                TensorBuffer? reusable = null;
+                var supportedTypes = _compiled.GetInputBufferRequirements(signatureName, inputName).SupportedTypes;
+                foreach (var otherBuffers in _zeroLoraBuffersBySignature.Values)
+                    if (otherBuffers.TryGetValue(inputName, out var other) && supportedTypes.Contains(other.BufferType))
+                    {
+                        reusable = other;
+                        break;
+                    }
+                TensorBuffer buffer;
+                if (reusable is not null) buffer = reusable.Duplicate();
+                else
+                {
+                    buffer = _compiled.CreateInputBuffer(signatureName, inputName);
+                    if (inputName == LoraUtil.LoRAParamTensorName) LoraUtil.PopulateLoRAParamTensor(_compiled, signatureName, buffer);
+                    else buffer.AsBytes()[..(int)buffer.PackedSize].Clear();
+                }
+                signatureBuffers[inputName] = buffer;
+            }
+            _zeroLoraBuffersBySignature[signatureName] = signatureBuffers;
+        }
+        foreach (var (loraName, loraBuffer) in signatureBuffers) inputBuffers[loraName] = loraBuffer;
+    }
+
+    /// <summary>Port of <c>LoadLoRA</c> (see the port note at the top of the file): reads the LoRA of
+    /// <paramref name="modelAssets"/> under <paramref name="loraId"/> into the LoRA manager, which the first call
+    /// creates for the decode signature.</summary>
+    public override void LoadLoRA(uint loraId, ModelAssets modelAssets)
+    {
+        _loraManager ??= LoraManager.Create(_compiled, ExecutorUtils.DecodeSignatureRunner);
+        _loraManager.LoadLoRA(loraId, modelAssets);
+    }
+
+    /// <summary>Port of <c>UseLoRA</c>: the current context uses the LoRA of <paramref name="loraId"/> (null: none).</summary>
+    public override void UseLoRA(uint? loraId)
+    {
+        if (loraId.HasValue)
+        {
+            if (_loraManager is null) throw LiteRtLmException.FailedPrecondition("LoRA manager is not initialized. Please load LoRA first.");
+            _loraManager.UseLoRA(loraId);
+        }
+        else _loraManager?.UseLoRA(null);
+        _loraId = loraId;
+    }
+
+    /// <summary>The LoRA id of the current context (lora_id of its processed context).</summary>
+    public uint? CurrentLoraId => _loraId;
 
     /// <summary>Port of <c>FillInputBufferWithToken</c>: per token, its id (when <paramref name="writeTokenId"/> or
     /// it has no embedding) or its (per-layer) embedding, zero-padded to the token's stride.</summary>
@@ -1549,6 +1631,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         internal Dictionary<string, byte[]>? LocalOrRecurrentState;
         /// <summary>The batch size of the state it was copied from (GetBatchSize: the decode state's with several heads).</summary>
         internal int LocalOrRecurrentStateBatchSize = 1;
+        /// <summary>lora_id: the LoRA of the context.</summary>
+        internal uint? LoraId;
     }
 
     /// <summary>Port of <c>CloneLocalOrRecurrentState</c>: the decode state's when several output heads ran decode last,
@@ -1596,7 +1680,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         var saved = new SavedContext
         {
             Tokens = _processedTokens.Clone(), RanDecode = RuntimeState.RanDecode, LocalOrRecurrentState = localOrRecurrentState,
-            LocalOrRecurrentStateBatchSize = batchSize,
+            LocalOrRecurrentStateBatchSize = batchSize, LoraId = _loraId,
         };
         saved.Mrope.CopyMropeFrom(RuntimeState);
         return saved;
@@ -1609,6 +1693,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     /// <summary>Port of <c>RestoreContext(ProcessedContext)</c> of a context that <see cref="SaveContext"/> saved.</summary>
     public void RestoreContext(SavedContext context)
     {
+        _loraId = context.LoraId;
         RestoreLocalOrRecurrentState(context.LocalOrRecurrentState, context.LocalOrRecurrentStateBatchSize);
         _processedTokens = context.Tokens.Clone();
         RuntimeState.CurrentStep = _processedTokens.TokenCount;
@@ -1630,10 +1715,12 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         internal bool RanDecode;
         /// <summary>The mRoPE fields of the context's runtime state.</summary>
         internal RuntimeState Mrope = new();
+        /// <summary>The LoRA of the context's processed context.</summary>
+        internal uint? LoraId;
     }
 
     /// <summary>A fresh context with <paramref name="config"/> (what a new session's context handler holds).</summary>
-    public static LlmContext CreateContext(RuntimeConfig config) => new() { Config = config };
+    public static LlmContext CreateContext(RuntimeConfig config, uint? loraId = null) => new() { Config = config, LoraId = loraId };
 
     /// <summary>Port of <c>CloneContext</c>.</summary>
     public LlmContext CloneContext()
@@ -1647,6 +1734,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
             Config = new RuntimeConfig { SamplerParams = RuntimeConfig.SamplerParams?.Clone(), OutputHeads = RuntimeConfig.OutputHeads },
             CurrentStep = RuntimeState.CurrentStep,
             RanDecode = RuntimeState.RanDecode,
+            LoraId = _loraId,
         };
         context.Mrope.CopyMropeFrom(RuntimeState);
         return context;
@@ -1663,6 +1751,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
             Config = new RuntimeConfig { SamplerParams = c.Config.SamplerParams?.Clone(), OutputHeads = c.Config.OutputHeads },
             CurrentStep = c.CurrentStep,
             RanDecode = c.RanDecode,
+            LoraId = c.LoraId,
         };
         copy.Mrope.CopyMropeFrom(c.Mrope);
         return copy;
@@ -1675,13 +1764,15 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         internal ProcessedTokens Tokens = new();
         internal Dictionary<string, byte[]>? State;
         internal int StateBatchSize = 1;
+        /// <summary>lora_id: the LoRA of the context.</summary>
+        internal uint? LoraId;
     }
 
     /// <summary>CloneContext()->RetrieveProcessedContext(): a copy of the processed tokens and KV state.</summary>
     public override ProcessedContext CloneProcessedContext()
     {
         var (state, batchSize) = CloneState();
-        return new() { Tokens = _processedTokens.Clone(), State = state, StateBatchSize = batchSize };
+        return new() { Tokens = _processedTokens.Clone(), State = state, StateBatchSize = batchSize, LoraId = _loraId };
     }
 
     /// <summary>Port of <c>GetRuntimeConfig</c>: a copy.</summary>
@@ -1708,7 +1799,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         var context = new LlmContext
         {
             Tokens = processedContext?.Tokens ?? new ProcessedTokens(), State = processedContext?.State,
-            StateBatchSize = processedContext?.StateBatchSize ?? 1, Config = runtimeConfig,
+            StateBatchSize = processedContext?.StateBatchSize ?? 1, Config = runtimeConfig, LoraId = processedContext?.LoraId,
             CurrentStep = runtimeState.CurrentStep, RanDecode = runtimeState.RanDecode,
         };
         context.Mrope.CopyMropeFrom(runtimeState);
@@ -1719,6 +1810,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     /// the executor is reset.</summary>
     public void RestoreContext(LlmContext context)
     {
+        _loraId = context.LoraId;
         UpdateRuntimeConfig(context.Config);
         OnContextSwitch();
         if (context.CurrentStep > 0 && context.State is not null)
@@ -1741,8 +1833,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         _speculativeDecodingController.OnContextSwitch();
     }
 
-    /// <summary>The processed context of <c>CreateNewContext</c>: no processed tokens and no KV state.</summary>
-    public override ProcessedContext CreateNewProcessedContext() => new();
+    /// <summary>The processed context of <c>CreateNewContext(lora_id, ...)</c>: no processed tokens and no KV state.</summary>
+    public override ProcessedContext CreateNewProcessedContext(uint? loraId) => new() { LoraId = loraId };
 
     /// <summary>Port of <c>Reset</c>.</summary>
     public override void Reset()
@@ -1776,5 +1868,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         _compiled.Dispose();
         _embeddingLookup?.Dispose();
         _perLayerEmbeddingLookup?.Dispose();
+        foreach (var m in _zeroLoraBuffersBySignature.Values) foreach (var b in m.Values) b.Dispose();
+        _loraManager?.Dispose();
     }
 }

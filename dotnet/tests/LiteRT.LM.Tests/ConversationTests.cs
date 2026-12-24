@@ -162,7 +162,7 @@ internal sealed class ScriptedLlmExecutor : LlmExecutor
 
     public override ProcessedTokens ProcessedTokens => _processedTokens;
 
-    public override ExecutorProcessedContext CreateNewProcessedContext() => new Context(0);
+    public override ExecutorProcessedContext CreateNewProcessedContext(uint? loraId) => new Context(0);
 
     public override ExecutorProcessedContext CloneProcessedContext() => new Context(_currentStep);
 

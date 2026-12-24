@@ -42,6 +42,10 @@ public sealed class LlmExecutorSettings
     public AdvancedSettings? AdvancedSettings { get; set; }
     /// <summary>The engine's default speculative decoding (MTP) configuration.</summary>
     public SpeculativeDecodingConfig SpeculativeDecodingConfig { get; set; } = new();
+    /// <summary>Port of <c>GetLoraRank</c> / <c>SetLoraRank</c>: the LoRA rank, 0 when LoRA is disabled (the default).
+    /// Upstream's GPU backends size their LoRA inputs with it; the CPU executor takes the rank from the model's LoRA
+    /// inputs.</summary>
+    public uint LoraRank { get; set; }
 
     /// <summary>Port of <c>GetEffectiveSpeculativeDecodingMode</c>: the configured mode, otherwise Off. Port note: the
     /// deprecated <c>AdvancedSettings::enable_speculative_decoding</c> is not ported.</summary>

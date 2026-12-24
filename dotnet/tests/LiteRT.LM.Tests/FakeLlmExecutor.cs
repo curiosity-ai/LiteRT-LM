@@ -287,7 +287,7 @@ internal class FakeLlmExecutor : LlmExecutor
 
     public override int CurrentStep => _currentStep;
 
-    public override ExecutorProcessedContext CreateNewProcessedContext() => new FakeProcessedContext();
+    public override ExecutorProcessedContext CreateNewProcessedContext(uint? loraId) => new FakeProcessedContext { LoraId = loraId };
 
     /// <summary>Port of <c>RestoreContext(LlmContext)</c>: does nothing.</summary>
     public override void RestoreContext(ExecutorProcessedContext? processedContext, RuntimeConfig runtimeConfig, RuntimeState runtimeState) { }

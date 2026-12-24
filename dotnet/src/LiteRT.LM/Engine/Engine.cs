@@ -73,7 +73,7 @@ public sealed class Engine : IDisposable
 {
     private readonly LlmExecutor _executor;
     private readonly VisionLiteRtCompiledModelExecutor? _visionExecutor;
-    private readonly AudioLiteRtCompiledModelExecutor? _audioExecutor;
+    private readonly AudioExecutorBase? _audioExecutor;
     private readonly Func<string, Model?> _getModel;
     /// <summary>The model resources the engine was created from (owned by the engine; null for the test seams).</summary>
     private ModelResources? _modelResources;
@@ -89,7 +89,7 @@ public sealed class Engine : IDisposable
     public EngineSettings Settings { get; }
 
     private Engine(EngineSettings settings, Tokenizer.Tokenizer tokenizer, LlmMetadata? metadata, LlmExecutor executor,
-        VisionLiteRtCompiledModelExecutor? visionExecutor, AudioLiteRtCompiledModelExecutor? audioExecutor, Func<string, Model?> getModel,
+        VisionLiteRtCompiledModelExecutor? visionExecutor, AudioExecutorBase? audioExecutor, Func<string, Model?> getModel,
         BenchmarkInfo? benchmarkInfo = null)
     {
         _benchmarkInfo = benchmarkInfo;
@@ -129,7 +129,7 @@ public sealed class Engine : IDisposable
     /// executor) without metadata or vision executor, and with <paramref name="audioExecutor"/> if given. Its sessions come from
     /// <see cref="CreateSessionAdvanced"/> (SessionAdvanced::Create).</summary>
     internal static Engine CreateForTesting(Tokenizer.Tokenizer tokenizer, LlmExecutor executor, EngineSettings? settings = null,
-        AudioLiteRtCompiledModelExecutor? audioExecutor = null) =>
+        AudioExecutorBase? audioExecutor = null) =>
         new(settings ?? new EngineSettings(), tokenizer, null, executor, null, audioExecutor, _ => null);
 
     /// <summary>Creates an engine from a .litertlm file (port of <c>EngineFactory::CreateDefault</c> on the CPU).</summary>
@@ -477,14 +477,14 @@ public sealed class Engine : IDisposable
         throw LiteRtLmException.InvalidArgument("Vision executor should not be null, please TryLoadingVisionExecutor() first.");
 
     /// <summary>Port of <c>ResourceManager::AcquireAudioExecutor</c>.</summary>
-    internal AudioLiteRtCompiledModelExecutor AcquireAudioExecutor() => _audioExecutor ??
+    internal AudioExecutorBase AcquireAudioExecutor() => _audioExecutor ??
         throw LiteRtLmException.InvalidArgument("Audio executor should not be null, please TryLoadingAudioExecutor() first.");
 
     /// <summary>The vision executor, null when image input is disabled.</summary>
     public VisionLiteRtCompiledModelExecutor? VisionExecutor => _visionExecutor;
 
     /// <summary>The audio executor, null when audio input is disabled.</summary>
-    public AudioLiteRtCompiledModelExecutor? AudioExecutor => _audioExecutor;
+    public AudioExecutorBase? AudioExecutor => _audioExecutor;
 
     /// <summary>Port of <c>GetVisionExecutorProperties</c> (GetVisionExecutorPropertiesFromModelResources).</summary>
     public VisionExecutorProperties GetVisionExecutorProperties() =>
@@ -644,13 +644,17 @@ public sealed class Engine : IDisposable
     {
         // The session's context handler starts with a fresh context; it is restored when the session first runs. The
         // audio context needs no executor state (CreateNewContext builds a fresh one).
-        // CreateContextHandler loads the audio executor first; RegisterNewSession then checks both modalities.
+        // CreateContextHandler assigns the session's LoRA ids (loading new LoRAs) and loads the audio executor first;
+        // RegisterNewSession then checks both modalities.
+        uint? loraId = AssignSessionLoras(config);
         if (config.AudioModalityEnabled) TryLoadingAudioExecutor();
         var audioContext = CreateAudioContext(config);
         if (config.VisionModalityEnabled) TryLoadingVisionExecutor();
-        // ContextHandler::Create(CreateNewContext(...)): a fresh processed context of its own, the session's runtime config
-        // and a new runtime state.
-        session.InitializeContextHandler(new SharedProcessedContext(_executor.CreateNewProcessedContext()),
+        // ContextHandler::Create(CreateNewContext(lora_id, ...)): a fresh processed context of its own, the session's
+        // runtime config and a new runtime state.
+        // Port note: without the executor lock (upstream holds executor_mutex_): a new context reads no executor state,
+        // and the port's tasks hold the lock for their whole run (a decode can wait for the caller creating a session).
+        session.InitializeContextHandler(new SharedProcessedContext(_executor.CreateNewProcessedContext(loraId)),
             new RuntimeConfig { SamplerParams = config.SamplerParams, OutputHeads = config.NumOutputCandidates }, new RuntimeState());
         session.Sampler = CreateExternalSampler(config);
         session.AudioContext = audioContext;
@@ -691,7 +695,98 @@ public sealed class Engine : IDisposable
     {
         if (!config.AudioModalityEnabled) return null;
         var audio = AcquireAudioExecutor();
-        return audio.GetAudioExecutorProperties().IsStreamingModel ? audio.CreateNewContext() : null;
+        // A session without an audio LoRA turns off the LoRA of an earlier session.
+        if (config.AudioScopedLoraFile is null)
+        {
+            try
+            {
+                audio.UseLoRA(null);
+            }
+            catch (LiteRtLmException e) when (e.Code == StatusCode.Unimplemented)
+            {
+            }
+        }
+        AudioExecutorProperties properties;
+        try
+        {
+            properties = audio.GetAudioExecutorProperties();
+        }
+        catch (LiteRtLmException e) when (e.Code == StatusCode.Unimplemented)
+        {
+            return null;
+        }
+        return properties.IsStreamingModel ? audio.CreateNewContext() : null;
+    }
+
+    // lora_mutex_ and lora_hash_to_id_: the LoRA id of each LoRA key (a LoRA path or a scoped file's identity).
+    private readonly object _loraLock = new();
+    private readonly Dictionary<string, uint> _loraHashToId = new(StringComparer.Ordinal);
+
+    /// <summary>Port of <c>ResourceManager::AssignLoraId</c>: the LoRA id of <paramref name="loraPath"/> (a new one for a
+    /// new path), a new id for a scoped file without a path (used once), null without either.</summary>
+    internal uint? AssignLoraId(string loraPath, bool hasScopedLoraFile)
+    {
+        lock (_loraLock) return AssignLoraIdLocked(loraPath, hasScopedLoraFile);
+    }
+
+    private uint? AssignLoraIdLocked(string loraPath, bool hasScopedLoraFile)
+    {
+        if (loraPath.Length == 0 && !hasScopedLoraFile) return null;
+        uint? loraId = null;
+        if (loraPath.Length > 0)
+        {
+            // A LoRA given by both a path and a scoped file uses the path as the key.
+            if (!_loraHashToId.ContainsKey(loraPath)) _loraHashToId[loraPath] = (uint)_loraHashToId.Count;
+            loraId = _loraHashToId[loraPath];
+        }
+        else if (hasScopedLoraFile)
+        {
+            // A scoped file without a path is assumed to be used only once: a unique id for this session.
+            uint nextId = (uint)_loraHashToId.Count;
+            loraId = nextId;
+            _loraHashToId[$"scoped_lora:{nextId}"] = nextId;
+        }
+        return loraId;
+    }
+
+    /// <summary>The LoRA part of <c>ResourceManager::CreateContextHandler</c>: the LoRA id of the session's LoRA (the
+    /// LLM executor loads a LoRA file it has not seen), and the audio LoRA, which the audio executor loads (if new) and
+    /// uses. Port note: upstream's open-source build fails a session with a LoRA ("Lora is not supported.") where the
+    /// internal build loads it into the LLM executor; the port loads it (see LlmLiteRtCompiledModelExecutor).</summary>
+    private uint? AssignSessionLoras(SessionConfig config)
+    {
+        uint? loraId = null;
+        if (config.ScopedLoraFile is { } loraFile)
+        {
+            lock (_loraLock)
+            {
+                string loraKey = ScopedLoraKey.Get("scoped_lora:", loraFile);
+                bool loraIsLoaded = loraKey.Length > 0 && _loraHashToId.ContainsKey(loraKey);
+                uint candidateLoraId = loraIsLoaded ? _loraHashToId[loraKey] : (uint)_loraHashToId.Count;
+                if (!loraIsLoaded)
+                {
+                    var modelAssets = ModelAssets.Create(loraFile, modelPath: "");
+                    lock (ExecutorLock) _executor.LoadLoRA(candidateLoraId, modelAssets);
+                }
+                loraId = AssignLoraIdLocked(loraKey, hasScopedLoraFile: true);
+            }
+        }
+        // Find the audio LoRA id.
+        if (config.AudioScopedLoraFile is { } audioLoraFile)
+        {
+            TryLoadingAudioExecutor();
+            lock (_loraLock)
+            {
+                var audioExecutor = AcquireAudioExecutor();
+                string audioLoraKey = ScopedLoraKey.Get("scoped_audio_lora:", audioLoraFile);
+                bool audioLoraIsLoaded = audioLoraKey.Length > 0 && _loraHashToId.ContainsKey(audioLoraKey);
+                uint candidateAudioLoraId = audioLoraIsLoaded ? _loraHashToId[audioLoraKey] : (uint)_loraHashToId.Count;
+                if (!audioLoraIsLoaded) audioExecutor.LoadLoRA(candidateAudioLoraId, ModelAssets.Create(audioLoraFile, modelPath: ""));
+                uint? audioLoraId = AssignLoraIdLocked(audioLoraKey, hasScopedLoraFile: true);
+                audioExecutor.UseLoRA(audioLoraId!.Value);
+            }
+        }
+        return loraId;
     }
 
     /// <summary>Port of <c>ResourceManager::AcquireExecutorWithContextHandler</c>: gives the executor to

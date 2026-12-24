@@ -6,7 +6,9 @@
 // UnimplementedError("<method> not implemented for backend: <name>") throw that error. The executor's contexts are
 // opaque ExecutorProcessedContext objects (upstream's ProcessedContext): the processed context that SaveContext
 // returns, and the one that context handlers share (CloneContext / RestoreContext(LlmContext), split into a processed
-// context, a runtime config and a runtime state as the port's resource management keeps them). Not ported: LoRA,
+// context, a runtime config and a runtime state as the port's resource management keeps them). LoadLoRA / UseLoRA:
+// port note, upstream's open-source LlmExecutorBase has no LoRA loading (it is internal-only there, like the audio
+// executor's in AudioExecutorBase); the port adds them with the audio executor's defaults. Not ported:
 // FillVisionEmbeddings, SetRunOptions, profiling and the cumulative stats (the compiled model executor exposes them
 // itself).
 using LiteRT.LM.Components;
@@ -117,8 +119,16 @@ public abstract class LlmExecutor : IDisposable
     /// <summary>Port of <c>Reset</c>.</summary>
     public virtual void Reset() => throw NotImplemented("Reset");
 
-    /// <summary>The processed context of <c>CreateNewContext</c>: a fresh one.</summary>
-    public virtual ExecutorProcessedContext CreateNewProcessedContext() => throw NotImplemented("CreateNewContext");
+    /// <summary>The processed context of <c>CreateNewContext(lora_id, runtime_config)</c>: a fresh one, which uses the
+    /// LoRA of <paramref name="loraId"/> (null: none).</summary>
+    public virtual ExecutorProcessedContext CreateNewProcessedContext(uint? loraId) => throw NotImplemented("CreateNewContext");
+
+    /// <summary>Loads the LoRA of <paramref name="modelAssets"/> under <paramref name="loraId"/> without using it (see the
+    /// port note at the top of the file).</summary>
+    public virtual void LoadLoRA(uint loraId, ModelAssets modelAssets) => throw LiteRtLmException.Unimplemented("Not implemented.");
+
+    /// <summary>Makes the current context use the LoRA of <paramref name="loraId"/> (null: no LoRA).</summary>
+    public virtual void UseLoRA(uint? loraId) => throw LiteRtLmException.Unimplemented("Not implemented.");
 
     /// <summary>The processed context of <c>CloneContext</c>: a copy of the executor's.</summary>
     public virtual ExecutorProcessedContext CloneProcessedContext() => throw NotImplemented("GetContext");

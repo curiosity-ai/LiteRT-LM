@@ -4,7 +4,7 @@
 //
 // Port notes: the graph-run-callback tests (GraphRunCallbacksSeeTheVerifyPasses, ReturnsTheCommittedPassesWhenCancelled)
 // and the multimodal-placeholder test are not ported: the port has no graph run callbacks, and its prefill takes no
-// multimodal sentinel tokens on these models. The LoRA variant is not ported (the port has no LoRA support); the
+// multimodal sentinel tokens on these models. The LoRA variant (no verify signature) runs DoesNotVerifyDraftsWithoutSupport; the
 // ring-buffer variant, which needs its executor metadata, runs the decode cases in ExecutorFakeLmTests. Cancellation is a
 // CancellationToken.
 using LiteRT;
@@ -37,6 +37,7 @@ public sealed class ExecutorDraftVerificationTests
     public static IEnumerable<object[]> NotVerifying() =>
     [
         [new Case("TokenInputWithoutVerify", "checksum_fake_lm_no_verify.tflite", null, false)],
+        [new Case("TokenInputWithLoraParamTensor", "checksum_fake_lm_lora.tflite", null, false)],
         [new Case("RecurrentState", "checksum_fake_lm_recurrent.tflite", null, false, "cannot be rewound", Recurrent: true)],
     ];
 

@@ -154,7 +154,17 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] `EmbeddingLookup` (text embeddings from a TFLite embedder section): see `EmbeddingLookupText` /
       `EmbeddingLookupManager` under Phase 4
 - [x] Constrained decoding (llguidance): see "LLGuidance (pure C#)" stage 3
-- [ ] LoRA manager — later
+- [x] LoRA (2026-12-24): `LoraData` (`Util/LoraData.cs`: LoRA .tflite files read from a path, a scoped file, memory-mapped
+      per tensor, or a caller's buffer; `lora_rank` metadata), `lora_util` (`Util/LoraUtil.cs`:
+      `MemoryMappedFileWithAutoAlignment`, `MmapBufferRef` / `BufferRef` / `OwningBufferRef`, `IsLoRAInputName` /
+      `IsLoRABufferInputName`, the lora_param_tensor channel range; `MemoryMappedFile.GetOffsetAlignment`), `LoRA`
+      (`Components/Lora.cs`: buffers per signature, shared across signatures whose buffer types allow it, zero-filled
+      inputs missing from a partial LoRA, InvalidArgument for a LoRA matching none) and `LoraManager`. LiteRT API added
+      for it (packages repacked 2026-12-24): `TensorBuffer.Duplicate` / `Get` / `Clear` (reference-counted handles),
+      `CompiledModel.GetSignatureKeys` / `GetSignatureInputNames` / `GetSignatureOutputNames` /
+      `GetInputBufferRequirements(signature key, input name)`, `FlatBufferModel.VerifyAndBuildFromBuffer(byte*, long)`
+      (no copy). Ported tests: lora_util_test, lora_data_test (the 3 load types), lora_test, lora_manager_test (all
+      cases; `LoraTests.cs`). The executor, audio executor and engine parts: see "Executor: LoRA" (Phase 4)
 - [x] Streamed model loading (2026-12-24): `FileDataStream`, `LitertLmStreamingLoader` (+ `HeaderPreamble`,
       `SectionInfo`), `StreamedWeightsUploader` (`Util/`); `EngineSettings.ModelAssets` (a DataStream asset takes
       `EngineAdvancedImpl::CreateStreamingWeights`: sections read in offset order into `ModelResourcesStreaming`, the
@@ -213,7 +223,32 @@ add discovered work. See `CLAUDE.md` for conventions.
       litert_compiled_model_executor_utils_test (`AttentionMaskUtilsTests`, not FillParallelDrafterAttentionMask: no
       parallel drafter) and the decode / prefill / rewind / restore cases of the checksum fake LM test on all its variants
       including the ring buffer (`ExecutorFakeLmTests`, upstream's FakeLmModelResources with FakeLmRingExecutorMetadata)
-- [ ] Executor: LoRA
+- [x] Executor: LoRA (2026-12-24): the LoRA inputs get no buffers of their own (the port's `IsLoRABufferInputName` was
+      a "lora_" prefix check: query/key/value/post_w_prime_* inputs got decode buffers and lora_param_tensor stayed zero);
+      every graph run (prefill, decode, verify) binds the current context's LoRA (`LoadLoRA` / `UseLoRA` on
+      `LlmExecutor`, a `LoraManager` for the decode signature) or `BindZeroLoRABuffers` (zero weights, lora_param_tensor
+      channel range, cached per signature); the LoRA id is in the processed context (`CreateNewProcessedContext(lora_id)`,
+      cloned / saved / restored with it). The audio executor's `LoadLoRA` / `UseLoRA` (encoder LoraManager on
+      "serving_default", UseLoRA(null) rebinds zero buffers and a new lora_param_tensor, Encode binds the LoRA's buffers);
+      `AudioExecutorBase` has upstream's contexts / properties / LoRA virtuals and the engine takes any audio executor.
+      Engine / session: `SessionConfig.ScopedLoraFile` / `AudioScopedLoraFile`, ResourceManager's LoRA ids
+      (`AssignLoraId`, `GetScopedLoraKey` by file identity: statx / fstat / GetFileInformationByHandle through P/Invoke,
+      `Engine/ScopedLoraKey.cs`; loads a new file, shares a seen one, retries after a failed load; a session without an
+      audio LoRA turns the audio LoRA off); `LlmExecutorSettings.LoraRank`, `AudioExecutorSettings.LoraRank` /
+      `SupportedLoraRanks` (unused on CPU). Port notes: upstream's open-source build strips the LLM executor's LoRA
+      binding ("internal-only LoRA manager") and its resource manager fails a session LoRA ("Lora is not supported.");
+      the litert-lm-api wheel applies it, and the port follows the wheel. Bound buffers are not duplicated per run.
+      Ported tests: the TokenInputWithLoraParamTensor variant of FakeLmExecutorTest (all its decode / prefill / rewind /
+      restore cases, `ExecutorFakeLmTests`) and of DoesNotVerifyDraftsWithoutSupport, FakeLmLoraParamTensorTest,
+      audio's UseLoRANulloptRepopulatesLoRAParamTensor (and the UseLoRA(null) of StreamingEncoder_LoRAInputNotPartOf
+      StreamingState), engine_settings_test's SetAndGetScopedLoraFile / SetAndGetAudioScopedLoraFile, execution_manager_test's
+      RegisterNewSessionDeduplicatesAudioScopedLoraFiles / RegisterNewSessionRetriesAudioScopedLoraAfterLoadFailure
+      (`SessionLoraTests`, with port additions for the LLM LoRA). Goldens vs the engine (`tools/golden/make_lora_golden.py`,
+      `tests/golden/lora/test_lm_lora.json`, 29 cases on test_lm_lora.litertlm: greedy / seeded decodes and scoring with
+      no / all-ones / all-twos LoRA, five interleaved sessions with different LoRAs, a clone of a LoRA session) match
+      exactly (`LoraGoldenTests`). Not recorded: a LoRA whose tensor names match none of the model's inputs, which the
+      wheel applies (test_gpu_lora_rank32_f16_all_ones.tflite's GPU names on test_lm_lora) where upstream's lora.cc fails;
+      the engine-level `LoraRankConfig` of the Python binding (GPU only)
 - [x] Executor: several output heads (2026-12-24): a decode signature whose logits have a batch > 1 gets the decode state
       (decode_state_, `LitertState` of the decode signature with one entry per head; MTP needs one head) and starts with
       output_heads = that batch; `PrepareFirstDecode` broadcasts the processed tokens (`BroadcastTokenCandidates`) and
@@ -258,15 +293,15 @@ add discovered work. See `CLAUDE.md` for conventions.
       llm_litert_compiled_model_executor_checksum_fake_lm_test. Engine goldens (`tests/golden/speculative/`, 13 cases:
       on / off / adaptive, greedy / sampled, lenience, output and context limits) match exactly; greedy speculative
       decoding equals plain decoding. Not ported: GPU drafter options, graph-run callbacks, the multimodal draft checks
-      (no sentinel tokens in the port's text prefill), the LoRA fake LM (the ring-buffer one: see local masks)
+      (no sentinel tokens in the port's text prefill) (the ring-buffer and LoRA fake LMs: see local masks and LoRA)
 - [x] Vision executor (`Executor/Vision`): `VisionLiteRtCompiledModelExecutor` with the single-tensor and map-based
       `Encode` (signature selection by patch count, mask / shrink-factor row counts, adapter feeding, grid sizes),
       `GetVisionEncoderVariants`, `GetVisionExecutorPropertiesFromModelResources`. The dummy vision models' outputs
       match the TFLite interpreter (`tools/golden/make_vision_golden.py`); upstream's executor tests that use them and
       `GetVisionEncoderVariantsTest` (models from `tools/golden/make_vision_signature_models.py`) are ported
 - [x] Audio executor (`Executor/Audio`): static and streaming encoders, adapter, chunking with overlap / first-chunk
-      padding, spectrogram buffering and Flush, streaming contexts, the LoRA parameter tensor. 39 of the 47 upstream
-      executor tests are ported and pass (the rest need GPU / NPU, run options, profiling or LoRA loading)
+      padding, spectrogram buffering and Flush, streaming contexts, the LoRA parameter tensor, LoRA loading (LoadLoRA / UseLoRA).
+      40 of the 47 upstream executor tests are ported and pass (the rest need GPU / NPU, run options or profiling)
 - [x] `EmbeddingLookupText` (single-token and windowed embedders, default embedding padding); matches the TFLite
       interpreter on test_embedding's embedder. (Upstream's Python EmbeddingEngine fails on that model: its tokenizer
       produces ids beyond the 100-token embedder.)
@@ -274,7 +309,8 @@ add discovered work. See `CLAUDE.md` for conventions.
       embedding lookup tests are ported and pass (the windowed cast embedders are rebuilt by
       `tools/golden/make_windowed_cast_embedder_models.py`); the 3 external weight cases too (see TFLiteWeights
       sections, Phase 1): all 110 pass
-- [ ] `input_embeddings` prefill in the LLM executor; LoRA loading (`LoraManager`)
+- [ ] `input_embeddings` prefill in the LLM executor
+- [x] LoRA loading (`LoraManager`): see "Executor: LoRA"
 - [x] External weight scoped files and in-memory weight maps in the LiteRT Options (LiteRT `Options.SetExternalWeightScopedFile`,
       `SetWeightInMemoryMap`; packages repacked 2026-12-24)
 

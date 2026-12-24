@@ -1,0 +1,417 @@
+{
+ "model": "runtime/testdata/test_lm_lora.litertlm",
+ "max_num_tokens": 32,
+ "cases": [
+  {
+   "lora": null,
+   "prompt": "Hello",
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "tzemvdo"
+   ]
+  },
+  {
+   "lora": null,
+   "prompt": "Hello",
+   "sampler": {
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "tzemvdo"
+   ]
+  },
+  {
+   "lora": null,
+   "prompt": "Hello",
+   "scoring": [
+    " the"
+   ],
+   "scores": [
+    -40.023006439208984
+   ],
+   "token_lengths": [
+    4
+   ]
+  },
+  {
+   "lora": null,
+   "prompt": "Hi",
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "knrwahpy"
+   ]
+  },
+  {
+   "lora": null,
+   "prompt": "Hi",
+   "sampler": {
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "knrwahpy"
+   ]
+  },
+  {
+   "lora": null,
+   "prompt": "Hi",
+   "scoring": [
+    " the"
+   ],
+   "scores": [
+    -40.023006439208984
+   ],
+   "token_lengths": [
+    4
+   ]
+  },
+  {
+   "lora": null,
+   "prompt": "def f",
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "kqxdmwfr"
+   ]
+  },
+  {
+   "lora": null,
+   "prompt": "def f",
+   "sampler": {
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "kqxdmwfr"
+   ]
+  },
+  {
+   "lora": null,
+   "prompt": "def f",
+   "scoring": [
+    " the"
+   ],
+   "scores": [
+    -40.023006439208984
+   ],
+   "token_lengths": [
+    4
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_ones.tflite",
+   "prompt": "Hello",
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "uhq ⁇ jvg"
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_ones.tflite",
+   "prompt": "Hello",
+   "sampler": {
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "uhq ⁇ jvg"
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_ones.tflite",
+   "prompt": "Hello",
+   "scoring": [
+    " the"
+   ],
+   "scores": [
+    -40.023006439208984
+   ],
+   "token_lengths": [
+    4
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_ones.tflite",
+   "prompt": "Hi",
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "lpu ⁇ fnwe"
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_ones.tflite",
+   "prompt": "Hi",
+   "sampler": {
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "lpu ⁇ fnwe"
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_ones.tflite",
+   "prompt": "Hi",
+   "scoring": [
+    " the"
+   ],
+   "scores": [
+    -40.023006439208984
+   ],
+   "token_lengths": [
+    4
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_ones.tflite",
+   "prompt": "def f",
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "ls ⁇ hramz"
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_ones.tflite",
+   "prompt": "def f",
+   "sampler": {
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "ls ⁇ hramz"
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_ones.tflite",
+   "prompt": "def f",
+   "scoring": [
+    " the"
+   ],
+   "scores": [
+    -40.023006439208984
+   ],
+   "token_lengths": [
+    4
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_twos.tflite",
+   "prompt": "Hello",
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "vbkudpao"
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_twos.tflite",
+   "prompt": "Hello",
+   "sampler": {
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "vbkudpao"
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_twos.tflite",
+   "prompt": "Hello",
+   "scoring": [
+    " the"
+   ],
+   "scores": [
+    -40.023006439208984
+   ],
+   "token_lengths": [
+    4
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_twos.tflite",
+   "prompt": "Hi",
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "mrxcktbm"
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_twos.tflite",
+   "prompt": "Hi",
+   "sampler": {
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "mrxcktbm"
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_twos.tflite",
+   "prompt": "Hi",
+   "scoring": [
+    " the"
+   ],
+   "scores": [
+    -40.023006439208984
+   ],
+   "token_lengths": [
+    4
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_twos.tflite",
+   "prompt": "def f",
+   "sampler": {
+    "top_k": 1
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "mublwgtf"
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_twos.tflite",
+   "prompt": "def f",
+   "sampler": {
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 8,
+   "texts": [
+    "mublwgtf"
+   ]
+  },
+  {
+   "lora": "runtime/testdata/test_lora_rank32_f16_all_twos.tflite",
+   "prompt": "def f",
+   "scoring": [
+    " the"
+   ],
+   "scores": [
+    -40.023006439208984
+   ],
+   "token_lengths": [
+    4
+   ]
+  },
+  {
+   "interleaved": [
+    {
+     "session": 0,
+     "lora": "runtime/testdata/test_lora_rank32_f16_all_ones.tflite",
+     "prefill": "Hello"
+    },
+    {
+     "session": 1,
+     "lora": "runtime/testdata/test_lora_rank32_f16_all_twos.tflite",
+     "prefill": "Hello"
+    },
+    {
+     "session": 2,
+     "lora": null,
+     "prefill": "Hello"
+    },
+    {
+     "session": 0,
+     "lora": "runtime/testdata/test_lora_rank32_f16_all_ones.tflite",
+     "decode": [
+      "uh"
+     ]
+    },
+    {
+     "session": 1,
+     "lora": "runtime/testdata/test_lora_rank32_f16_all_twos.tflite",
+     "decode": [
+      "vbk"
+     ]
+    },
+    {
+     "session": 2,
+     "lora": null,
+     "decode": [
+      "tze"
+     ]
+    },
+    {
+     "session": 3,
+     "lora": "runtime/testdata/test_lora_rank32_f16_all_ones.tflite",
+     "prefill": "Hi"
+    },
+    {
+     "session": 4,
+     "lora": "runtime/testdata/test_lora_rank32_f16_all_twos.tflite",
+     "prefill": "Hi"
+    },
+    {
+     "session": 4,
+     "lora": "runtime/testdata/test_lora_rank32_f16_all_twos.tflite",
+     "decode": [
+      "mrx"
+     ]
+    },
+    {
+     "session": 3,
+     "lora": "runtime/testdata/test_lora_rank32_f16_all_ones.tflite",
+     "decode": [
+      "lpu"
+     ]
+    }
+   ],
+   "max_output_tokens": 3
+  },
+  {
+   "clone": {
+    "lora": "runtime/testdata/test_lora_rank32_f16_all_twos.tflite",
+    "prompt": "Hello",
+    "clone": [
+     "vbku"
+    ],
+    "original": [
+     "vbku"
+    ]
+   },
+   "max_output_tokens": 4
+  }
+ ]
+}

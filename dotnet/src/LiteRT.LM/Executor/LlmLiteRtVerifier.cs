@@ -85,7 +85,7 @@ public static class DraftVerification
     private static bool SameType(RankedTensorType a, RankedTensorType b) =>
         a.ElementType == b.ElementType && a.Layout.Dimensions.AsSpan().SequenceEqual(b.Layout.Dimensions);
 
-    private static bool IsLoRABufferInputName(string name) => name.StartsWith("lora_", StringComparison.Ordinal);
+    private static bool IsLoRABufferInputName(string name) => Util.LoraUtil.IsLoRABufferInputName(name);
 
     private static List<string> SortedNames(IEnumerable<string> names, Func<string, bool> keep)
     {

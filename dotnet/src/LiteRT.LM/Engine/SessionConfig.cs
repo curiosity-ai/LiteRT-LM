@@ -36,6 +36,12 @@ public sealed class SessionConfig
     /// <summary>The session's speculative decoding (MTP) configuration; fields left unset inherit the engine's when the
     /// session is created.</summary>
     public Executor.SpeculativeDecodingConfig SpeculativeDecodingConfig { get; set; } = new();
+    /// <summary>Port of <c>GetScopedLoraFile</c> / <c>SetScopedLoraFile</c>: the LoRA the session applies to the model
+    /// (null: none). Sessions given the same file share one loaded LoRA. The caller keeps the file open while sessions
+    /// are created with it (upstream shares it, shared_ptr).</summary>
+    public Util.ScopedFile? ScopedLoraFile { get; set; }
+    /// <summary>Port of <c>GetAudioScopedLoraFile</c> / <c>SetAudioScopedLoraFile</c>: the LoRA of the audio encoder.</summary>
+    public Util.ScopedFile? AudioScopedLoraFile { get; set; }
 
     /// <summary>Port of <c>EnableConfiguredModalities</c> (c/c_api_internal.cc, what the C API and the Python binding do
     /// for every session / conversation): the modalities whose executor settings the engine has.</summary>

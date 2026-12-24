@@ -95,6 +95,10 @@ public sealed unsafe class MemoryMappedFile : IDisposable
         ? throw LiteRtLmException.OutOfRange($"The mapping ({Length} bytes) is too large for a span.")
         : new(_data, (int)Length);
 
+    /// <summary>Port of <c>MemoryMappedFile::GetOffsetAlignment</c>: the alignment of mapping offsets (the page size;
+    /// the allocation granularity, 64 KiB, on Windows).</summary>
+    public static int GetOffsetAlignment() => OperatingSystem.IsWindows() ? 64 * 1024 : System.Environment.SystemPageSize;
+
     /// <summary>Port of <c>MemoryMappedFile::Create(absl::string_view path)</c>: maps the whole file.</summary>
     public static MemoryMappedFile Create(string path)
     {
