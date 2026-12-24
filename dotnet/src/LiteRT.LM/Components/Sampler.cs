@@ -12,7 +12,12 @@ public abstract class Sampler
     public abstract void SampleToIdAndScore(ReadOnlySpan<float> logits, Span<int> ids, Span<float> scores, ReadOnlySpan<float> uniforms);
 
     /// <summary>Port of <c>SampleToIdAndScoreBuffer</c> on host tensor buffers (float32 or float16 logits).</summary>
-    public void SampleToIdAndScoreBuffer(TensorBuffer logits, TensorBuffer ids, TensorBuffer? scores, ReadOnlySpan<float> uniforms)
+    public void SampleToIdAndScoreBuffer(TensorBuffer logits, TensorBuffer ids, TensorBuffer? scores, ReadOnlySpan<float> uniforms) =>
+        SampleToIdAndScoreBuffer(logits, ids.AsSpan<int>(), scores != null ? scores.AsSpan<float>() : default, uniforms);
+
+    /// <summary><see cref="SampleToIdAndScoreBuffer(TensorBuffer, TensorBuffer, TensorBuffer?, ReadOnlySpan{float})"/>
+    /// with host spans for the ids ([batch, seq]) and the optional scores.</summary>
+    public void SampleToIdAndScoreBuffer(TensorBuffer logits, Span<int> ids, Span<float> scores, ReadOnlySpan<float> uniforms)
     {
         ReadOnlySpan<float> l = logits.TensorType.ElementType switch
         {
@@ -20,7 +25,7 @@ public abstract class Sampler
             ElementType.Float16 => ToFloat32(logits.AsSpan<Half>()),
             _ => throw LiteRtLmException.InvalidArgument("Unsupported logits data type for sampler."),
         };
-        SampleToIdAndScore(l, ids.AsSpan<int>(), scores != null ? scores.AsSpan<float>() : default, uniforms);
+        SampleToIdAndScore(l, ids, scores, uniforms);
     }
 
     private static float[] ToFloat32(ReadOnlySpan<Half> h)
@@ -69,6 +74,9 @@ public sealed class TopPSampler : Sampler
     }
 
     public int BatchSize => _batchSize;
+
+    /// <summary>Whether the scores are the exact log probabilities of the sampled tokens (ComputeExactLogProbs).</summary>
+    public bool ComputeExactLogProbs => _computeExactLogProbs;
 
     public override void SampleToIdAndScore(ReadOnlySpan<float> logits, Span<int> ids, Span<float> scores, ReadOnlySpan<float> uniforms)
     {

@@ -412,10 +412,21 @@ public sealed class Engine : IDisposable
         // and a new runtime state.
         session.InitializeContextHandler(new SharedProcessedContext(_executor.CreateNewProcessedContext()),
             new RuntimeConfig { SamplerParams = config.SamplerParams, OutputHeads = config.NumOutputCandidates }, new RuntimeState());
+        session.Sampler = CreateExternalSampler(config);
         session.AudioContext = audioContext;
         session.BenchmarkInfo = benchmarkInfo;
         Register(session);
         return session;
+    }
+
+    /// <summary>RegisterNewSession's sampler: with UseExternalSampler, the sampler of the session config's backend (CPU
+    /// only), sampler parameters and output candidates (null for TYPE_UNSPECIFIED parameters: the executor samples).</summary>
+    internal static Sampler? CreateExternalSampler(SessionConfig config)
+    {
+        if (!config.UseExternalSampler) return null;
+        if (config.SamplerBackend != Backend.Cpu) throw LiteRtLmException.InvalidArgument("External sampler currently only supports CPU backend.");
+        // Port note: upstream passes the engine's LiteRT environment, which only a GPU sampler uses.
+        return SamplerFactory.CreateSampler(config.SamplerBackend, config.NumOutputCandidates, config.SamplerParams);
     }
 
     /// <summary>Port of <c>ResourceManager::TryLoadingAudioExecutor</c> (the port loads the executor with the engine).</summary>
@@ -682,7 +693,13 @@ public class Session : IDisposable
 
     internal RandomState RandomState { get; set; }
 
-    internal int LastPrefillTokenId { get; set; } = -1;
+    /// <summary>The token the session's next decode starts from (SessionInfo::last_prefill_token_id): the last token of
+    /// the context, see <see cref="ExecutionManager.UpdateLastPrefillTokenId"/>.</summary>
+    internal int LastPrefillTokenId { get; set; }
+
+    /// <summary>The session's external sampler (SessionInfo::sampler), created when the session config sets
+    /// UseExternalSampler; null when the LLM executor samples.</summary>
+    internal Sampler? Sampler { get; set; }
 
     internal StopTokenDetector StopTokenDetector { get; }
 
@@ -1316,7 +1333,7 @@ public class Session : IDisposable
     }
 
     /// <summary>Port of <c>CheckpointInfo</c>.</summary>
-    private sealed record Checkpoint(int Step, SessionState State, HashSet<int> LastTaskIds, int LastPrefillTokenId, ExecutorProcessedContext? Context);
+    private sealed record Checkpoint(int Step, SessionState State, HashSet<int> LastTaskIds, ExecutorProcessedContext? Context);
 
     private readonly Dictionary<string, Checkpoint> _checkpoints = new(StringComparer.Ordinal);
 
@@ -1332,7 +1349,7 @@ public class Session : IDisposable
         lock (_engine.ExecutorLock)
         {
             _engine.EnsureActive(this);
-            _checkpoints[label] = new Checkpoint(_engine.LlmExecutor.CurrentStep, _state, _lastTaskIds, LastPrefillTokenId, null);
+            _checkpoints[label] = new Checkpoint(_engine.LlmExecutor.CurrentStep, _state, _lastTaskIds, null);
         }
     }
 
@@ -1349,8 +1366,9 @@ public class Session : IDisposable
             lock (_engine.ExecutorLock)
             {
                 _engine.EnsureActive(this);
-                LastPrefillTokenId = cp.LastPrefillTokenId;
-                _engine.Locked(this).SetCurrentStep(cp.Step);
+                var executor = _engine.Locked(this);
+                executor.SetCurrentStep(cp.Step);
+                ExecutionManager.UpdateLastPrefillTokenId(executor, this);
             }
         }
     }
@@ -1369,7 +1387,9 @@ public class Session : IDisposable
             lock (_engine.ExecutorLock)
             {
                 _engine.EnsureActive(this);
-                _engine.Locked(this).SetCurrentStep(step);
+                var executor = _engine.Locked(this);
+                executor.SetCurrentStep(step);
+                ExecutionManager.UpdateLastPrefillTokenId(executor, this);
             }
         }
     }
@@ -1384,7 +1404,7 @@ public class Session : IDisposable
             int currentStep = _engine.LlmExecutor.CurrentStep;
             // The context saved with the same label is released first, so that both are not alive at once.
             _checkpoints.Remove(label);
-            _checkpoints[label] = new Checkpoint(currentStep, _state, _lastTaskIds, LastPrefillTokenId, _engine.Locked(this).SaveContext());
+            _checkpoints[label] = new Checkpoint(currentStep, _state, _lastTaskIds, _engine.Locked(this).SaveContext());
         }
     }
 
@@ -1402,10 +1422,11 @@ public class Session : IDisposable
             lock (_engine.ExecutorLock)
             {
                 _engine.EnsureActive(this);
-                LastPrefillTokenId = cp.LastPrefillTokenId;
                 var executor = _engine.Locked(this);
                 executor.SetCurrentStep(cp.Step);
+                ExecutionManager.UpdateLastPrefillTokenId(executor, this);
                 executor.RestoreContext(cp.Context);
+                ExecutionManager.UpdateLastPrefillTokenId(executor, this);
             }
         }
     }

@@ -70,7 +70,12 @@ add discovered work. See `CLAUDE.md` for conventions.
       ties differently (they disagree on 37-68 of 88 tie-heavy cases). Checked against libc++ 18 on those cases
       (`tools/golden/libcxx_algorithms_golden.cc`, `LibcxxAlgorithmsTests`); the libstdc++ ports stay as a tested
       reference. Not covered: introsort's heap-sort fallback after the depth limit (needs adversarial input)
-- [ ] `sampler_factory` (CPU only for now; GPU / WebGPU / Metal top-k samplers later)
+- [x] `sampler_factory` (`Components/SamplerFactory.cs`: `CreateSampler`, `UpdateOrRecreateSampler`; CPU only: a GPU
+      request checks its environment / vocabulary size and falls back to the CPU sampler, as upstream does without a GPU
+      sampler) and sampler_factory_test.cc's CPU / UpdateOrRecreateSampler cases (`SamplerFactoryTests`); `TopPSampler`
+      exposes `ComputeExactLogProbs`
+- [ ] GPU / WebGPU / Metal top-k samplers (top_k_*_sampler, their C API tests, sampler_factory_test's GPU cases,
+      sampler_factory_failed_dlopen_test)
 - [x] k > 1024 top-k: libstdc++ `std::nth_element` (introselect) reproduced; `Sort` / `NthElement` checked against
       g++ 13 results on tie-heavy inputs (`tools/golden/std_algorithms_golden.cc`)
 - [x] `StopTokenDetector`
@@ -107,8 +112,14 @@ add discovered work. See `CLAUDE.md` for conventions.
   inf / nan), divisibleby by zero, the arity of tests, expression descriptions in call block errors
 - [x] Noop prompt template (`prompt_template_noop.cc`: `PromptTemplate.CreateNoop`, Unimplemented Apply /
   GetUndeclaredVariables, unedited source) and prompt_template_noop_test.cc (`PromptTemplateNoopTests`; the move /
-  moved-from steps have no counterpart). Not ported: Conversation's fallback for templates that are Unimplemented
-  (conversation.cc, conversation_lite_test.cc)
+  moved-from steps have no counterpart)
+- [x] Conversation's fallback for templates whose Apply is Unimplemented (conversation.cc's `ApplyFallbackPromptTemplate`:
+  the session config's prompt templates, Gemma 3 / Gemma 4 turn markers for unset roles, image / audio markers) and
+  conversation_lite_test.cc (`ConversationLiteTests`, the lite build's template as `PromptTemplate.CreateNoop`). Fixed on
+  the way: `SessionConfig.LlmModelType` (GetLlmModelType, filled from the metadata by MaybeUpdateAndValidate), which the
+  conversation's data processor config and the fallback read (the port read the metadata's). Not ported: the lite
+  test's checks of the lite build variants (huggingface_tokenizer_noop, parser_utils_lite,
+  model_data_processor_factory_lite): the port links the full build only
 - [x] `ModelResources` (`Components/ModelResources*.cs`: the base class with the model type wire strings, litert_lm,
       task, hf_dir with `ModelResourcesRegistry`, streaming) over the ported `LitertLmLoader`,
       `ModelAssetBundleResources` (zip central directory read by the port), `ModelAssets`, `ScopedFile` /
@@ -250,7 +261,17 @@ add discovered work. See `CLAUDE.md` for conventions.
       cannot set channels and fake_gemma4 defines none, so the forced end is checked against the unit tests and a
       port-only conversation test, not against the engine
 - [x] LLGuidance constraints (`DecodeConfig.Constraint`, wrapped by the thinking budget constraint like Tasks::Decode)
-- [ ] External samplers
+- [x] External samplers: `SessionConfig.UseExternalSampler` / `SamplerBackend` (resolved by MaybeUpdateAndValidate from
+      the sampler parameters, the metadata or the main backend), the session's sampler (RegisterNewSession, CPU only; a
+      clone gets its own), Tasks::Decode's external path (DecodeLogits, constraints on the logits, uniforms from the
+      session's random state, sampled scores and their per-candidate mean, PrefillLastSampledTokens at the end and on
+      cancellation, no draft verification) from the session's last prefill token. Fixed on the way:
+      `UpdateLastPrefillTokenId` after prefills, rewinds (SetCurrentStep) and context restores, from the executor's
+      processed tokens (the port kept the last prefill token in its checkpoints, which upstream's don't have), 0 for an
+      empty context. Ported: tasks_test's TasksCustomSamplingTest decode cases and the ExternalSampling draft case
+      (`TasksTests`), session_advanced_test's *WithExternalSampler cases (`SessionAdvancedTests`), engine_settings_test's
+      sampler backend cases (`SessionConfigSamplerBackendTests`); port additions on test_lm (`ExternalSamplerSessionTests`:
+      a greedy external sampler matches the executor's sampling over two turns)
 - [x] Ported `stop_token_detector_test.cc` (`StopTokenDetectorTests`), `buffered_streaming_detokenizer_test.cc`
       (`BufferedStreamingDetokenizerTests`)
 - [x] Ported `tasks_test.cc` (`TasksTests`) and `session_advanced_test.cc` (`SessionAdvancedTests`) on the fake executor.
@@ -263,7 +284,7 @@ add discovered work. See `CLAUDE.md` for conventions.
       after a prefill that doesn't fit (ForgetPrefillIfInputDoesNotFit), lends its random state to prefills, and has
       `RewindToStep`. The TimeoutExecutionManager cases (the four *TimeoutCancelsAndAvoidsStackUseAfterFree, the three
       Destroy* waits) run on `ExecutionManager.TimeoutForTesting` (waits with a set status, held tasks, recorded waits /
-      cancels / releases). Not ported: the external sampler cases, the fake engine cases (GetEnvironment,
+      cancels / releases). Not ported: the fake engine cases (GetEnvironment,
       ClonedSessionPreservesEngine), PrefillPreprocessedContentsExecutionManagerUnavailable and
       DestroyWhenExecutionManagerExpiredDoesNotCrash (the port's sessions hold their engine)
 - [x] Async session API (`Engine/ExecutionManager.cs`, port of ThreadedExecutionManager's task graph: task states,

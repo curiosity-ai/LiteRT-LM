@@ -11,7 +11,6 @@
 //   session's WaitUntilDone covers them). Dispose from inside a turn (e.g. in its callback, or after the end-of-turn
 //   chunk of a synchronous stream) completes when that turn returns, since the turn holds the engine and the
 //   conversation's queued turns cannot run before.
-// - Not ported yet: the fallback for templates that fail with Unimplemented (only the noop template does).
 using System.Text.Json.Nodes;
 using Litert.Lm.Proto;
 using LiteRT.LM.Components;
@@ -130,7 +129,7 @@ public sealed class ConversationConfig
         if (engine.Settings.BenchmarkParams is { NumPrefillTokens: > 0 }) filterChannelContentFromKvCache = false;
 
         DataProcessorConfig processorConfig = OverwriteProcessorConfig ?? ModelDataProcessorFactory.CreateDataProcessorConfigFromLlmModelType(
-            metadata?.LlmModelType ?? new LlmModelType { GenericModel = new GenericModel() }, metadata?.ToolCallConfig, channels, metadata?.TextContentConfig);
+            session.LlmModelType ?? new LlmModelType { GenericModel = new GenericModel() }, metadata?.ToolCallConfig, channels, metadata?.TextContentConfig);
 
         ResolvedSessionConfig = session;
         ResolvedPreface = Preface?.Clone() ?? new JsonPreface();
@@ -152,7 +151,10 @@ public sealed class ConversationConfig
         StartTokenId = c.StartTokenId,
         StopTokenIds = [.. c.StopTokenIds],
         NumOutputCandidates = c.NumOutputCandidates,
+        SamplerBackend = c.SamplerBackend,
+        UseExternalSampler = c.UseExternalSampler,
         PromptTemplates = c.PromptTemplates,
+        LlmModelType = c.LlmModelType,
         SuppressTokens = [.. c.SuppressTokens],
         AudioModalityEnabled = c.AudioModalityEnabled,
         VisionModalityEnabled = c.VisionModalityEnabled,
@@ -549,7 +551,91 @@ public sealed class Conversation : IDisposable
     private string ApplyTemplate(PromptTemplateInput input)
     {
         PromptUtils.StripBlobsFromTemplateInput(input);
-        return _promptTemplate.Apply(input);
+        try
+        {
+            return _promptTemplate.Apply(input);
+        }
+        catch (LiteRtLmException e) when (e.Code == StatusCode.Unimplemented)
+        {
+            return ApplyFallbackPromptTemplate(input, _config);
+        }
+    }
+
+    /// <summary>Lightweight fallback for rendering turn-based prompts when the template engine is disabled (upstream's
+    /// <c>:conversation_lite</c>; here a template whose Apply fails with Unimplemented, i.e. the noop template): the
+    /// session config's prompt templates, with Gemma 3 / Gemma 4 turn markers for the roles they leave unset.</summary>
+    internal static string ApplyFallbackPromptTemplate(PromptTemplateInput input, ConversationConfig config)
+    {
+        var promptTemplates = config.ResolvedSessionConfig.PromptTemplates ?? new PromptTemplates();
+        var modelType = config.ResolvedSessionConfig.LlmModelType?.ModelTypeCase ?? LlmModelType.ModelTypeOneofCase.None;
+        var processorConfig = config.ResolvedProcessorConfig;
+
+        bool isGemma4 = modelType == LlmModelType.ModelTypeOneofCase.Gemma4 || processorConfig is Gemma4DataProcessorConfig;
+        bool isGemma3 = modelType is LlmModelType.ModelTypeOneofCase.Gemma3 or LlmModelType.ModelTypeOneofCase.Gemma3N
+            || processorConfig is Gemma3DataProcessorConfig;
+
+        string userPrefix = promptTemplates.User?.Prefix ?? "";
+        string userSuffix = promptTemplates.User?.Suffix ?? "";
+        string modelPrefix = promptTemplates.Model?.Prefix ?? "";
+        string modelSuffix = promptTemplates.Model?.Suffix ?? "";
+        string systemPrefix = promptTemplates.System?.Prefix ?? "";
+        string systemSuffix = promptTemplates.System?.Suffix ?? "";
+
+        if (isGemma4)
+        {
+            if (promptTemplates.User is null) { userPrefix = "<|turn>user\n"; userSuffix = "<turn|>\n"; }
+            if (promptTemplates.Model is null) { modelPrefix = "<|turn>model\n"; modelSuffix = "<turn|>\n"; }
+            if (promptTemplates.System is null) { systemPrefix = "<|turn>system\n"; systemSuffix = "<turn|>\n"; }
+        }
+        else if (isGemma3)
+        {
+            if (promptTemplates.User is null) { userPrefix = "<start_of_turn>user\n"; userSuffix = "<end_of_turn>\n"; }
+            if (promptTemplates.Model is null) { modelPrefix = "<start_of_turn>model\n"; modelSuffix = "<end_of_turn>\n"; }
+            if (promptTemplates.System is null) { systemPrefix = "<start_of_turn>system\n"; systemSuffix = "<end_of_turn>\n"; }
+        }
+
+        var output = new System.Text.StringBuilder();
+        if (AsString(input.BosToken) is { } bos) output.Append(bos);
+        if (input.Messages is JsonArray messages)
+        {
+            foreach (var node in messages)
+            {
+                if (node is not JsonObject message) continue;
+                string role = message.TryGetPropertyValue("role", out var roleNode) ? AsString(roleNode) ?? "" : "";
+                if (role == "user") output.Append(userPrefix);
+                else if (role is "assistant" or "model") output.Append(modelPrefix);
+                else if (role == "system") output.Append(systemPrefix);
+
+                if (message.TryGetPropertyValue("content", out var content))
+                {
+                    if (AsString(content) is { } text) output.Append(text);
+                    else if (content is JsonArray items)
+                    {
+                        foreach (var item in items)
+                        {
+                            if (AsString(item) is { } itemText) output.Append(itemText);
+                            else if (item is JsonObject obj)
+                            {
+                                string type = obj.TryGetPropertyValue("type", out var typeNode) ? AsString(typeNode) ?? "" : "";
+                                if (type == "text" && obj.TryGetPropertyValue("text", out var textNode) && AsString(textNode) is { } t)
+                                    output.Append(t);
+                                else if (type == "image") output.Append("<start_of_image>");
+                                else if (type == "audio") output.Append("<start_of_audio>");
+                            }
+                        }
+                    }
+                }
+
+                if (role == "user") output.Append(userSuffix);
+                else if (role is "assistant" or "model") output.Append(modelSuffix);
+                else if (role == "system") output.Append(systemSuffix);
+            }
+        }
+        if (input.AddGenerationPrompt) output.Append(modelPrefix);
+        return output.ToString();
+
+        static string? AsString(JsonNode? node) =>
+            node is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.String ? v.GetValue<string>() : null;
     }
 
     private static JsonArray BuildMessagesForConversion(JsonPreface preface, IEnumerable<JsonObject> messages, bool includePreface)

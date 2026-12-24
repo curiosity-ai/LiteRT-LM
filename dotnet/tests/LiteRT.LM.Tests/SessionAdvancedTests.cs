@@ -8,8 +8,12 @@
 // Upstream has no CloneAsync cases (TODO b/409401231); the port's are here and in SessionCloneAsyncTests (on a model: the
 // fake executor has no runtime config / state to switch between a session and its clone).
 //
+// The *WithExternalSampler cases set SessionConfig.UseExternalSampler and SamplerBackend (SetUseExternalSampler,
+// SetSamplerBackend). Like upstream, only the constrained decoding ones sample with a sampler of the session (their sampler
+// parameters are TOP_P); the others have TYPE_UNSPECIFIED parameters, for which no sampler is created and the executor
+// samples.
+//
 // Not ported:
-// - The cases with an external sampler (*WithExternalSampler, SetUseExternalSampler): the port's tasks have none.
 // - PrefillPreprocessedContentsExecutionManagerUnavailable: the port's sessions hold their engine, so its execution
 //   manager can't expire (a weak_ptr in upstream).
 // - The cases that need a fake Engine (GetEnvironment*, ClonedSessionPreservesEngine).
@@ -1659,5 +1663,244 @@ public class SessionAdvancedTests
             Assert.Empty(em.WaitedSessions);
             Assert.Equal(["cancel", "release"], em.Events);
         }
+    }
+
+    // ---- The external sampler cases ----
+
+    /// <summary>SetUseExternalSampler(true) and SetSamplerBackend(Backend::CPU) on <paramref name="sessionConfig"/>.</summary>
+    private static SessionConfig WithExternalSampler(SessionConfig sessionConfig)
+    {
+        sessionConfig.UseExternalSampler = true;
+        sessionConfig.SamplerBackend = Backend.Cpu;
+        return sessionConfig;
+    }
+
+    [Fact]
+    public void RunDecodeWithExternalSampler()
+    {
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var session = CreateSession(executor, WithExternalSampler(CreateSessionConfig()));
+        session.RunPrefill(Inputs("Hello World!"));
+        var responses = session.RunDecode();
+        // Expect a single output candidate. The response is " How's it going?" since "!" is the stop token which is not
+        // included in the response.
+        Assert.Equal("How's it going?", Assert.Single(responses.Texts));
+        Assert.Equal([224, 24, 8, 66, 246, 18, 2295], responses.TokenIds[0]);
+        AssertTextFromIds(responses);
+    }
+
+    [Fact]
+    public void RunDecodeWithMultipleOutputCandidatesWithExternalSampler()
+    {
+        var sessionConfig = WithExternalSampler(CreateSessionConfig());
+        sessionConfig.NumOutputCandidates = 3;
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds],
+            [[224, 90, 224], [24, 547, 24], [8, 58, 8], [66, 735, 66], [246, 210, 246], [18, 466, 18], [2295, 2294, 2295], [2294, 0, 2294]]);
+        var session = CreateSession(executor, sessionConfig);
+        session.RunPrefill(Inputs("Hello World!"));
+        var responses = session.RunDecode();
+        Assert.Equal(3, responses.Texts.Count);
+        Assert.Equal("How's it going?", responses.Texts[0]);
+        Assert.Equal([224, 24, 8, 66, 246, 18, 2295], responses.TokenIds[0]);
+        AssertTextFromIds(responses, 0);
+        Assert.Equal("Hello World", responses.Texts[1]);
+        Assert.Equal([90, 547, 58, 735, 210, 466], responses.TokenIds[1]);
+        AssertTextFromIds(responses, 1);
+        Assert.Equal("How's it going?", responses.Texts[2]);
+        Assert.Equal([224, 24, 8, 66, 246, 18, 2295], responses.TokenIds[2]);
+        AssertTextFromIds(responses, 2);
+    }
+
+    /// <summary>A fake executor that counts its decode calls with and without logits.</summary>
+    private sealed class CountingFakeLlmExecutor(int vocabSize, int[][] prefillTokens, int[][] decodeTokens)
+        : FakeLlmExecutor(vocabSize, prefillTokens, decodeTokens)
+    {
+        public int DecodeCalls { get; private set; }
+        public int DecodeLogitsCalls { get; private set; }
+        public List<int[]> Prefills { get; } = [];
+
+        public override int[][] Decode(ExecutorDecodeParams decodeParams)
+        {
+            DecodeCalls++;
+            return base.Decode(decodeParams);
+        }
+
+        public override TensorBuffer DecodeLogits(ExecutorInputs inputs)
+        {
+            DecodeLogitsCalls++;
+            return base.DecodeLogits(inputs);
+        }
+
+        public override void Prefill(ExecutorInputs inputs)
+        {
+            Prefills.Add(inputs.TokenIds);
+            base.Prefill(inputs);
+        }
+    }
+
+    [Fact]
+    public void RunDecodeWithConstrainedDecodingWithExternalSampler()
+    {
+        // Fake constraint that expects "'s it".
+        var constraint = new FakeConstraint([24, 8, 66, 0], _tokenizer.VocabSize);
+        // The first prefill, then the last sampled tokens at the stop condition.
+        var executor = new CountingFakeLlmExecutor(_tokenizer.VocabSize, [[2, 224], [0]], [[24], [8], [66], [246], [18], [2295], [2294]]);
+        var session = CreateSession(executor, WithExternalSampler(ConstrainedDecodingSessionConfig()));
+        session.RunPrefill(Inputs("How"));
+        var responses = session.RunDecode(new DecodeConfig { Constraint = constraint });
+        Assert.Equal("'s it", Assert.Single(responses.Texts));
+        Assert.Equal([24, 8, 66], responses.TokenIds[0]);
+        AssertTextFromIds(responses);
+        // Port addition: the session's sampler sampled the logits of the executor, and the stop token was prefilled again.
+        Assert.Equal(0, executor.DecodeCalls);
+        Assert.Equal(4, executor.DecodeLogitsCalls);
+        Assert.Equal([[2, 224], [0]], executor.Prefills);
+    }
+
+    [Fact]
+    public void RunDecodeAsyncWithExternalSampler()
+    {
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (engine, session) = CreateEngineAndSession(executor, WithExternalSampler(CreateSessionConfig()));
+        var donePrefill = new DoneCallback();
+        session.RunPrefillAsync(Inputs("Hello World!"), donePrefill.Callback);
+        var doneDecode = new DoneCallback();
+        session.RunDecodeAsync(doneDecode.Callback);
+        engine.WaitUntilDone(Timeout);
+        Assert.True(donePrefill.Done);
+        Assert.True(doneDecode.Done);
+    }
+
+    [Fact]
+    public void RunDecodeAsyncWithConstrainedDecodingWithExternalSampler()
+    {
+        // Fake constraint that expects "'s it".
+        var constraint = new FakeConstraint([24, 8, 66, 0], _tokenizer.VocabSize);
+        var executor = CreateFakeLlmExecutor([[2, 224], [0]], [[24], [8], [66], [246], [18], [2295], [2294]]);
+        var (engine, session) = CreateEngineAndSession(executor, WithExternalSampler(ConstrainedDecodingSessionConfig()));
+        var donePrefill = new DoneCallback();
+        session.RunPrefillAsync(Inputs("How"), donePrefill.Callback);
+        var callback = new StreamingCallback();
+        var taskController = session.RunDecodeAsync(callback.Callback, new DecodeConfig { Constraint = constraint });
+        taskController.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.Done, callback.TaskState);
+        Assert.Equal(["'", "s", " it"], callback.Texts);
+        engine.WaitUntilDone(Timeout);
+        Assert.True(donePrefill.Done);
+    }
+
+    [Fact]
+    public void RunPrefillAndDecodeAsyncWithExternalSampler()
+    {
+        var sessionConfig = CreateSessionConfig();
+        // CPU backend will use internal sampler.
+        sessionConfig.SamplerBackend = Backend.Cpu;
+        var executor = CreateFakeLlmExecutor([HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (_, session) = CreateEngineAndSession(executor, sessionConfig);
+        session.RunPrefill(Inputs("Hello World!"));
+        var callback = new StreamingCallback();
+        var taskController = session.RunDecodeAsync(callback.Callback);
+        taskController.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.Done, callback.TaskState);
+        Assert.Equal(["How", "'", "s", " it", " go", "ing", "?"], callback.Texts);
+    }
+
+    [Fact]
+    public void RunDecodeAsyncWithCancellationWithExternalSampler()
+    {
+        // The executor holds the first decode step until the test has cancelled the process.
+        var executor = new GatedDecodeFakeLlmExecutor(_tokenizer.VocabSize, [HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (_, session) = CreateEngineAndSession(executor, WithExternalSampler(CreateSessionConfig()));
+        session.RunPrefill(Inputs("Hello World!"));
+        var callback = new StreamingCallback { DelayOnNext = true };
+        var taskController = session.RunDecodeAsync(callback.Callback);
+        // Wait until the decoding has started.
+        Assert.True(executor.Started.Wait(Timeout));
+        // Cancel the process.
+        session.CancelProcess();
+        executor.Release.Set();
+        // Wait for the callback to be done.
+        taskController.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.Cancelled, callback.TaskState);
+    }
+
+    [Fact]
+    public void RunDecodeAsyncWithTaskCancellationWithExternalSampler()
+    {
+        var executor = new GatedDecodeFakeLlmExecutor(_tokenizer.VocabSize, [HelloWorldTokenIds], HowsItGoingDecodeTokens());
+        var (_, session) = CreateEngineAndSession(executor, WithExternalSampler(CreateSessionConfig()));
+        session.RunPrefill(Inputs("Hello World!"));
+        var callback = new StreamingCallback { DelayOnNext = true };
+        var taskController = session.RunDecodeAsync(callback.Callback);
+        // Wait until the decoding has started.
+        Assert.True(executor.Started.Wait(Timeout));
+        // Cancel the task.
+        taskController.Cancel();
+        executor.Release.Set();
+        // Wait for the callback to be done.
+        taskController.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.Cancelled, callback.TaskState);
+    }
+
+    /// <summary>Port of <c>SessionAdvancedCancellationTest.RunDecodeAsyncCancelThenGenerateWithBenchmarkWithExternalSamplerFailed</c>
+    /// (parameterized on the benchmark info).</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RunDecodeAsyncCancelThenGenerateWithBenchmarkWithExternalSamplerFailed(bool useBenchmarkInfo)
+    {
+        var executor = new GatedDecodeFakeLlmExecutor(_tokenizer.VocabSize,
+            // The second prefill doesn't have the bos token.
+            [HelloWorldTokenIds, [90, 547, 58, 735, 210, 466, 2294]], HowsItGoingDecodeTokens());
+        var (_, session) = CreateEngineAndSession(executor, WithExternalSampler(CreateSessionConfig()),
+            useBenchmarkInfo ? new BenchmarkInfo(new BenchmarkParams()) : null);
+        session.RunPrefill(Inputs("Hello World!"));
+        var callback = new StreamingCallback { DelayOnNext = true };
+        var taskController = session.RunDecodeAsync(callback.Callback);
+        // Cancel the process (before or during the first decode step, which the executor holds until then).
+        session.CancelProcess();
+        executor.Release.Set();
+        // Wait for the callback to be done.
+        taskController.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.Cancelled, callback.TaskState);
+
+        // Generate again after the cancellation: the new tasks depend on the cancelled one.
+        callback = new StreamingCallback { DelayOnNext = true };
+        session.RunPrefill(Inputs("Hello World!"));
+        taskController = session.RunDecodeAsync(callback.Callback);
+        taskController.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.DependentTaskCancelled, callback.TaskState);
+    }
+
+    [Fact]
+    public void PrefillAndDecodeWithConstrainedDecodingWithExternalSampler()
+    {
+        // Fake constraint that expects "'s it".
+        var constraint = new FakeConstraint([24, 8, 66, 0], _tokenizer.VocabSize);
+        var executor = CreateFakeLlmExecutor([[2, 224], [0]], [[24], [8], [66], [246], [18], [2295], [2294]]);
+        var (_, session) = CreateEngineAndSession(executor, WithExternalSampler(ConstrainedDecodingSessionConfig()));
+        session.RunPrefill(Inputs("How"));
+        var callback = new StreamingCallback();
+        var taskController = session.RunDecodeAsync(callback.Callback, new DecodeConfig { Constraint = constraint });
+        taskController.WaitUntilDone(TimeSpan.FromSeconds(10));
+        Assert.Null(callback.Status);
+        Assert.Equal(TaskState.Done, callback.TaskState);
+        Assert.Equal(["'", "s", " it"], callback.Texts);
+    }
+
+    [Fact]
+    public void ExternalSamplerOnlySupportsTheCpuBackend()
+    {
+        // Port addition: RegisterNewSession's check of the sampler backend.
+        var sessionConfig = WithExternalSampler(ConstrainedDecodingSessionConfig());
+        sessionConfig.SamplerBackend = Backend.Gpu;
+        var executor = CreateFakeLlmExecutor([[2, 224]], [[24]]);
+        ThrowsStatus(StatusCode.InvalidArgument, () => CreateSession(executor, sessionConfig), "External sampler currently only supports CPU backend.");
     }
 }

@@ -1,12 +1,11 @@
-// Port of runtime/core/tasks.cc: Prefill, Decode (DecodeOneStep with the internal sampler,
-// StopTokenStreamFilter, ShouldStop) and Score / ScoreSingleTokenTargets.
+// Port of runtime/core/tasks.cc: Prefill, Decode (DecodeOneStep with the internal or an external sampler,
+// StopTokenStreamFilter, ShouldStop, PrefillLastSampledTokens) and Score / ScoreSingleTokenTargets.
 // Decode passes the session's speculative decoding config to the executor's steps, verifies a caller's draft in the first
 // step (DecodeConfig.DraftTokenIds), and handles steps of several tokens (speculative rounds): they are cut to the output
 // and context budgets and, after a stop token, rolled back so that the executor ends as after single-token steps.
 // With a BenchmarkInfo (benchmarking enabled), Prefill and Decode time their turns, Decode runs a fixed number of steps
 // when BenchmarkParams.num_decode_tokens is set, and both report the executor's max number of tokens / statistics.
-// Not ported: external samplers, LLGuidance constraints, the executor profile summary (the port's executor has no
-// profiler), and DecodeOneStep's TimeMarkDelta marks ("executor_decode_and_sample", ...): upstream records them on
+// Not ported: the executor profile summary (the port's executor has no profiler), and DecodeOneStep's TimeMarkDelta marks ("executor_decode_and_sample", ...): upstream records them on
 // DecodeOneStep's own copy of the BenchmarkInfo, so they never reach the session's.
 // The tasks run on any LlmExecutor (the session's LockedLlmExecutor, or e.g. a fake executor in tests).
 using LiteRT.LM.Components;
@@ -109,18 +108,38 @@ internal static class Tasks
         return currentStep >= maxNumTokens || numDecodedSteps >= maxOutputTokens;
     }
 
-    /// <summary>Port of <c>Tasks::Decode</c> with the executor's internal sampler.</summary>
+    /// <summary>Port of <c>PrefillLastSampledTokens</c>: prefills the tokens sampled by the external sampler at the last
+    /// decode step again, at the step that the decode already counted for them, so that the executor holds them as pending
+    /// input tokens. This does not take more space in the context window, so unlike <see cref="Prefill(LlmExecutor, ExecutorInputs, BenchmarkInfo?, bool, RandomState?)"/>,
+    /// it does not leave room for a following decode step.</summary>
+    private static void PrefillLastSampledTokens(LlmExecutor executor, int[] decodedIds, RandomState randomState)
+    {
+        var inputs = new ExecutorInputs([.. decodedIds]);
+        executor.SetCurrentStep(executor.CurrentStep - 1);
+        executor.Prefill(inputs, new ExecutorPrefillParams { WaitForCompletion = true, RandomState = randomState });
+    }
+
+    /// <summary>Port of <c>Tasks::Decode</c>, with the executor's internal sampler, or with <paramref name="sampler"/>
+    /// (an external sampler): each step then takes the logits of <paramref name="decodedIds"/> (one token per output
+    /// candidate, updated in place with the sampled tokens) from the executor, applies the constraints and samples them
+    /// with uniforms drawn from <paramref name="randomState"/>; the responses carry the sampled tokens' scores (the
+    /// mean log probability of each candidate's emitted tokens, -inf for a candidate without any), and the last sampled
+    /// tokens are prefilled again at the end of the decode (also a cancelled one).</summary>
     /// <remarks>Like upstream's DecodeOneStep, the decode works on its own copy of <paramref name="stopTokenDetector"/>.
     /// A cancellation during a step discards the step's output. With a <paramref name="callback"/> (streaming), the texts go to
     /// the callback and the result holds the end state only.</remarks>
     public static Responses Decode(LlmExecutor executor, Tokenizer.Tokenizer tokenizer, StopTokenDetector stopTokenDetector,
         int numOutputCandidates, RandomState randomState, int maxOutputTokens, Action<Responses>? callback = null, CancellationToken cancellation = default,
-        DecodeConfig? decodeConfig = null, SpeculativeDecodingConfig? speculativeDecodingConfig = null, BenchmarkInfo? benchmarkInfo = null)
+        DecodeConfig? decodeConfig = null, SpeculativeDecodingConfig? speculativeDecodingConfig = null, BenchmarkInfo? benchmarkInfo = null,
+        Sampler? sampler = null, int[]? decodedIds = null)
     {
+        bool isCustomSampling = sampler is not null;
         var draftTokenIds = decodeConfig?.DraftTokenIds ?? [];
         if (draftTokenIds.Count > 0)
         {
             // The budgets may cut the draft, even to nothing, before VerifyDraft sees it: the whole draft is checked here.
+            // The external sampler's decode steps can't verify drafts.
+            if (isCustomSampling) throw LiteRtLmException.FailedPrecondition("Draft verification doesn't support external sampling.");
             if (numOutputCandidates != 1) throw LiteRtLmException.FailedPrecondition("Draft verification supports a single output candidate only.");
             LlmExecutor.CheckSupportsDraftVerification(executor);
             DraftVerification.ValidateDraftTokenIds([.. draftTokenIds], executor.VocabSize);
@@ -156,6 +175,15 @@ internal static class Tasks
                 decodeConfig.ThinkingEndTokenIds, tokenizer.GetTokens().Count, decodeConfig.ThinkingEmptyBodyEndTokenIds);
         if (constraint is not null) composite.AddConstraint(constraint);
         var constrainedDecoder = composite.IsEmpty ? null : new Components.ConstrainedDecoding.ConstrainedDecoder(composite, numOutputCandidates);
+        // DecodeOneStep's external sampling state: the scores of the candidates (scores_tensor_), the uniforms of a
+        // sampling call, and whether the first step still has to run (its decoded ids come from the prefill, so the
+        // constraints don't see them).
+        var stepScores = isCustomSampling ? new float[numOutputCandidates] : null;
+        var uniforms = isCustomSampling ? new float[numOutputCandidates] : null;
+        bool isFirstStep = true;
+        // The accumulated scores and the number of decoded tokens of each candidate (for custom sampling).
+        var accumulatedScores = new float[numOutputCandidates];
+        var numDecodedTokens = new int[numOutputCandidates];
         var finalTexts = Enumerable.Range(0, numOutputCandidates).Select(_ => new System.Text.StringBuilder()).ToArray();
         var finalTokenIds = Enumerable.Range(0, numOutputCandidates).Select(_ => new List<int>()).ToArray();
         int stepBefore = executor.CurrentStep;
@@ -179,6 +207,9 @@ internal static class Tasks
                     benchmarkInfo.TimeDecodeTurnEnd((long)(executor.CurrentStep - stepBefore) * numOutputCandidates);
                     RecordExecutorBenchmarkInfo();
                 }
+                // For external sampling, the sampled tokens are provided by the sampler. We must run one prefill to add
+                // the last token as pending token in the LLM Executor when cancellation happens.
+                if (isCustomSampling) PrefillLastSampledTokens(executor, decodedIds!, randomState);
                 throw new LiteRtLmException(StatusCode.Cancelled, "Process cancelled.");
             }
             // max_output_tokens and max_num_tokens count tokens, not steps: a speculative step must not take the turn past
@@ -196,7 +227,24 @@ internal static class Tasks
                 MaxNumTokensToEmit = maxTokensThisStep < int.MaxValue ? maxTokensThisStep : null,
             };
             int[][] tokenIds;
-            if (pendingDraft.Count > 0)
+            if (isCustomSampling)
+            {
+                // DecodeAndSample's external sampling path.
+                if (decodedIds is null) throw LiteRtLmException.Internal("decoded_ids must be provided for external sampling.");
+                var inputs = new ExecutorInputs([.. decodedIds]);
+                // Update the constraint state only with decode ids. If this is the first step, the last token ids come
+                // from the prefill, therefore should be ignored.
+                if (!isFirstStep && constrainedDecoder is not null) constrainedDecoder.UpdateState(decodedIds);
+                var outputLogits = executor.DecodeLogits(inputs);
+                // If constraints are active, process the logits based on the current state.
+                constrainedDecoder?.ProcessLogits(outputLogits);
+                // One uniform per output candidate. Drawn even for greedy sampling, which ignores them.
+                SamplerParamsUtil.DrawUniforms(randomState.Sampling, uniforms);
+                sampler!.SampleToIdAndScoreBuffer(outputLogits, decodedIds, stepScores, uniforms);
+                tokenIds = new int[numOutputCandidates][];
+                for (int b = 0; b < numOutputCandidates; b++) tokenIds[b] = [decodedIds[b]];
+            }
+            else if (pendingDraft.Count > 0)
             {
                 var draft = pendingDraft.ToArray();
                 pendingDraft.Clear();
@@ -232,6 +280,7 @@ internal static class Tasks
                     stepTexts[i] += released[i].Text;
                     stepIds[i] = [.. stepIds[i] ?? [], .. released[i].TokenIds];
                 }
+                isFirstStep = false;
                 if (stopOnStopTokens && stopTokenDetector.AllDone())
                 {
                     int after = sequenceLength - 1 - step;
@@ -242,18 +291,29 @@ internal static class Tasks
             // A step that a cancellation interrupted emits nothing: the loop ends with the cancellation.
             if (cancellation.IsCancellationRequested) continue;
             bool any = false;
+            var streamedScores = callback != null ? new float[numOutputCandidates] : null;
             for (int j = 0; j < numOutputCandidates; j++)
             {
                 if (string.IsNullOrEmpty(stepTexts[j])) continue;
                 any = true;
                 finalTexts[j].Append(stepTexts[j]);
                 finalTokenIds[j].AddRange(stepIds[j]);
+                if (isCustomSampling)
+                {
+                    if (streamedScores != null) streamedScores[j] = stepScores![j];
+                    else
+                    {
+                        accumulatedScores[j] += stepScores![j];
+                        numDecodedTokens[j]++;
+                    }
+                }
             }
             if (callback != null && any)
                 callback(new Responses(TaskState.Processing)
                 {
-                    // Each streamed step has a score per candidate (zero with the internal sampler).
-                    Texts = [.. stepTexts.Select(t => t ?? "")], Scores = [.. new float[numOutputCandidates]], TokenIds = [.. stepIds.Select(t => t ?? [])],
+                    // Each streamed step has a score per candidate (zero with the internal sampler, and for the candidates
+                    // without text in the step).
+                    Texts = [.. stepTexts.Select(t => t ?? "")], Scores = [.. streamedScores!], TokenIds = [.. stepIds.Select(t => t ?? [])],
                 });
             int current = executor.CurrentStep;
             if (ShouldStop(allDone, benchmarkDecodeTokenCount, current - stepBefore, current, maxNumTokens, maxOutputTokens)) break;
@@ -281,14 +341,22 @@ internal static class Tasks
             benchmarkInfo.TimeDecodeTurnEnd((long)(executor.CurrentStep - stepBefore) * numOutputCandidates);
             RecordExecutorBenchmarkInfo();
         }
+        // For external sampling, the sampled tokens are provided by the sampler. We must run one prefill to add the stop
+        // token as pending token in the LLM Executor when the stop condition is met.
+        if (isCustomSampling) PrefillLastSampledTokens(executor, decodedIds!, randomState);
         var state = executor.CurrentStep >= maxNumTokens ? TaskState.MaxNumTokensReached : TaskState.Done;
         // A streaming decode has sent its texts to the callback: the result is the end state only.
         if (callback != null) return new Responses(state);
-        // With the internal sampler the scores are zero (upstream only scores external sampling).
+        // With the internal sampler the scores are zero (upstream only scores external sampling); with an external
+        // sampler, the mean score of each candidate's decoded tokens.
+        var finalScores = new float[numOutputCandidates];
+        if (isCustomSampling)
+            for (int j = 0; j < numOutputCandidates; j++)
+                finalScores[j] = numDecodedTokens[j] > 0 ? accumulatedScores[j] / numDecodedTokens[j] : float.NegativeInfinity;
         return new Responses(state)
         {
             Texts = [.. finalTexts.Select(t => t.ToString())],
-            Scores = [.. new float[numOutputCandidates]],
+            Scores = [.. finalScores],
             TokenIds = [.. finalTokenIds.Select(t => t.ToArray())],
         };
     }

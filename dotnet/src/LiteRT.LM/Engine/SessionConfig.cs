@@ -1,5 +1,7 @@
 // Port of SessionConfig (runtime/engine/engine_settings.{h,cc}): CreateDefault, MaybeUpdateAndValidate and
 // MergeSamplerParams.
+// Port note: ExecutorBackendRegistry (custom backends and their traits: default sampler backend, use_external_sampler)
+// is not ported; MaybeUpdateAndValidate resolves the sampler backend as for an unregistered backend.
 using Litert.Lm.Proto;
 
 namespace LiteRT.LM.Engine;
@@ -13,7 +15,16 @@ public sealed class SessionConfig
     public int StartTokenId { get; set; } = -1;
     public List<int[]> StopTokenIds { get; set; } = [];
     public int NumOutputCandidates { get; set; } = 1;
+    /// <summary>The backend of the sampler (GetSamplerBackend); Unspecified: MaybeUpdateAndValidate resolves it from the
+    /// sampler parameters, the model's metadata or the main executor's backend.</summary>
+    public Executor.Backend SamplerBackend { get; set; } = Executor.Backend.Unspecified;
+    /// <summary>Whether the session samples with a sampler of its own (UseExternalSampler) instead of the LLM executor's:
+    /// the decode then takes logits from the executor (DecodeLogits) and samples them on <see cref="SamplerBackend"/>,
+    /// which must be the CPU.</summary>
+    public bool UseExternalSampler { get; set; }
     public PromptTemplates? PromptTemplates { get; set; }
+    /// <summary>The model type (GetLlmModelType); filled from the model's metadata by MaybeUpdateAndValidate when unset.</summary>
+    public LlmModelType? LlmModelType { get; set; }
     public HashSet<int> SuppressTokens { get; set; } = [];
     /// <summary>Whether the session takes audio input: the audio executor is loaded when the session is created and,
     /// for a streaming encoder, the session gets its own audio (streaming state) context.</summary>
@@ -101,12 +112,24 @@ public sealed class SessionConfig
         if (metadata != null)
         {
             if (metadata.SamplerParams != null) SamplerParams = MergeSamplerParams(metadata.SamplerParams, SamplerParams);
+            if (SamplerBackend == Executor.Backend.Unspecified)
+            {
+                // Prefer the sampler backend from the user-provided value, and only if it is unspecified, use the value
+                // from LlmMetadata. If it is still unspecified, it is set later from the main executor settings.
+                var backendToUse = SamplerParams.Backend;
+                if (backendToUse == SamplerParameters.Types.Backend.Unspecified && metadata.SamplerParams != null)
+                    backendToUse = metadata.SamplerParams.Backend;
+                if (backendToUse != SamplerParameters.Types.Backend.Unspecified)
+                    SamplerBackend = backendToUse == SamplerParameters.Types.Backend.Gpu ? Executor.Backend.Gpu : Executor.Backend.Cpu;
+            }
             if (StartTokenId == -1 && metadata.StartToken != null && metadata.StartToken.TokenIds?.Ids.Count > 0)
                 StartTokenId = metadata.StartToken.TokenIds.Ids[0];
             if (StopTokenIds.Count == 0)
                 foreach (var stop in metadata.StopTokens)
                     if (stop.TokenIds?.Ids.Count > 0) StopTokenIds.Add([.. stop.TokenIds.Ids]);
             if (PromptTemplates?.User == null && metadata.PromptTemplates != null) PromptTemplates = metadata.PromptTemplates;
+            if ((LlmModelType?.ModelTypeCase ?? Litert.Lm.Proto.LlmModelType.ModelTypeOneofCase.None) == Litert.Lm.Proto.LlmModelType.ModelTypeOneofCase.None)
+                LlmModelType = metadata.LlmModelType;
             if (metadata.SuppressTokens?.Ids.Count > 0) SuppressTokens = [.. metadata.SuppressTokens.Ids];
         }
         if (StopTokenIds.Count == 0)
@@ -114,6 +137,9 @@ public sealed class SessionConfig
         if (NumOutputCandidates < 1)
             throw LiteRtLmException.InvalidArgument($"Number of output candidates need to be at least 1, but got: {NumOutputCandidates}");
         ValidateSamplerParams(SamplerParams);
+        // If the sampler backend is not specified, then use the same backend as the main executor settings.
+        if (SamplerBackend == Executor.Backend.Unspecified)
+            SamplerBackend = engineSettings?.Backend == Executor.Backend.Gpu ? Executor.Backend.Gpu : Executor.Backend.Cpu;
         // Fields of the speculative decoding config left unset inherit the engine's configuration; validation runs after
         // the inheritance so that it also covers an engine config that was not validated yet.
         var engineConfig = engineSettings?.SpeculativeDecodingConfig ?? new Executor.SpeculativeDecodingConfig();

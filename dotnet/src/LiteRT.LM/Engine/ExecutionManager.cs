@@ -20,7 +20,7 @@
 // - Exceptions are statuses: a task body's exception fails the task with it, and a callback receives it as the error of
 //   its StatusOr. An exception thrown by a callback itself (which upstream cannot have) is kept and rethrown by the next
 //   WaitUntilDone of the task, its session or the engine.
-// - The external sampler, the runtime debugger and the progress callbacks of chunked prefills are not ported.
+// - The runtime debugger and the progress callbacks of chunked prefills are not ported.
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using LiteRT.LM.Components;
@@ -766,14 +766,36 @@ internal sealed class ExecutionManager(Engine engine)
             var responses = Tasks.Prefill(_engine.Locked(sessionInfo), executorInputs, sessionInfo.BenchmarkInfo, waitForCompletion: true,
                 sessionInfo.RandomState);
             if (cancelled.IsCancellationRequested) return new Responses(TaskState.Cancelled);
-            // UpdateLastPrefillTokenId: the next decode of the session starts from the last token of the prefill.
-            sessionInfo.LastPrefillTokenId = executorInputs.TokenIds[^1];
+            UpdateLastPrefillTokenId(_engine.Locked(sessionInfo), sessionInfo);
             return responses;
         }
         catch (Exception e)
         {
             return e;
         }
+    }
+
+    /// <summary>Port of <c>UpdateLastPrefillTokenId</c>: makes the last token of the context that
+    /// <paramref name="executor"/> holds the token that the next decode of the session starts from. After a prefill, that
+    /// is the last token of the prefill; after a rewind, it is the last token that remains. That token can be one that a
+    /// decode sampled: a decode ends with its last sampled token as the pending input token of the executor. An external
+    /// sampler takes this token from the session, not from the executor, so it has to follow every change of the
+    /// context.</summary>
+    internal static void UpdateLastPrefillTokenId(LlmExecutor executor, Session sessionInfo)
+    {
+        int currentStep = executor.CurrentStep;
+        if (currentStep <= 0)
+        {
+            // An empty context has no token to start from, like a new session.
+            sessionInfo.LastPrefillTokenId = 0;
+            return;
+        }
+        var tokenIds = executor.ProcessedTokens.GetTokenAtStep(currentStep - 1);
+        if (tokenIds.Length == 0)
+            throw LiteRtLmException.Internal($"The executor is at step {currentStep}, but it holds no token for the step before it.");
+        // A decode step holds one token per output candidate. The session continues from the first candidate, like the
+        // compiled model executor when it prefills after a decode.
+        sessionInfo.LastPrefillTokenId = tokenIds[0];
     }
 
     /// <summary>Port of <c>AddDecodeTask</c>. <paramref name="extraCancellation"/> (the port's CancellationToken of the
@@ -810,6 +832,14 @@ internal sealed class ExecutionManager(Engine engine)
             executor = _engine.Locked(sessionInfo);
             // The executor stays acquired until the turn ends, so the difference of the two snapshots holds this turn's
             // steps only.
+            // With an external sampler, each output candidate's decode starts from the session's last prefill token.
+            Sampler? externalSampler = null;
+            int[]? decodedIds = null;
+            if (sessionInfo.Sampler is { } sampler)
+            {
+                externalSampler = sampler;
+                decodedIds = [.. Enumerable.Repeat(sessionInfo.LastPrefillTokenId, numOutputCandidates)];
+            }
             statsBeforeDecode = executor.GetCumulativeExecutorStats();
             // Records each decode step as progress for WaitUntilSessionDone and skips the streaming callbacks once the task
             // is cancelled or the session released.
@@ -826,7 +856,7 @@ internal sealed class ExecutionManager(Engine engine)
             {
                 responses = Tasks.Decode(executor, _engine.Tokenizer, sessionInfo.StopTokenDetector, numOutputCandidates, sessionInfo.RandomState,
                     maxOutputTokens, DecodeCallback, linked?.Token ?? cancelledToken, decodeConfig, sessionInfo.Config.SpeculativeDecodingConfig,
-                    sessionInfo.BenchmarkInfo);
+                    sessionInfo.BenchmarkInfo, externalSampler, decodedIds);
             }
             catch (LiteRtLmException e) when (e.Code == StatusCode.Cancelled)
             {
@@ -866,7 +896,11 @@ internal sealed class ExecutionManager(Engine engine)
                     if (session.IsReleased) throw LiteRtLmException.InvalidArgument($"{SessionName(session)} not found in session list.");
                     if (clonedSession.IsReleased)
                         throw LiteRtLmException.InvalidArgument($"Cloned session {clonedSession.SessionId} not found in session list.");
+                    // The clone gets a sampler of its own, like the original's.
+                    var clonedSampler = session.Sampler is null ? null
+                        : SamplerFactory.CreateSampler(session.Config.SamplerBackend, session.Config.NumOutputCandidates, session.Config.SamplerParams);
                     _engine.CloneContextHandler(session, clonedSession);
+                    clonedSession.Sampler = clonedSampler;
                     clonedSession.AudioContext = _engine.CloneAudioContextOf(session);
                     // The clone continues from the original's random state.
                     clonedSession.RandomState = session.RandomState.Clone();

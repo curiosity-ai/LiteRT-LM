@@ -1,12 +1,14 @@
 // Port of runtime/core/tasks_test.cc (Tasks::Prefill / Decode / Score on the FakeLlmExecutor).
 //
-// Not ported: the cases that decode with an external sampler (TasksCustomSamplingTest's DecodeCustomSampling*,
-// PrefillLastSampledTokensLendsSessionRandomState, DecodeComplexStopTokenDetector, DecodeStopTokenAndBPEDetector and the
-// ExternalSampling case of DecodeFailsIfTheDraftCantBeVerified): the port's Tasks::Decode has no external sampler. The
-// benchmark cases that BenchmarkInfoTests ports through a session (PrefillWithBenchmarkReportsMaxNumTokens,
+// TasksCustomSamplingTest's external sampler cases pass a TopPSampler and the decoded ids (upstream's [batch, 1] int
+// tensor, here an int[] updated in place) to Tasks.Decode. DecodeCustomSamplingStreamingWithCancellation cancels from the
+// executor's DecodeLogits instead of sleeping (upstream cancels during a 1 s decode delay), and its error goes to the test
+// instead of the callback (upstream's test callback receives the StatusOr).
+// The benchmark cases that BenchmarkInfoTests ports through a session (PrefillWithBenchmarkReportsMaxNumTokens,
 // DecodeWithBenchmarkResetsAndReportsExecutorStats, DecodeWithBenchmarkRecordsInitToFirstTokenOnce,
 // DecodeCancelledWithBenchmarkReportsExecutorStats, DecodeWithoutBenchmarkDoesNotResetExecutorStats) are not repeated
 // here; the multi-token benchmark cases are.
+using LiteRT;
 using LiteRT.LM.Components;
 using LiteRT.LM.Components.ConstrainedDecoding;
 using LiteRT.LM.Engine;
@@ -500,26 +502,30 @@ public class TasksTests
         Assert.Equal([[224, 24, 8], [66], [246], [18], [2295]], streamedTokenIds);
     }
 
-    public static TheoryData<string, bool, int, int[], int, StatusCode> DraftFailureCases() => new()
+    public static TheoryData<string, bool, bool, int, int[], int, StatusCode> DraftFailureCases() => new()
     {
-        { "Unsupported", false, 1, [224, 24, 8], int.MaxValue, StatusCode.FailedPrecondition },
+        { "Unsupported", false, false, 1, [224, 24, 8], int.MaxValue, StatusCode.FailedPrecondition },
         // A budget of 1 token cuts the whole draft, and 3 tokens its last token.
-        { "UnsupportedWithoutRoomForTheDraft", false, 1, [224, 24, 8], 1, StatusCode.FailedPrecondition },
-        { "MultipleOutputCandidates", true, 2, [224, 24, 8], int.MaxValue, StatusCode.FailedPrecondition },
-        { "NegativeTokenId", true, 1, [224, -1], int.MaxValue, StatusCode.InvalidArgument },
-        { "TokenIdOutsideOfTheVocabulary", true, 1, [224, 2560], int.MaxValue, StatusCode.InvalidArgument },
-        { "InvalidTokenIdWithoutRoomForIt", true, 1, [224, 24, -1], 3, StatusCode.InvalidArgument },
+        { "UnsupportedWithoutRoomForTheDraft", false, false, 1, [224, 24, 8], 1, StatusCode.FailedPrecondition },
+        { "ExternalSampling", true, true, 1, [224, 24, 8], int.MaxValue, StatusCode.FailedPrecondition },
+        { "MultipleOutputCandidates", true, false, 2, [224, 24, 8], int.MaxValue, StatusCode.FailedPrecondition },
+        { "NegativeTokenId", true, false, 1, [224, -1], int.MaxValue, StatusCode.InvalidArgument },
+        { "TokenIdOutsideOfTheVocabulary", true, false, 1, [224, 2560], int.MaxValue, StatusCode.InvalidArgument },
+        { "InvalidTokenIdWithoutRoomForIt", true, false, 1, [224, 24, -1], 3, StatusCode.InvalidArgument },
     };
 
     [Theory]
     [MemberData(nameof(DraftFailureCases))]
-    public void DecodeFailsIfTheDraftCantBeVerified(string name, bool supportsDraftVerification, int numOutputCandidates, int[] draft,
-        int maxOutputTokens, StatusCode expectedCode)
+    public void DecodeFailsIfTheDraftCantBeVerified(string name, bool supportsDraftVerification, bool externalSampling, int numOutputCandidates,
+        int[] draft, int maxOutputTokens, StatusCode expectedCode)
     {
         _ = name;
         var executor = CreatePrefilledDraftExecutor(HowsItGoingDecodeTokens(), supportsDraftVerification);
-        var e = Assert.ThrowsAny<LiteRtLmException>(() => Decode(executor, Detector(numOutputCandidates, [2294]), numOutputCandidates,
-            maxOutputTokens: maxOutputTokens, decodeConfig: new DecodeConfig { DraftTokenIds = draft }));
+        // The check doesn't use the sampler.
+        var unusedSampler = TopPSampler.Create(k: 1, p: 0.0f, temperature: 1.0f, numOutputCandidates, sequenceSize: 1);
+        var sampler = externalSampling ? unusedSampler : null;
+        var e = Assert.ThrowsAny<LiteRtLmException>(() => Tasks.Decode(executor, _tokenizer, Detector(numOutputCandidates, [2294]),
+            numOutputCandidates, _randomState, maxOutputTokens, decodeConfig: new DecodeConfig { DraftTokenIds = draft }, sampler: sampler));
         Assert.Equal(expectedCode, e.Code);
         Assert.Empty(executor.VerifiedDrafts);
         Assert.Equal(8, executor.CurrentStep);
@@ -1177,5 +1183,300 @@ public class TasksTests
         Throws<LiteRtLmException>(StatusCode.Cancelled,
             () => Decode(executor, Detector(1, [2294]), callback: _ => ++streamingCallbacks, cancelled: cancelled.Token));
         Assert.Equal(0, streamingCallbacks);
+    }
+
+    // ---- TasksCustomSamplingTest (the cases with an external sampler) ----
+
+    /// <summary>A TopPSampler with k = 1 and p = 0.5 over two candidates (the sampler of most cases).</summary>
+    private static TopPSampler CustomSampler(float temperature = 1.0f) =>
+        TopPSampler.Create(k: 1, p: 0.5f, temperature, batchSize: 2, sequenceSize: 1);
+
+    /// <summary>Tasks::Decode with an external sampler and its decoded ids.</summary>
+    private Responses DecodeWithSampler(LlmExecutor executor, StopTokenDetector detector, Sampler sampler, int[] decodedIds,
+        Action<Responses>? callback = null, CancellationToken cancelled = default, int maxOutputTokens = int.MaxValue,
+        DecodeConfig? decodeConfig = null, Tokenizer.Tokenizer? tokenizer = null, int numOutputCandidates = 2) =>
+        Tasks.Decode(executor, tokenizer ?? _tokenizer, detector, numOutputCandidates, _randomState, maxOutputTokens, callback, cancelled,
+            decodeConfig, sampler: sampler, decodedIds: decodedIds);
+
+    // " How's it going?!" and " Hello World!" followed by the stop token id (0).
+    private static int[][] TwoCandidatesDecodeTokens() =>
+        [[224, 90], [24, 547], [8, 58], [66, 735], [246, 210], [18, 466], [2295, 2294], [2294, 0], [0, 0]];
+
+    [Fact]
+    public void DecodeCustomSampling()
+    {
+        var sampler = CustomSampler();
+        var decodedIds = new int[2];
+        var stopTokenDetector = Detector(2, [0]);
+        // The prefill tokens, then the expected prefill tokens after stop tokens are found in decoding with CustomSampling:
+        // the last sampled tokens at the stop condition.
+        var executor = CreateFakeLlmExecutor([[2], [0, 0]], TwoCandidatesDecodeTokens());
+        // Run Prefill with <bos> token.
+        Prefill(executor, [2]);
+
+        var taskResponses = DecodeWithSampler(executor, stopTokenDetector, sampler, decodedIds);
+        Assert.Equal(TaskState.Done, taskResponses.TaskState);
+        Assert.Equal(2, taskResponses.Texts.Count);
+        // First candidate: " How's it going?!".
+        Assert.Equal("How's it going?!", taskResponses.Texts[0]);
+        // Second candidate: " Hello World!".
+        Assert.Equal("Hello World!", taskResponses.Texts[1]);
+        // The scores are all equal to 0.0f (log(1.0f)).
+        Assert.Equal([0.0f, 0.0f], taskResponses.Scores);
+
+        // Each of the 9 decode steps drew one uniform per candidate from the session's random state.
+        var expectedRng = new RandomState().Sampling;
+        var uniforms = new float[2];
+        for (int step = 0; step < 9; ++step) SamplerParamsUtil.DrawUniforms(expectedRng, uniforms);
+        Assert.Equal(expectedRng.Next(), _randomState.Sampling.Next());
+    }
+
+    /// <summary>A fake executor that records the random state of each prefill.</summary>
+    private sealed class PrefillRandomStateFakeLlmExecutor(int vocabSize, int[][] prefillTokensSet, int[][] decodeTokensSet, int batchSize)
+        : FakeLlmExecutor(vocabSize, prefillTokensSet, decodeTokensSet, batchSize)
+    {
+        public List<RandomState?> PrefillRandomStates { get; } = [];
+
+        public override void Prefill(ExecutorInputs inputs, ExecutorPrefillParams prefillParams)
+        {
+            PrefillRandomStates.Add(prefillParams.RandomState);
+            base.Prefill(inputs, prefillParams);
+        }
+    }
+
+    [Fact]
+    public void PrefillLastSampledTokensLendsSessionRandomState()
+    {
+        var sampler = CustomSampler();
+        var stopTokenDetector = Detector(2, [0]);
+
+        Responses RunDecode(int[] expectedPendingTokens, bool cancel)
+        {
+            stopTokenDetector.ResetBatch(2);
+            var executor = new PrefillRandomStateFakeLlmExecutor(2560, [[2], expectedPendingTokens], [[224, 90], [0, 0]], 2);
+            Prefill(executor, [2]);
+            var decodedIds = cancel ? new[] { 224, 90 } : new int[2];
+            using var cancelled = new CancellationTokenSource();
+            if (cancel) cancelled.Cancel();
+            try
+            {
+                return DecodeWithSampler(executor, stopTokenDetector, sampler, decodedIds, cancelled: cancelled.Token);
+            }
+            finally
+            {
+                Assert.Equal(2, executor.PrefillRandomStates.Count);
+                Assert.All(executor.PrefillRandomStates, r => Assert.Same(_randomState, r));
+            }
+        }
+
+        // Normal completion and cancellation both re-pend the last sampled tokens via PrefillLastSampledTokens, lending
+        // the session's random state.
+        RunDecode([0, 0], cancel: false);
+        Throws<LiteRtLmException>(StatusCode.Cancelled, () => RunDecode([224, 90], cancel: true));
+    }
+
+    [Fact]
+    public void DecodeCustomSamplingWithConstrainedDecoding()
+    {
+        var sampler = CustomSampler();
+        // Fake constraint that expects " How's it".
+        var constraint = new FakeConstraint([224, 24, 8, 66, 0], vocabularySize: 2560);
+        // " How's it going?!" for both two batches because the constraint is applied.
+        var executor = CreateFakeLlmExecutor([[2], [0, 0]],
+            [[224, 224], [24, 24], [8, 8], [66, 66], [246, 246], [18, 18], [2295, 2295], [2294, 2294], [0, 0]]);
+        // Run prefill with <bos> token.
+        Prefill(executor, [2]);
+        // Populate with the last pre-filled token.
+        int[] decodedIds = [224, 224];
+        var taskResponses = DecodeWithSampler(executor, Detector(2, [0]), sampler, decodedIds,
+            decodeConfig: new DecodeConfig { Constraint = constraint });
+        Assert.Equal(TaskState.Done, taskResponses.TaskState);
+        // Both candidates: " How's it".
+        Assert.Equal(["How's it", "How's it"], taskResponses.Texts);
+    }
+
+    [Fact]
+    public void DecodeCustomSamplingWithPartialBytePairEncodingTokens()
+    {
+        var sampler = CustomSampler(temperature: 0.0f);
+        // <432, 416> --> "km²", <432, 414> --> "°".
+        var executor = CreateFakeLlmExecutor([[2], [0, 0]], [[345, 345], [347, 432], [432, 414], [416, 0], [0, 0]]);
+        // Run prefill first.
+        Prefill(executor, [2]);
+        int[] decodedIds = [345, 345];
+        var taskResponses = DecodeWithSampler(executor, Detector(2, [0]), sampler, decodedIds, tokenizer: _gemma3Tokenizer);
+        Assert.Equal(TaskState.Done, taskResponses.TaskState);
+        Assert.Equal(["km²", "k°"], taskResponses.Texts);
+    }
+
+    // " How's" / " Hello", then the stop because of the max num tokens or max output tokens.
+    private static int[][] TruncatedDecodeTokens() =>
+        [[224, 90], [24, 547], [8, 58], [66, 735], [246, 210], [18, 466], [2295, 2294], [2294, 0], [0, 0]];
+
+    [Fact]
+    public void DecodeCustomSamplingReachMaxNumTokens()
+    {
+        var executor = CreateFakeLlmExecutor([[2], [8, 58]], TruncatedDecodeTokens());
+        // Set the max number of tokens to 4.
+        executor.GetMutableExecutorSettings().MaxNumTokens = 4;
+        Prefill(executor, [2]);
+        var taskResponses = DecodeWithSampler(executor, Detector(2, [0]), CustomSampler(), new int[2]);
+        Assert.Equal(TaskState.MaxNumTokensReached, taskResponses.TaskState);
+        // Both candidates truncated at the max number of tokens: " How's" and " Hello".
+        Assert.Equal(["How's", "Hello"], taskResponses.Texts);
+    }
+
+    [Fact]
+    public void DecodeCustomSamplingWithMaxOutputTokens()
+    {
+        var executor = CreateFakeLlmExecutor([[2], [8, 58]], TruncatedDecodeTokens());
+        Prefill(executor, [2]);
+        var taskResponses = DecodeWithSampler(executor, Detector(2, [0]), CustomSampler(), new int[2], maxOutputTokens: 3);
+        Assert.Equal(TaskState.Done, taskResponses.TaskState);
+        // Both candidates truncated at the max output tokens: " How's" and " Hello".
+        Assert.Equal(["How's", "Hello"], taskResponses.Texts);
+    }
+
+    [Fact]
+    public void DecodeCustomSamplingStreaming()
+    {
+        var stopTokenDetector = Detector(2, [0], [2295, 2294]);
+        var result = new StreamingResult(2);
+        // The last sampled tokens at the stop condition are prefilled again.
+        var executor = CreateFakeLlmExecutor([[2], [2294, 0]], TwoCandidatesDecodeTokens());
+        Prefill(executor, [2]);
+        var callback = result.Callback;
+        var taskResponses = DecodeWithSampler(executor, stopTokenDetector, CustomSampler(), new int[2], callback);
+        Assert.Equal(TaskState.Done, taskResponses.TaskState);
+        callback(taskResponses);
+        // First candidate: " How's it going" - ("?!") are stop tokens that are not included in the output.
+        Assert.Equal("How's it going", result.Responses[0]);
+        // Second candidate: " Hello World!".
+        Assert.Equal("Hello World!", result.Responses[1]);
+    }
+
+    [Fact]
+    public void DecodeCustomSamplingStreamingReachMaxNumTokens()
+    {
+        var executor = CreateFakeLlmExecutor([[2], [8, 58]], TruncatedDecodeTokens());
+        // Set the max number of tokens to 4.
+        executor.GetMutableExecutorSettings().MaxNumTokens = 4;
+        Prefill(executor, [2]);
+        var result = new StreamingResult(2);
+        var callback = result.Callback;
+        var taskResponses = DecodeWithSampler(executor, Detector(2, [0]), CustomSampler(), new int[2], callback);
+        callback(taskResponses);
+        Assert.Equal(TaskState.MaxNumTokensReached, taskResponses.TaskState);
+        Assert.Equal(["How's", "Hello"], result.Responses);
+    }
+
+    [Fact]
+    public void DecodeCustomSamplingStreamingWithMaxOutputTokens()
+    {
+        var executor = CreateFakeLlmExecutor([[2], [8, 58]], TruncatedDecodeTokens());
+        Prefill(executor, [2]);
+        var result = new StreamingResult(2);
+        var callback = result.Callback;
+        var taskResponses = DecodeWithSampler(executor, Detector(2, [0]), CustomSampler(), new int[2], callback, maxOutputTokens: 3);
+        callback(taskResponses);
+        Assert.Equal(TaskState.Done, taskResponses.TaskState);
+        Assert.Equal(["How's", "Hello"], result.Responses);
+    }
+
+    [Fact]
+    public void DecodeComplexStopTokenDetector()
+    {
+        var stopTokenDetector = Detector(2,
+            // This is only a partial stop token sequence matched for the first batch.
+            [24, 8, 9],
+            // This is a partial stop token sequence matched for the first batch, overlapping with the previous one.
+            [224, 24, 9],
+            // This is a full stop token sequence matched for the first batch.
+            [0],
+            // This will be a full match for the second batch.
+            [90, 547, 58],
+            // This will be a partial match for the second batch, overlapping with the previous stop token sequence.
+            [90, 548]);
+        var executor = CreateFakeLlmExecutor([[2], [0, 0]], TwoCandidatesDecodeTokens());
+        Prefill(executor, [2]);
+        var taskResponses = DecodeWithSampler(executor, stopTokenDetector, CustomSampler(), new int[2]);
+        Assert.Equal(2, taskResponses.Texts.Count);
+        // First candidate: " How's it going?!".
+        Assert.Equal("How's it going?!", taskResponses.Texts[0]);
+        // Second candidate: "" since the stop token sequence is matched at the beginning of the second batch.
+        Assert.Equal("", taskResponses.Texts[1]);
+        // The first score is 0.0f (log(1.0f)); the second candidate doesn't have any tokens decoded, so its score is -inf.
+        Assert.Equal([0.0f, float.NegativeInfinity], taskResponses.Scores);
+    }
+
+    /// <summary>A fake executor that cancels the decode during its first DecodeLogits call (upstream cancels during the
+    /// decode delay of that call).</summary>
+    private sealed class CancelDuringDecodeLogitsExecutor(int vocabSize, int[][] prefillTokens, int[][] decodeTokens, int batchSize,
+        CancellationTokenSource cancelled) : FakeLlmExecutor(vocabSize, prefillTokens, decodeTokens, batchSize)
+    {
+        public override TensorBuffer DecodeLogits(ExecutorInputs inputs)
+        {
+            var logits = base.DecodeLogits(inputs);
+            cancelled.Cancel();
+            return logits;
+        }
+    }
+
+    [Fact]
+    public void DecodeCustomSamplingStreamingWithCancellation()
+    {
+        using var cancelled = new CancellationTokenSource();
+        // The tokens sampled by the cancelled step are prefilled again.
+        var executor = new CancelDuringDecodeLogitsExecutor(2560, [[2], [224, 90]], TwoCandidatesDecodeTokens(), 2, cancelled);
+        Prefill(executor, [2]);
+        var result = new StreamingResult(2);
+        Throws<LiteRtLmException>(StatusCode.Cancelled,
+            () => DecodeWithSampler(executor, Detector(2, [0]), CustomSampler(), new int[2], result.Callback, cancelled.Token));
+        // The cancelled step streams nothing.
+        Assert.Equal(["", ""], result.Responses);
+    }
+
+    [Fact]
+    public void DecodeCustomSamplingStreamingWithConstrainedDecoding()
+    {
+        // Populate with the last pre-filled token.
+        int[] decodedIds = [2, 2];
+        var result = new StreamingResult(2);
+        // Fake constraint that expects " Hello World".
+        var constraint = new FakeConstraint([90, 547, 58, 735, 210, 466, 0], vocabularySize: 2560);
+        // " Hello World!" for both batches because the constraint is set.
+        var executor = CreateFakeLlmExecutor([[2], [0, 0]],
+            [[90, 90], [547, 547], [58, 58], [735, 735], [210, 210], [466, 466], [2294, 2294], [0, 0], [0, 0]]);
+        Prefill(executor, [2]);
+        var callback = result.Callback;
+        var taskResponses = DecodeWithSampler(executor, Detector(2, [0]), CustomSampler(), decodedIds, callback,
+            decodeConfig: new DecodeConfig { Constraint = constraint });
+        callback(taskResponses);
+        Assert.Equal(TaskState.Done, taskResponses.TaskState);
+        Assert.Equal(["Hello World", "Hello World"], result.Responses);
+    }
+
+    [Fact]
+    public void DecodeStopTokenAndBPEDetector()
+    {
+        var tokenizer = new BytePairEncodingTokenizer();
+        // batch 1: 224, 24, 8, 66
+        tokenizer.ExpectTokenIdsToText([224], "");
+        tokenizer.ExpectTokenIdsToText([224, 24], "");
+        tokenizer.ExpectTokenIdsToText([224, 24, 8], "BPE");
+        tokenizer.ExpectTokenIdsToText([90], "a");
+        var stopTokenDetector = Detector(2,
+            // Stop right after the BPE sequence.
+            [66],
+            // Partial stop token sequence, no 544 token - should output.
+            [90, 544],
+            // This will stop the decoding.
+            [547, 58]);
+        // The last sampled tokens at the stop condition are prefilled again.
+        var executor = CreateFakeLlmExecutor([[2], [66, 735]], [[224, 90], [24, 547], [8, 58], [66, 735], [2294, 2294], [0, 0]]);
+        Prefill(executor, [2]);
+        var taskResponses = DecodeWithSampler(executor, stopTokenDetector, CustomSampler(), new int[2], tokenizer: tokenizer);
+        Assert.Equal(["BPE", "a"], taskResponses.Texts);
+        tokenizer.VerifyAndClearExpectations();
     }
 }
