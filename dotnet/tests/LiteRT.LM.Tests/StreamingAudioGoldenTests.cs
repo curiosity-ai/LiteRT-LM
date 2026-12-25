@@ -4,7 +4,9 @@
 // EnableConfiguredModalities) and so its own streaming encoder context, which carries the encoder's recurrent state and
 // first-chunk flag from turn to turn, switches with the LLM context between conversations, is cloned with the
 // conversation and is reset when the only session closes. Per message: the rendered prompt, the reply and the token
-// count, and for the marked steps every LLM run's inputs (the audio embedding rows bit for bit) and logits.
+// count, and for the marked steps every LLM run's inputs (the audio embedding rows bit for bit on the recording's SIMD
+// tier, see MultimodalGoldenTests) and logits. Replies are compared with GoldenTextCheck; a conversation whose reply
+// left upstream's at a near-tie (off the recording's tier) still runs its later steps but is not compared any more.
 using System.Text.Json.Nodes;
 using LiteRT.LM.Conversation;
 using LiteRT.LM.Engine;
@@ -62,6 +64,10 @@ public sealed class StreamingAudioGoldenTests
             if (outputs.TryGetValue("logits", out var logits)) runs[^1].Logits = logits.AsSpan<float>()[..(int)logits.TensorType.Layout.NumElements].ToArray();
         };
         int maxOutput = (int)c["max_output_tokens"]!;
+        using var trace = new SamplingTrace(engine);
+        // Conversations whose reply left upstream's at a near-tie off the recording's SIMD tier (GoldenTextCheck), and
+        // their clones: their later steps depend on it and are not compared.
+        var diverged = new HashSet<string>();
         int stepIndex = 0;
         foreach (var node in (JsonArray)c["steps"]!)
         {
@@ -76,9 +82,24 @@ public sealed class StreamingAudioGoldenTests
             if (step["clone"] is JsonArray clone)
             {
                 conversations[(string)clone[1]!] = Conv((string)clone[0]!).Clone();
+                if (diverged.Contains((string)clone[0]!)) diverged.Add((string)clone[1]!);
                 continue;
             }
-            var conversation = Conv((string)step["conv"]!);
+            string convName = (string)step["conv"]!;
+            var conversation = Conv(convName);
+            if (diverged.Contains(convName))
+            {
+                // Still run the step (the other conversations' context switches go on), without comparing it.
+                try
+                {
+                    conversation.SendMessage(MultimodalGoldenTests.Resolve((JsonObject)step["message"]!), new OptionalArgs { MaxOutputTokens = maxOutput, ExtraContext = [] });
+                }
+                catch (LiteRtLmException)
+                {
+                    // E.g. the context is full now; upstream's step depended on its own reply.
+                }
+                continue;
+            }
             var message = MultimodalGoldenTests.Resolve((JsonObject)step["message"]!);
             Assert.Equal((string)step["rendered"]!, conversation.RenderMessageIntoString(message));
             runs.Clear();
@@ -89,11 +110,16 @@ public sealed class StreamingAudioGoldenTests
                 Assert.Equal((int)step["token_count_after_error"]!, conversation.GetTokenCount());
                 continue;
             }
+            trace.Clear();
             var reply = conversation.SendMessage(message, new OptionalArgs { MaxOutputTokens = maxOutput, ExtraContext = [] });
             reply.Remove(EndOfTurn.FinishReasonKey);
             reply.Remove(EndOfTurn.ExecutorStatsKey);
             if (step["executor_runs"] is JsonArray expectedRuns) MultimodalGoldenTests.AssertRunsMatch(expectedRuns, runs, at);
-            Assert.True(step["reply"]!.ToJsonString() == reply.ToJsonString(), $"{at}: reply {reply.ToJsonString()} != {step["reply"]!.ToJsonString()}");
+            if (!GoldenTextCheck.ReplyMatches(step["reply"]!, reply, trace, engine.Tokenizer, "streaming audio " + at))
+            {
+                diverged.Add(convName);
+                continue;
+            }
             Assert.Equal((int)step["token_count"]!, conversation.GetTokenCount());
         }
     }

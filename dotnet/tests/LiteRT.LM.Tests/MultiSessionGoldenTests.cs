@@ -1,6 +1,8 @@
 // Golden tests of several sessions on one engine (Engine.EnsureActive, a port of the resource manager's context
 // switching) against upstream's engine (tools/golden/make_multi_session_golden.py): interleaved greedy conversations
-// a conversation created after another one is closed, and conversation clones (greedy and seeded sampling).
+// a conversation created after another one is closed, and conversation clones (greedy and seeded sampling). Off the
+// recording's SIMD tier a reply may leave the engine's at a near-tie (GoldenTextCheck); that conversation (and its
+// clones) is not compared afterwards.
 using System.Text.Json.Nodes;
 using LiteRT.LM.Conversation;
 using LiteRT.LM.Engine;
@@ -45,6 +47,7 @@ public sealed class MultiSessionGoldenTests
         }
         Conv(0);
         Conv(1);
+        using var trace = new SamplingTrace(engine);
         int maxOutput = (int)c["max_output_tokens"]!;
         foreach (var t in (JsonArray)c["turns"]!)
         {
@@ -76,9 +79,19 @@ public sealed class MultiSessionGoldenTests
                 Assert.Contains(": " + e.Message, (string)err!);
                 continue;
             }
+            trace.Clear();
             var reply = conv.SendMessage(message, args);
             if (diverged.Contains(who)) continue;
             string text = string.Concat(((JsonArray)reply["content"]!).Select(i => (string?)i!["text"] ?? ""));
+            if (text != (string)turn["reply"]! && !GoldenTextCheck.IsRecordingTier)
+            {
+                // Off the recording's SIMD tier the reply may leave the engine's at a near-tie (GoldenTextCheck), greedy
+                // or sampled; the port's own logits at that token show it, so a context switching error (which changes
+                // them) still fails. The conversation's later turns depend on the reply.
+                GoldenTextCheck.TextMatches((string)turn["reply"]!, text, trace, engine.Tokenizer, $"multi-session case {index} conversation {who}");
+                diverged.Add(who);
+                continue;
+            }
             if (text != (string)turn["reply"]! && samplerParams.K > 1)
             {
                 // A sampled reply can differ from the engine's at a near-tie of a single conversation (SessionGoldenTests

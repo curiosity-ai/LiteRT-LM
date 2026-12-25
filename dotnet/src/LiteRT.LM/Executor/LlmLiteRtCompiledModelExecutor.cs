@@ -119,6 +119,17 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     public Action<string, int, IReadOnlyDictionary<string, TensorBuffer>>? PreGraphRunCallback { get; set; }
     public Action<string, int, IReadOnlyDictionary<string, TensorBuffer>>? PostGraphRunCallback { get; set; }
 
+    /// <summary>The logits a CPU sampling saw (after the constrained decoder processed them), its uniforms, the sampled ids
+    /// and the sampler parameters.</summary>
+    internal delegate void SamplingCallback(ReadOnlySpan<float> logits, ReadOnlySpan<float> uniforms, ReadOnlySpan<int> ids, SamplerParameters samplerParams);
+
+    /// <summary>
+    /// Called after each sampling of <see cref="SampleLogits"/>.
+    /// Port note: no upstream counterpart; the golden tests use it to check, on SIMD tiers other than the recording's,
+    /// that a token where the port's text leaves upstream's was a near-tie in the port's logits.
+    /// </summary>
+    internal SamplingCallback? PostSamplingCallback { get; set; }
+
     private LlmLiteRtCompiledModelExecutor(LlmExecutorSettings settings, Model model, CompiledModel compiled, LitertState state,
         ModelSignatures signatures, ModelSignatures prefillSignatures, SortedDictionary<int, string> prefillMap,
         Dictionary<string, TensorBuffer> decodeInputs, Dictionary<string, TensorBuffer> decodeOutputs,
@@ -1604,6 +1615,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         SamplerParamsUtil.DrawSamplingUniforms(p, randomState?.Sampling, _samplingUniforms);
         var l = logits.TensorType.ElementType == ElementType.Float32 ? logits.AsSpan<float>() : throw LiteRtLmException.InvalidArgument("Unsupported logits data type for sampler.");
         _sampler.SampleToIdAndScore(l, ids, default, _samplingUniforms);
+        PostSamplingCallback?.Invoke(l, _samplingUniforms, ids, p);
     }
 
     /// <summary>Port of <c>UpdateRuntimeConfig</c>.</summary>

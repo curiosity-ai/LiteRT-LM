@@ -9,7 +9,7 @@
 // tests/golden/multimodal_gemma4_merged (Gemma 4 with merge_patches and skip_mel_spectrogram_extraction)
 // (see the READMEs there): per turn the rendered prompt, the reply and the token count, or the engine's error; for the cases with
 // `executor_runs`, every LLM signature run's inputs (input_pos, embeddings, per-layer embeddings, mask) and the decode
-// logits, from the engine debugger's tensor dumps.
+// logits, from the engine debugger's tensor dumps. Replies are compared with GoldenTextCheck.
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using LiteRT.LM.Conversation;
@@ -43,8 +43,10 @@ public sealed class MultimodalGoldenTests
     /// audio encoders and adapters through XNNPACK; since the LiteRT port's default mode reproduces XNNPACK's
     /// AVERAGE_POOL_2D / FULLY_CONNECTED / depthwise / TANH / GELU arithmetic they match on all three model sets. The
     /// encoders' inputs, the log-mel spectrograms, are the engine's bit for bit as well (EngineLogMelGoldenTests).
+    /// That holds on the recording's SIMD tier (AVX-512, GoldenTextCheck); off it XNNPACK's encoder kernels round
+    /// differently (and the port's with them): measured up to 7.3e-6 on the AVX2 / AVX / SSE tiers, so 2e-5 there.
     /// </summary>
-    private const double MultimodalEmbeddingTolerance = 0;
+    private static double MultimodalEmbeddingTolerance => GoldenTextCheck.IsRecordingTier ? 0 : 2e-5;
 
     /// <summary>-0.7 * FLT_MAX, the masked value of the attention mask.</summary>
     private const float MaskedValue = -0.7f * float.MaxValue;
@@ -132,6 +134,7 @@ public sealed class MultimodalGoldenTests
         };
 
         int maxOutput = (int)c["max_output_tokens"]!;
+        using var trace = new SamplingTrace(engine);
         int turnIndex = 0;
         foreach (var t in (JsonArray)c["turns"]!)
         {
@@ -149,12 +152,12 @@ public sealed class MultimodalGoldenTests
                 turnIndex++;
                 continue;
             }
+            trace.Clear();
             var reply = conversation.SendMessage(message, new OptionalArgs { MaxOutputTokens = maxOutput, ExtraContext = [], Args = processorArgs });
             reply.Remove(EndOfTurn.FinishReasonKey);
             reply.Remove(EndOfTurn.ExecutorStatsKey);
             if (withEngineEmbeddings && expectedRuns is not null) AssertRunsMatch(expectedRuns, runs, $"{name} turn {turnIndex}");
-            string expectedReply = turn["reply"]!.ToJsonString();
-            Assert.Equal(expectedReply, reply.ToJsonString());
+            if (!GoldenTextCheck.ReplyMatches(turn["reply"]!, reply, trace, engine.Tokenizer, $"multimodal {name} turn {turnIndex}")) break;
             Assert.Equal((int)turn["token_count"]!, conversation.GetTokenCount());
             turnIndex++;
         }

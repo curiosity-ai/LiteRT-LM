@@ -1,6 +1,7 @@
 // Golden tests of Conversation (runtime/conversation/conversation.cc) against upstream's engine (litert-lm-api),
 // recorded by tools/golden/make_conversation_golden.py: per turn, the rendered prompt, the greedy reply and the number
-// of tokens in the session afterwards.
+// of tokens in the session afterwards. Replies are compared with GoldenTextCheck: exact on the recording's SIMD tier; off
+// it a reply may leave upstream's at a near-tie, and the case's later turns (and that turn's token count) are skipped.
 using System.Text.Json.Nodes;
 using LiteRT.LM.Components;
 using LiteRT.LM.Conversation;
@@ -60,6 +61,8 @@ public sealed class ConversationGoldenTests
             return;
         }
         int maxOutput = (int)c["max_output_tokens"]!;
+        using var trace = new SamplingTrace(engine);
+        int turnIndex = 0;
         foreach (var t in (JsonArray)c["turns"]!)
         {
             var turn = (JsonObject)t!;
@@ -83,12 +86,15 @@ public sealed class ConversationGoldenTests
             }
             var before = engine.Executor.ProcessedTokens.GetCopyOfTokens()[0];
             string rendered = (string)turn["rendered"]!;
+            trace.Clear();
             var reply = conversation.SendMessage(message, new OptionalArgs { MaxOutputTokens = maxOutput, ExtraContext = [] });
             reply.Remove(EndOfTurn.FinishReasonKey);
             reply.Remove(EndOfTurn.ExecutorStatsKey);
-            string expectedReply = turn["reply"]!.ToJsonString();
-            Assert.Equal(expectedReply, reply.ToJsonString());
+            // Off the recording's SIMD tier a reply may leave upstream's at a near-tie (GoldenTextCheck); the later turns
+            // depend on it.
+            if (!GoldenTextCheck.ReplyMatches(turn["reply"]!, reply, trace, engine.Tokenizer, $"conversation {id} turn {turnIndex}")) break;
             Assert.Equal((int)turn["token_count"]!, conversation.GetTokenCount());
+            turnIndex++;
         }
     }
 

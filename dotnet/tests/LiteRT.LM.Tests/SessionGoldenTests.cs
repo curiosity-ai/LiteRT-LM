@@ -41,7 +41,8 @@ public class SessionGoldenTests
 
     /// <summary>
     /// Decoded text equals the engine's: the engine runs XNNPACK, whose dynamically quantized fully connected
-    /// layers (qd8 activations x int4 / int8 weights) the C# LiteRT port reproduces by default.
+    /// layers (qd8 activations x int4 / int8 weights) the C# LiteRT port reproduces by default. Off the recording's SIMD
+    /// tier the text may leave upstream's at a near-tie (GoldenTextCheck).
     /// </summary>
     [Theory]
     [MemberData(nameof(DecodeCases))]
@@ -96,9 +97,10 @@ public class SessionGoldenTests
             {
                 var session = engine.CreateSession(ConfigFor(c.GetProperty("sampler"), c.GetProperty("max_output_tokens").GetInt32()));
                 session.RunPrefill(prompt);
+                using var trace = new SamplingTrace(engine);
                 var r = session.RunDecode();
                 string expected = c.GetProperty("texts")[0].GetString()!;
-                Assert.Equal(expected, r.Texts[0]);
+                GoldenTextCheck.TextMatches(expected, r.Texts[0], trace, engine.Tokenizer, $"session {model} case {index}");
             }
         }
     }

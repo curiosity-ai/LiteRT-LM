@@ -1,6 +1,7 @@
 // Golden tests of the decoding constraints (Components/ConstrainedDecoding) against upstream's engine
 // (tools/golden/make_decoding_golden.py): greedy conversation replies with repetition / presence / frequency
-// penalties, no-repeat n-grams and suppressed tokens.
+// penalties, no-repeat n-grams and suppressed tokens. Replies are compared with GoldenTextCheck (exact on the recording's
+// SIMD tier; off it a near-tie in the port's logits after the constraints may change them).
 using System.Text.Json.Nodes;
 using LiteRT.LM.Components.ConstrainedDecoding;
 using LiteRT.LM.Conversation;
@@ -51,10 +52,11 @@ public sealed class DecodingConstraintGoldenTests
             return;
         }
         string rendered = conversation.RenderMessageIntoString(message);
+        using var trace = new SamplingTrace(engine);
         var reply = conversation.SendMessage(message, args);
         string text = string.Concat(((JsonArray)reply["content"]!).Select(i => (string?)i!["text"] ?? ""));
         string expected = (string)c["reply"]!;
-        Assert.Equal(expected, text);
+        GoldenTextCheck.TextMatches(expected, text, trace, engine.Tokenizer, $"decoding case {index}");
     }
 
 }

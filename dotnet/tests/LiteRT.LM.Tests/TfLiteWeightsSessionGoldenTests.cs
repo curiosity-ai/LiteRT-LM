@@ -2,7 +2,8 @@
 // externalized weights (`litert-lm pack --weights-in-model-graph=false`): its prefill / decode model, embedder and MTP
 // drafter keep their constants in TFLiteWeights sections, the prefill / decode model also in the embedder's
 // ("tflite_weights:tf_lite_embedder"). Goldens from upstream's engine (litert-lm-api 0.21.0,
-// tools/golden/make_session_golden.py into tests/golden/session/test_lm_tflite_weights.json, 64 tokens).
+// tools/golden/make_session_golden.py into tests/golden/session/test_lm_tflite_weights.json, 64 tokens). Decoded texts
+// are compared with GoldenTextCheck (exact on the recording's SIMD tier, near-ties allowed off it).
 // Port addition: the file-backed counterparts of engine_advanced_impl_test's
 // CreateEngine_StreamedModelLoading_ExternalWeightsOnCpuMatchesFileBacked and ..._ExternalWeightsMtpOnCpuMatchesFile
 // (ported in StreamedEngineTests): the engine's decodes match upstream's, with speculative decoding (the MTP drafter's
@@ -63,7 +64,8 @@ public class TfLiteWeightsSessionGoldenTests
             }
             if (!scoring)
             {
-                Assert.Equal(c.GetProperty("texts")[0].GetString()!, session.RunDecode().Texts[0]);
+                using var trace = new SamplingTrace(engine);
+                GoldenTextCheck.TextMatches(c.GetProperty("texts")[0].GetString()!, session.RunDecode().Texts[0], trace, engine.Tokenizer, $"tflite-weights case {index}");
                 return;
             }
             var r = session.RunTextScoring([.. targets.EnumerateArray().Select(t => t.GetString()!)], storeTokenLengths: true);

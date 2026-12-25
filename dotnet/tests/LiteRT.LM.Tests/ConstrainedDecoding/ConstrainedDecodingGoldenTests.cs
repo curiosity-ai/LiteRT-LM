@@ -2,7 +2,7 @@
 // tests/golden/constrained_decoding/constrained_decoding.json): conversation replies with a response format (regex /
 // JSON schema through the LLGuidance constraint provider) and with the model data processors' tool call constraints
 // (enable_constrained_decoding, tool_choice), greedy and seeded, and the engine's errors (llguidance's grammar errors
-// with their excerpts, unknown special tokens, unknown allowed functions).
+// with their excerpts, unknown special tokens, unknown allowed functions). Replies are compared with GoldenTextCheck.
 using System.Text.Json.Nodes;
 using LiteRT.LM.Components.ConstrainedDecoding;
 using LiteRT.LM.Conversation;
@@ -73,6 +73,8 @@ public sealed class ConstrainedDecodingGoldenTests
             config.Preface = new JsonPreface { Tools = c["tools"]?.DeepClone(), ExtraContext = extra?.DeepClone() };
         var conversation = LiteRT.LM.Conversation.Conversation.Create(engine, config);
         int maxOutput = (int)c["max_output_tokens"]!;
+        using var trace = new SamplingTrace(engine);
+        int turnIndex = 0;
         foreach (var t in (JsonArray)c["turns"]!)
         {
             var turn = (JsonObject)t!;
@@ -83,13 +85,16 @@ public sealed class ConstrainedDecodingGoldenTests
                 MultimodalGoldenTests.AssertUpstreamError((string)err!, e, message);
                 break;
             }
+            trace.Clear();
             var reply = conversation.SendMessage(message, Args(turn, maxOutput, extra));
             reply.Remove(EndOfTurn.ExecutorStatsKey);
             // Every reply, the test_lm models' included, is the engine's (their logits used to differ by up to 1.4e-2,
             // which needed a near-tie replay; with the LiteRT port's XNNPACK reductions and odml.rms_norm lowering they
-            // equal the engine's).
-            Assert.Equal(turn["reply"]!.ToJsonString(), reply.ToJsonString());
+            // equal the engine's) on the recording's SIMD tier; on the others the first differing token must be a
+            // near-tie (GoldenTextCheck), and the rest of the conversation depends on it.
+            if (!GoldenTextCheck.ReplyMatches(turn["reply"]!, reply, trace, engine.Tokenizer, $"constrained {id} turn {turnIndex}")) break;
             Assert.Equal((int)turn["token_count"]!, conversation.GetTokenCount());
+            turnIndex++;
         }
     }
 }

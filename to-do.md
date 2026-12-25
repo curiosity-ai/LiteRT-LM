@@ -387,14 +387,24 @@ add discovered work. See `CLAUDE.md` for conventions.
       the port's output of that layer on each tier bit for bit; the one-ulp change moves a row's qd8 quantization in the
       following int4 FULLY_CONNECTED by whole steps. Off AVX-512 the test allows 5e-2 (greedy tokens still required);
       the other 18 cases stay within ~6e-7 there.
-- [ ] Engine / session goldens off AVX-512: the text goldens recorded from upstream's engine (XNNPACK on AVX-512)
-      fail on the lower tiers, 67 tests with DOTNET_EnableAVX512=0 and 111 with DOTNET_EnableAVX2=0 / DOTNET_EnableAVX=0
-      (SessionGoldenTests, TfLiteWeightsSessionGoldenTests, DynamicSessionGoldenTests, DecodingConstraintGoldenTests,
-      ConstrainedDecodingGoldenTests, ConversationGoldenTests, MultiSessionGoldenTests, MultimodalGoldenTests,
-      StreamingAudioGoldenTests, Qwen3GreedyConversationsMatchUpstream): the same ISA-specific XNNPACK rounding as
-      above (rms_norm, softmax, ...) changes greedy / sampled tokens. Not new (2026-12-25: the same failing sets with
-      the LiteRT port before and after that day's changes). Decide how such tests treat other ISAs (run only where the
-      recording's kernels run, or record per ISA); the full suite passes on AVX-512.
+- [x] Engine / session goldens off AVX-512 (2026-12-25): the text goldens recorded from upstream's engine (XNNPACK on
+      AVX-512) failed on the lower tiers (67 tests with DOTNET_EnableAVX512=0, 111 with DOTNET_EnableAVX2=0 /
+      DOTNET_EnableAVX=0): the ISA-specific XNNPACK rounding above moves the logits (test models up to 0.033, the real
+      model up to 2.2: there a one-ulp scaling of the KV cache alone moves the next logits by 0.3 to 0.9) and flips
+      near-ties. `GoldenTextCheck` (one policy for SessionGoldenTests, TfLiteWeightsSessionGoldenTests,
+      DynamicSessionGoldenTests, DecodingConstraintGoldenTests, ConstrainedDecodingGoldenTests, ConversationGoldenTests,
+      MultiSessionGoldenTests, MultimodalGoldenTests, StreamingAudioGoldenTests, RealModelGoldenTests): exact on
+      AVX-512; off it the port's sampled tokens (the executor's PostSamplingCallback, a port-only test hook) are
+      replayed against upstream's text, and at the first token that leaves it a token that stays on it must be a
+      near-tie in the port's logits (each logit moved by at most 0.03, 0.5 for the real model; for seeded sampling
+      with the port's draw); later turns of that conversation and its token count are not compared. Measured largest
+      required move: 0.0071 greedy / 0.0033 sampled (test models), 0.33 (real model). Numeric tolerances off AVX-512:
+      multimodal / streaming-audio embedding rows 2e-5 (measured 7.3e-6; 0 on AVX-512), dynamic-model text scores 5e-3
+      (measured 2.5e-3; 1e-3 on AVX-512). The full suite passes on all four tiers.
+- [ ] Off AVX-512, DynamicSessionGoldenTests' decode errors only show upstream's out-of-range token, so the near-tie
+      there is against that token or any in-vocabulary one (the error drops the text before it). The real model's
+      cross-tier logit spread (up to 2.2) is explained by its sensitivity to one-ulp changes but was not compared layer
+      by layer with XNNPACK's AVX2 kernels as test_lm's was.
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
       greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
 - [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`, 5 prompts x 12
