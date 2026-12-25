@@ -378,9 +378,23 @@ add discovered work. See `CLAUDE.md` for conventions.
       the NEON_2_SSE hybrid quantization), `ExecutorGoldenTests` (fake_gemma4 and test_lm, 5 prompts x 12 greedy steps)
       and `ExecutorMultipleOutputTests.MultiHeadDecodeMatchesUpstream` check exact mode's top-20 logits for equality
       (tolerance 0, was 5e-3 / 2e-2 / 5e-3) and require upstream's greedy token at every step (the near-tie escape
-      is gone); they pass on the AVX-512, AVX2, AVX and SSE tiers. Default mode keeps 1e-5 (XNNPACK); off AVX-512 two
-      default-mode cases differ from the AVX-512 XNNPACK recording by ~3e-3 (XNNPACK's kernels are ISA-specific; not
-      new).
+      is gone); they pass on the AVX-512, AVX2, AVX and SSE tiers. Default mode keeps 1e-5 (XNNPACK) on AVX-512, where
+      the xnnpack recordings were made.
+- [x] Default-mode executor goldens off AVX-512 (2026-12-25): test_lm case 0 and fake_gemma4 case 3 were up to 1.7e-2 /
+      5.4e-3 off the AVX-512 XNNPACK recording on the AVX2 / AVX / SSE tiers. Not a port bug: op by op, the first
+      difference is odml.rms_norm (equal inputs), whose rsum2 / rsqrt XNNPACK runs as avx_u32_acc4 / avx_rsqrt_u16 off
+      AVX-512 (avx512f_u64_acc4 / avx512f_rsqrt_u32 on it). The pinned XNNPACK kernels compiled for each ISA reproduce
+      the port's output of that layer on each tier bit for bit; the one-ulp change moves a row's qd8 quantization in the
+      following int4 FULLY_CONNECTED by whole steps. Off AVX-512 the test allows 5e-2 (greedy tokens still required);
+      the other 18 cases stay within ~6e-7 there.
+- [ ] Engine / session goldens off AVX-512: the text goldens recorded from upstream's engine (XNNPACK on AVX-512)
+      fail on the lower tiers, 67 tests with DOTNET_EnableAVX512=0 and 111 with DOTNET_EnableAVX2=0 / DOTNET_EnableAVX=0
+      (SessionGoldenTests, TfLiteWeightsSessionGoldenTests, DynamicSessionGoldenTests, DecodingConstraintGoldenTests,
+      ConstrainedDecodingGoldenTests, ConversationGoldenTests, MultiSessionGoldenTests, MultimodalGoldenTests,
+      StreamingAudioGoldenTests, Qwen3GreedyConversationsMatchUpstream): the same ISA-specific XNNPACK rounding as
+      above (rms_norm, softmax, ...) changes greedy / sampled tokens. Not new (2026-12-25: the same failing sets with
+      the LiteRT port before and after that day's changes). Decide how such tests treat other ISAs (run only where the
+      recording's kernels run, or record per ISA); the full suite passes on AVX-512.
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
       greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
 - [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`, 5 prompts x 12

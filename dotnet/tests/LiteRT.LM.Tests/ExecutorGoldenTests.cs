@@ -2,9 +2,16 @@
 // interpreter (tools/golden/make_executor_golden.py) with XNNPACK (the port's default, what LiteRT-LM's CPU engine
 // runs) and with the builtin kernels (the port's exact mode).
 //
-// Default mode is checked to 1e-5. Exact mode reproduces the builtin kernels as the reference wheel's x86 build runs
-// them (Eigen's GEMM order without FMA, Eigen's tanh / logistic / erfc, the NEON_2_SSE hybrid quantization), so its
-// top-20 logits must equal upstream's bit for bit at every step, with the same greedy tokens (on every SIMD tier).
+// Default mode is checked to 1e-5 on AVX-512, where the xnnpack recordings were made. Off AVX-512 XNNPACK runs other
+// micro-kernels, and the port runs the same ones with AVX / AVX2 (its SSE tier keeps the AVX order): odml.rms_norm's
+// rsum2 and rsqrt are avx_u32_acc4 / avx_rsqrt_u16 instead of avx512f_u64_acc4 / avx512f_rsqrt_u32, which round
+// differently in the last bit (checked against the pinned XNNPACK kernels on a test_lm layer: each ISA's kernels give
+// that tier's output). Where such a one-ulp change moves the min / max of a row that a dynamic-range int4
+// FULLY_CONNECTED quantizes (qd8), whole quantization steps change and the logits move by up to ~2e-2 (test_lm case 0,
+// fake_gemma4 case 3; the greedy tokens stay the same), so off AVX-512 the tolerance is 5e-2. Exact mode reproduces the
+// builtin kernels as the reference wheel's x86 build runs them (Eigen's GEMM order without FMA, Eigen's tanh / logistic
+// / erfc, the NEON_2_SSE hybrid quantization), so its top-20 logits must equal upstream's bit for bit at every step,
+// with the same greedy tokens (on every SIMD tier).
 using System.Text.Json;
 using LiteRT.LM.Components;
 using Xunit;
@@ -33,8 +40,9 @@ public class ExecutorGoldenTests
         using var e = ExecutorTests.CreateExecutor(TestData.Runtime(model + ".litertlm"), exact: exact);
         e.Prefill(prompt);
         var logits = e.DecodeLogits();
-        // Default mode: test_lm matches XNNPACK to ~5e-7.
-        float tol = exact ? 0f : 1e-5f, rel = exact ? 0f : 1e-5f;
+        // Default mode: test_lm matches XNNPACK to ~5e-7 (on AVX-512; see above for other ISAs).
+        bool recordedIsa = System.Runtime.Intrinsics.X86.Avx512F.IsSupported;
+        float tol = exact ? 0f : recordedIsa ? 1e-5f : 5e-2f, rel = exact ? 0f : 1e-5f;
         int step = 0;
         foreach (var s in c.GetProperty(exact ? "builtin" : "xnnpack").EnumerateArray())
         {
