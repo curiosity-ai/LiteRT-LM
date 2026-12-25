@@ -417,13 +417,22 @@ add discovered work. See `CLAUDE.md` for conventions.
       XNNPACK in LOGISTIC / SOFTMAX (builtin kernels there), rsum2 without AVX (AVX order) and, for FCs with a bias, the
       qd8 epilogue (fused; XNNPACK's sse41 kernels multiply and add); fixed in LiteRT (`Qd8.Epilogue`,
       `ReduceKernel.XnnRsumSse2`, `XnnUnary` avx / sse sigmoid and sse2 softmax), after which every op matches on all four
-      tiers, and also every checked op of fake_gemma4 and test_lm (SUM / sum of squares, RSQRT, f32 FC; not checked:
-      int4 FC, GELU). Divergence gaps (largest required move, LITERT_LM_GOLDEN_GAP_LOG): real model 0.31 (AVX), 0.19 (SSE),
+      tiers, and also every checked op of fake_gemma4 and test_lm (SUM / sum of squares, RSQRT, f32 FC; the int4 FC
+      and GELU since, see below). Divergence gaps (largest required move, LITERT_LM_GOLDEN_GAP_LOG): real model 0.31 (AVX), 0.19 (SSE),
       0.13 (AVX2); test models 0.0071 greedy / 0.0033 sampled. The real-model margin stays 0.5 (1.6x the largest).
       Tests that compared exactly off AVX-512 and now meet XNNPACK's AVX / SSE rounding: ThinkingGoldenTests uses
       GoldenTextCheck; session text scores allow 3e-3 relative off AVX-512 (measured 0 on AVX2, 1.8e-5 AVX, 8.0e-4 SSE);
       GoldenTextCheck also accepts a port output that is a strict prefix of upstream's when one step is a near-tie with
       another on-text token (constrained json_answer on SSE: shorter whitespace tokens up to the 24-token limit).
+- [x] fake_gemma4 / test_lm int4 FULLY_CONNECTED and GELU vs XNNPACK on every tier (2026-12-25): with the pinned
+      XNNPACK built as a library and driven through its subgraph API (the tier emulated by masking the hardware
+      config), every op of both models (prefill + 2 decode steps) is bit-exact on the AVX-512, AVX2, AVX and SSE tiers,
+      including the per-channel int4 FULLY_CONNECTED (qd8 avx512amx on the Sapphire Rapids host, qdu8 avx2 / avx /
+      ssse3 madd below; K = 144 / 256 / 512 / 864, decode and prefill rows), approximate GELU, SUB and MEAN. No port
+      change was needed for these models; the LiteRT fixes found on the way (avx512f LOGISTIC for |x| > ~4e26,
+      GELU / HARD_SWISH at x = ±0x00FFFFFF, ELU on AVX / SSE) do not reach their inputs: re-measured with
+      LITERT_LM_GOLDEN_GAP_LOG, the AVX2 / AVX tier gap logs are identical to before and the SSE one only adds
+      json_answer's 0.0039 (a case that failed instead of logging before the strict-prefix rule), so the margins stand.
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
       greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
 - [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`, 5 prompts x 12
