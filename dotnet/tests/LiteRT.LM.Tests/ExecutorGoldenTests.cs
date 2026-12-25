@@ -2,10 +2,9 @@
 // interpreter (tools/golden/make_executor_golden.py) with XNNPACK (the port's default, what LiteRT-LM's CPU engine
 // runs) and with the builtin kernels (the port's exact mode).
 //
-// Default mode is checked to 1e-5. Exact mode gets a looser bound: the reference wheel's builtin float GEMM (Eigen,
-// built without FMA) multiplies and adds separately while the port uses FMA (as XNNPACK does), and the model's
-// dynamically quantized fully connected layers can amplify such 1-ULP differences to ~1e-3 in the logits; where the
-// greedy tokens then differ, the step must be a near-tie.
+// Default mode is checked to 1e-5. Exact mode reproduces the builtin kernels as the reference wheel's x86 build runs
+// them (Eigen's GEMM order without FMA, Eigen's tanh / logistic / erfc, the NEON_2_SSE hybrid quantization), so its
+// top-20 logits must equal upstream's bit for bit at every step, with the same greedy tokens (on every SIMD tier).
 using System.Text.Json;
 using LiteRT.LM.Components;
 using Xunit;
@@ -34,9 +33,8 @@ public class ExecutorGoldenTests
         using var e = ExecutorTests.CreateExecutor(TestData.Runtime(model + ".litertlm"), exact: exact);
         e.Prefill(prompt);
         var logits = e.DecodeLogits();
-        // test_lm's exact mode: the same FMA-vs-separate-multiply-add amplification grows with the decode steps
-        // (6.6e-3 at step 2, 1.0e-2 at step 4 of prompt 4). Its default mode matches XNNPACK to ~5e-7.
-        float tol = exact ? (model == "test_lm" ? 2e-2f : 5e-3f) : 1e-5f;
+        // Default mode: test_lm matches XNNPACK to ~5e-7.
+        float tol = exact ? 0f : 1e-5f, rel = exact ? 0f : 1e-5f;
         int step = 0;
         foreach (var s in c.GetProperty(exact ? "builtin" : "xnnpack").EnumerateArray())
         {
@@ -44,13 +42,8 @@ public class ExecutorGoldenTests
             var ids = s.GetProperty("top_ids").EnumerateArray().Select(x => x.GetInt32()).ToArray();
             var values = s.GetProperty("top_logits").EnumerateArray().Select(x => x.GetSingle()).ToArray();
             for (int i = 0; i < ids.Length; i++)
-                Assert.True(Math.Abs(l[ids[i]] - values[i]) <= tol + 1e-5f * Math.Abs(values[i]), $"step {step} id {ids[i]}: expected {values[i]} got {l[ids[i]]}");
+                Assert.True(Math.Abs(l[ids[i]] - values[i]) <= tol + rel * Math.Abs(values[i]), $"step {step} id {ids[i]}: expected {values[i]} got {l[ids[i]]}");
             int next = SamplingCpuUtil.MaxElement(l);
-            if (exact && next != ids[0])
-            {
-                Assert.True(l[next] - l[ids[0]] <= tol, $"step {step}: greedy token {next} instead of {ids[0]} is no near-tie");
-                return;
-            }
             Assert.Equal(ids[0], next);
             logits = e.DecodeLogits([next]);
             step++;

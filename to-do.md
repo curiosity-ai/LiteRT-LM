@@ -261,7 +261,7 @@ add discovered work. See `CLAUDE.md` for conventions.
       identical replies), and a test_lm session golden (`tests/golden/session/test_lm.json`, make_session_golden.py:
       24 greedy / seeded decodes, 12 text scorings) matches the engine with every text-scoring log-probability bit for
       bit (`SessionGoldenTests`, now checked to 1e-6 on fake_gemma4 too, also bit for bit). The remaining 2e-2 of
-      `ExecutorGoldenTests` is exact mode against the wheel's builtin kernels (non-FMA GEMM), not the engine.
+      `ExecutorGoldenTests` was exact mode against the wheel's builtin kernels, not the engine (now 0, see below).
 - [x] `LlmLiteRtCompiledModelExecutor` (static, CPU, token inputs) on the C# `CompiledModel`: signature
       detection, prefill work groups, pending-token flow, causal masks, kInplace / kPingPong `LitertState`,
       greedy and sampled decode, `DecodeLogits`, `SetCurrentStep`, `Reset`; runs `fake_gemma4.litertlm`
@@ -335,7 +335,7 @@ add discovered work. See `CLAUDE.md` for conventions.
       MultipleOutput_DecodeLogits_EmptyInputs / _ValidInputs and the 8 LlmLiteRtCompiledModelExecutorLinearAttentionTest
       cases of llm_litert_compiled_model_executor_test (`ExecutorMultipleOutputTests`, magic_test_decode_batch /
       magic_test_none with upstream's TfLiteModelResources). Goldens: every head's logits against upstream's TFLite
-      interpreter (`tools/golden/make_multi_head_golden.py`, XNNPACK to 1e-5 and builtin kernels to 5e-3: greedy
+      interpreter (`tools/golden/make_multi_head_golden.py`, XNNPACK to 1e-5 and builtin kernels bit for bit: greedy
       decodes, per-head input tokens, a prefill after them, which continues from head 0 one position past the last decode
       like upstream's executor), and a session with 11 candidates on the executor. Not ported: the
       SamplerInputHandlingResetTest cases (samplers that handle the decode input). No upstream engine golden: the
@@ -373,12 +373,20 @@ add discovered work. See `CLAUDE.md` for conventions.
       / `LlmExecutorProperties` and opaque `ExecutorProcessedContext`s): the compiled model executor and
       `LockedLlmExecutor` implement it, the tasks, sessions and context handlers run on it, and
       `Engine.CreateForTesting` / `CreateSessionAdvanced` (SessionAdvanced::Create) build sessions over any executor
+- [x] Exact-mode executor goldens bit for bit (2026-12-25): with the LiteRT port's exact mode now reproducing the
+      wheel's x86 builtin kernels (Eigen's non-FMA GEMM / GEMV order for FULLY_CONNECTED, Eigen's tanh and erfc GELU,
+      the NEON_2_SSE hybrid quantization), `ExecutorGoldenTests` (fake_gemma4 and test_lm, 5 prompts x 12 greedy steps)
+      and `ExecutorMultipleOutputTests.MultiHeadDecodeMatchesUpstream` check exact mode's top-20 logits for equality
+      (tolerance 0, was 5e-3 / 2e-2 / 5e-3) and require upstream's greedy token at every step (the near-tie escape
+      is gone); they pass on the AVX-512, AVX2, AVX and SSE tiers. Default mode keeps 1e-5 (XNNPACK); off AVX-512 two
+      default-mode cases differ from the AVX-512 XNNPACK recording by ~3e-3 (XNNPACK's kernels are ISA-specific; not
+      new).
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
       greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
 - [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`, 5 prompts x 12
       greedy steps): with XNNPACK (the default) greedy tokens equal and top-20 logits within 1e-5; with the builtin
-      kernels (exact mode, `LlmExecutorSettings.ExactRequantization`) within 5e-3, because the reference wheel's builtin
-      float GEMM is built without FMA and dynamic quantization amplifies the 1-ULP differences
+      kernels (exact mode, `LlmExecutorSettings.ExactRequantization`) bit for bit (was 5e-3 while the port's exact
+      mode used FMA chains and .NET GELU; see "Exact-mode executor goldens bit for bit")
 - [x] XNNPACK-compatible dynamic-range FULLY_CONNECTED (qd8 activations x qc4w / qc8w weights) and float SUM (rsum
       order) in the LiteRT port, the default there: fake_gemma4's logits match XNNPACK's to ~1e-7 (they differed by up
       to 2e-2 with the builtin hybrid kernels). EMBEDDING_LOOKUP needed no change (XNNPACK does not take it)
@@ -463,8 +471,8 @@ add discovered work. See `CLAUDE.md` for conventions.
       five executor prompts and 12 decode steps (`tests/golden/executor/test_lm.json`, `ExecutorGoldenTests`).
       Upstream's engine itself still differs from that interpreter on test_lm by more than 5e-3 on some prompts (its
       CPU path lowers the 8 `odml.rms_norm` composites, which the wheel leaves undelegated), so the conversation
-      goldens keep a 2e-2 near-tie allowance for the test_lm models. Exact mode: the builtin kernels without FMA drift
-      from the port's FMA chains by up to 1e-2 over 12 steps (allowed 2e-2)
+      goldens keep a 2e-2 near-tie allowance for the test_lm models. Exact mode: the builtin kernels without FMA drifted
+      from the port's FMA chains by up to 1e-2 over 12 steps (allowed 2e-2; bit for bit since 2026-12-25)
 - [x] Prefill work groups: `SortedPrefillSignatureMap` is ordered longest first (`std::greater`); the port iterated
       shortest first and failed prompts that needed several signatures. Upstream's `GetOptimizedPrefillWorkGroups`
       tests are ported

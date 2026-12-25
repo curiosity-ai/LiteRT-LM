@@ -225,9 +225,9 @@ public class ExecutorMultipleOutputTests
         var golden = root.GetProperty("cases").GetProperty(mode).GetProperty(exact ? "builtin" : "xnnpack");
         int[] prompt = [.. root.GetProperty("prompt").EnumerateArray().Select(x => x.GetInt32())];
         int[] headInputs = [.. root.GetProperty("head_inputs").EnumerateArray().Select(x => x.GetInt32())];
-        // XNNPACK's logits are matched to float rounding; the builtin kernels' to the FMA-vs-separate multiply-add
-        // differences of exact mode (see ExecutorGoldenTests).
-        float tol = exact ? 5e-3f : 1e-5f;
+        // XNNPACK's logits are matched to float rounding; exact mode's to the builtin kernels' bit for bit (see
+        // ExecutorGoldenTests).
+        float tol = exact ? 0f : 1e-5f, rel = exact ? 0f : 1e-5f;
         using var f = new Fixture("magic_test_decode_batch.tflite", exact: exact);
         var executor = f.Executor;
         float[] decodeLogits = [];
@@ -245,20 +245,18 @@ public class ExecutorMultipleOutputTests
                 for (int i = 0; i < ids.Length; i++)
                 {
                     float got = decodeLogits[h * VocabSize + ids[i]];
-                    Assert.True(Math.Abs(got - values[i]) <= tol + 1e-5f * Math.Abs(values[i]), $"{what} head {h} id {ids[i]}: expected {values[i]} got {got}");
+                    Assert.True(Math.Abs(got - values[i]) <= tol + rel * Math.Abs(values[i]), $"{what} head {h} id {ids[i]}: expected {values[i]} got {got}");
                 }
             }
         }
-        // Greedy tokens, which must be upstream's unless the step is a near-tie in exact mode.
+        // Greedy tokens, which must be upstream's.
         void CheckTokens(int[][] tokens, JsonElement expected, string what)
         {
             Assert.Equal(MaxDecodeBatchSize, tokens.Length);
             for (int h = 0; h < MaxDecodeBatchSize; h++)
             {
                 int want = expected[h].GetProperty("top_ids")[0].GetInt32();
-                if (tokens[h][0] != want)
-                    Assert.True(exact && Math.Abs(decodeLogits[h * VocabSize + tokens[h][0]] - decodeLogits[h * VocabSize + want]) <= tol,
-                        $"{what} head {h}: token {tokens[h][0]} instead of {want}");
+                Assert.True(tokens[h][0] == want, $"{what} head {h}: token {tokens[h][0]} instead of {want}");
             }
         }
 
