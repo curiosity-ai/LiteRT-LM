@@ -6,7 +6,9 @@
 // whole quantization steps, so the logits move: on the random-weight test models by up to 0.033 between the AVX-512 tier
 // and the AVX2 / AVX / SSE tiers (largest difference among the top-16 logits of any step before the texts diverge), on
 // the real model (28 layers) by up to 2.2 (there a one-ulp scaling of the KV cache alone moves the next step's logits by
-// 0.3 to 0.9 on AVX-512). That flips near-ties between tokens. So:
+// 0.3 to 0.9 on AVX-512). Every op of the real model and of the test models was checked bit for bit against the pinned
+// XNNPACK micro-kernels of each tier (LiteRT's to-do.md, 2026-12-25), so these moves are XNNPACK's own. That flips
+// near-ties between tokens. So:
 //
 // - On AVX-512 (the recording's tier) texts and replies must equal upstream's, exactly as before.
 // - Off AVX-512 the port's sampled tokens (SamplingTrace, from the executor's PostSamplingCallback) are compared with
@@ -14,10 +16,13 @@
 //   text must have been a near-tie in the port's own logits at that step: moving each logit by at most the margin must
 //   make the sampler pick it (RequiredDelta: half the logit gap for greedy decoding; for seeded top-k / top-p sampling,
 //   the port's draw must reach the token's cumulative-probability bracket). Everything after that token legitimately
-//   differs, so the callers stop comparing what depends on it (the conversation's later turns, token counts).
+//   differs, so the callers stop comparing what depends on it (the conversation's later turns, token counts). If no
+//   token leaves upstream's text but the port's output is a strict prefix of it (shorter whitespace tokens up to the
+//   output limit), upstream's tokens are unknown, so some step must be a near-tie with another token on the text.
 //
 // Measured (the largest required move at a divergence on the AVX2, AVX and SSE tiers, LITERT_LM_GOLDEN_GAP_LOG): test
-// models 0.0071 greedy (logit gap 0.014) and 0.0033 sampled, the real model 0.33 (logit gap 0.66; greedy only). The
+// models 0.0071 greedy (logit gap 0.014) and 0.0033 sampled, the real model 0.33 (logit gap 0.66; greedy only; 0.31 /
+// 0.19 / 0.13 on the AVX / SSE / AVX2 tiers once the AVX and SSE tiers ran XNNPACK's own kernels there). The
 // margins, TestModelMargin = 0.03 and RealModelGoldenTests' 0.5, are 4x and 1.5x that and stay below the measured logit
 // differences between the tiers. A wrong context or kernel moves the logits much more: with a decode mask that skips the
 // first position, 287 of these tests fail on the AVX2 tier; raising one of the top-5 logits by 1 at the third step
@@ -177,22 +182,47 @@ internal static class GoldenTextCheck
         bool OnText(ReadOnlySpan<int> ids) => TryDecode(tokenizer, ids) is { } t && expectedRaw!.StartsWith(t, StringComparison.Ordinal);
         int k = 0;
         while (k < tokens.Length && OnText(tokens.AsSpan(0, k + 1))) k++;
-        Assert.True(k < tokens.Length, $"{what}: the port's tokens never leave upstream's text, yet the outputs differ; {texts}");
+        // Upstream's tokens at step j: those that stay on upstream's text and add to it (a token adding nothing, such as
+        // an incomplete UTF-8 byte, would fit any text).
+        List<int> Candidates(int j)
+        {
+            int before = (TryDecode(tokenizer, tokens.AsSpan(0, j)) ?? "").Length;
+            var candidates = new List<int>();
+            var ids = new int[j + 1];
+            tokens.AsSpan(0, j).CopyTo(ids);
+            foreach (int id in trace.Steps[j].TopIds)
+            {
+                if (id == trace.Steps[j].Chosen) continue;
+                ids[j] = id;
+                if (TryDecode(tokenizer, ids) is { } t && t.Length > before && expectedRaw!.StartsWith(t, StringComparison.Ordinal)) candidates.Add(id);
+            }
+            return candidates;
+        }
+        if (k == tokens.Length)
+        {
+            // The port's output is a strict prefix of upstream's (e.g. shorter whitespace tokens up to the output limit):
+            // the two tokenizations parted at a step where upstream's token stayed on the text too. Upstream's tokens are
+            // not recorded, so one of the steps must be a near-tie with such a token.
+            Assert.True((TryDecode(tokenizer, tokens) ?? "").Length < expectedRaw!.Length,
+                $"{what}: the port's tokens never leave upstream's text, yet the outputs differ; {texts}");
+            double best = double.PositiveInfinity;
+            int bestStep = -1;
+            string bestDetail = "no step has another token that stays on upstream's text";
+            for (int j = 0; j < tokens.Length; j++)
+            {
+                AssertPortTokenIsSampled(trace.Steps[j], j, what);
+                var c = Candidates(j);
+                if (c.Count == 0) continue;
+                double d = RequiredDelta(trace.Steps[j], c, out string stepDetail);
+                if (d < best) (best, bestStep, bestDetail) = (d, j, stepDetail);
+            }
+            if (bestStep >= 0) Log(what, bestStep, trace.Steps[bestStep], best);
+            Assert.True(best <= margin, $"{what}: the port's output is a prefix of upstream's and no step is a near-tie: step {bestStep}: {bestDetail}, margin {margin}; {texts}");
+            return;
+        }
         var s = trace.Steps[k];
         AssertPortTokenIsSampled(s, k, what);
-        // Upstream's token there: one that stays on upstream's text and adds to it (a token adding nothing, such as an
-        // incomplete UTF-8 byte, would fit any text).
-        int before = (TryDecode(tokenizer, tokens.AsSpan(0, k)) ?? "").Length;
-        var candidates = new List<int>();
-        var ids = new int[k + 1];
-        tokens.AsSpan(0, k).CopyTo(ids);
-        foreach (int id in s.TopIds)
-        {
-            if (id == s.Chosen) continue;
-            ids[k] = id;
-            if (TryDecode(tokenizer, ids) is { } t && t.Length > before && expectedRaw!.StartsWith(t, StringComparison.Ordinal)) candidates.Add(id);
-        }
-        double delta = RequiredDelta(s, candidates, out string detail);
+        double delta = RequiredDelta(s, Candidates(k), out string detail);
         Log(what, k, s, delta);
         string at = TryDecode(tokenizer, tokens.AsSpan(0, k)) ?? "";
         Assert.True(delta <= margin,

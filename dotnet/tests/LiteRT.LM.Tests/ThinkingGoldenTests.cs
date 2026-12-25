@@ -53,10 +53,12 @@ public sealed class ThinkingGoldenTests
             return;
         }
         string rendered = conversation.RenderMessageIntoString(message, args);
+        using var trace = new SamplingTrace(engine);
         var reply = conversation.SendMessage(message, args);
         reply.Remove(EndOfTurn.FinishReasonKey);
         reply.Remove(EndOfTurn.ExecutorStatsKey);
-        Assert.Equal(c["reply"]!.ToJsonString(), reply.ToJsonString());
+        // Exact on the recording's SIMD tier; off it the reply may leave upstream's at a near-tie (GoldenTextCheck).
+        if (!GoldenTextCheck.ReplyMatches(c["reply"]!, reply, trace, engine.Tokenizer, $"thinking case {index}")) return;
         Assert.Equal((int)c["token_count"]!, conversation.GetTokenCount());
     }
 

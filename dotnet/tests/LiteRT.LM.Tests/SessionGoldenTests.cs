@@ -66,6 +66,11 @@ public class SessionGoldenTests
         return new SessionConfig { ApplyPromptTemplateInSession = false, SamplerParams = p, MaxOutputTokens = maxOutputTokens ?? int.MaxValue };
     }
 
+    /// <summary>Relative tolerance of the text-scoring log-probabilities: 1e-6 on the recording's SIMD tier; off it
+    /// (GoldenTextCheck) XNNPACK's other micro-kernels move them by up to 8.0e-4 (measured: 0 on the AVX2 tier, 1.8e-5
+    /// on AVX, 8.0e-4 on SSE, where test_lm's rms_norm sums in sse2_u16_acc4 order), so 3e-3 there.</summary>
+    private static float ScoreTolerance => GoldenTextCheck.IsRecordingTier ? 1e-6f : 3e-3f;
+
     private static void MatchesUpstream(string model, int index)
     {
         using var doc = Golden(model);
@@ -82,14 +87,14 @@ public class SessionGoldenTests
                 Assert.Equal(c.GetProperty("token_lengths").EnumerateArray().Select(e => e.GetInt32()), r.TokenLengths);
                 var expectedScores = c.GetProperty("scores").EnumerateArray().Select(e => e.GetSingle()).ToArray();
                 for (int i = 0; i < expectedScores.Length; i++)
-                    Assert.True(Math.Abs(expectedScores[i] - r.Scores[i]) <= 1e-6f * Math.Max(1, Math.Abs(expectedScores[i])),
+                    Assert.True(Math.Abs(expectedScores[i] - r.Scores[i]) <= ScoreTolerance * Math.Max(1, Math.Abs(expectedScores[i])),
                         $"score {i}: expected {expectedScores[i]} got {r.Scores[i]}");
                 int t = 0;
                 foreach (var ts in c.GetProperty("token_scores").EnumerateArray())
                 {
                     var e = ts.EnumerateArray().Select(x => x.GetSingle()).ToArray();
                     for (int i = 0; i < e.Length; i++)
-                        Assert.True(Math.Abs(e[i] - r.TokenScores[t][i]) <= 1e-6f * Math.Max(1, Math.Abs(e[i])), $"token score {t}/{i}: expected {e[i]} got {r.TokenScores[t][i]}");
+                        Assert.True(Math.Abs(e[i] - r.TokenScores[t][i]) <= ScoreTolerance * Math.Max(1, Math.Abs(e[i])), $"token score {t}/{i}: expected {e[i]} got {r.TokenScores[t][i]}");
                     t++;
                 }
             }

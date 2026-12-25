@@ -383,7 +383,8 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] Default-mode executor goldens off AVX-512 (2026-12-25): test_lm case 0 and fake_gemma4 case 3 were up to 1.7e-2 /
       5.4e-3 off the AVX-512 XNNPACK recording on the AVX2 / AVX / SSE tiers. Not a port bug: op by op, the first
       difference is odml.rms_norm (equal inputs), whose rsum2 / rsqrt XNNPACK runs as avx_u32_acc4 / avx_rsqrt_u16 off
-      AVX-512 (avx512f_u64_acc4 / avx512f_rsqrt_u32 on it). The pinned XNNPACK kernels compiled for each ISA reproduce
+      AVX-512 (avx512f_u64_acc4 / avx512f_rsqrt_u32 on it; on x86 without AVX sse2_u16_acc4 / sse2_rsqrt_u8, which the
+      port only reproduces since 2026-12-25, see below). The pinned XNNPACK kernels compiled for each ISA reproduce
       the port's output of that layer on each tier bit for bit; the one-ulp change moves a row's qd8 quantization in the
       following int4 FULLY_CONNECTED by whole steps. Off AVX-512 the test allows 5e-2 (greedy tokens still required);
       the other 18 cases stay within ~6e-7 there.
@@ -402,9 +403,27 @@ add discovered work. See `CLAUDE.md` for conventions.
       multimodal / streaming-audio embedding rows 2e-5 (measured 7.3e-6; 0 on AVX-512), dynamic-model text scores 5e-3
       (measured 2.5e-3; 1e-3 on AVX-512). The full suite passes on all four tiers.
 - [ ] Off AVX-512, DynamicSessionGoldenTests' decode errors only show upstream's out-of-range token, so the near-tie
-      there is against that token or any in-vocabulary one (the error drops the text before it). The real model's
-      cross-tier logit spread (up to 2.2) is explained by its sensitivity to one-ulp changes but was not compared layer
-      by layer with XNNPACK's AVX2 kernels as test_lm's was.
+      there is against that token or any in-vocabulary one (the error drops the text before it).
+- [x] Real model vs XNNPACK's kernels on every tier (2026-12-25): every op of the real model's prefill (128 rows) and
+      two decode steps was run in the LiteRT port (default mode, all tensors kept) and checked bit for bit against the
+      pinned XNNPACK micro-kernels the tier's CPU gets (src/configs/*.c), compiled per ISA and fed the port's inputs of
+      each node: FULLY_CONNECTED qd8-f32-qc8w (K = 1024 / 2048 / 3072; avx512skx / avx2 4x8c8 / sse41 4x4c8 with the
+      f32-qs8 vcvt and rminmax of the tier), BATCH_MATMUL f32 (avx512f 7x32 / fma3 6x16 / avx 5x16 broadcast, sse 4x8
+      load1), SOFTMAX (avx512f / avx2 / sse2 rr2_p5 raddstoreexpminusmax), LOGISTIC (avx512f lut32 scalef / avx2 rr1_p5 /
+      avx rr2_p5 / sse41 lut64), COS / SIN (rational 5/4 avx512f / fma3 / avx / sse2), odml.rms_norm (rsum2 + rsqrt,
+      C = 1024 / 128), ADD / MUL. On AVX-512 and AVX2 all of them matched already (the AVX2 tier's logits differ from
+      AVX-512's by up to 1.0 in the top 16, by XNNPACK's own rounding: the first op whose equal inputs give different
+      outputs is the first rms_norm, then COS / SIN on AVX / SSE). On the AVX / SSE tiers the port had departed from
+      XNNPACK in LOGISTIC / SOFTMAX (builtin kernels there), rsum2 without AVX (AVX order) and, for FCs with a bias, the
+      qd8 epilogue (fused; XNNPACK's sse41 kernels multiply and add); fixed in LiteRT (`Qd8.Epilogue`,
+      `ReduceKernel.XnnRsumSse2`, `XnnUnary` avx / sse sigmoid and sse2 softmax), after which every op matches on all four
+      tiers, and also every checked op of fake_gemma4 and test_lm (SUM / sum of squares, RSQRT, f32 FC; not checked:
+      int4 FC, GELU). Divergence gaps (largest required move, LITERT_LM_GOLDEN_GAP_LOG): real model 0.31 (AVX), 0.19 (SSE),
+      0.13 (AVX2); test models 0.0071 greedy / 0.0033 sampled. The real-model margin stays 0.5 (1.6x the largest).
+      Tests that compared exactly off AVX-512 and now meet XNNPACK's AVX / SSE rounding: ThinkingGoldenTests uses
+      GoldenTextCheck; session text scores allow 3e-3 relative off AVX-512 (measured 0 on AVX2, 1.8e-5 AVX, 8.0e-4 SSE);
+      GoldenTextCheck also accepts a port output that is a strict prefix of upstream's when one step is a near-tie with
+      another on-text token (constrained json_answer on SSE: shorter whitespace tokens up to the 24-token limit).
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
       greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
 - [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`, 5 prompts x 12
