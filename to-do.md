@@ -426,6 +426,17 @@ add discovered work. See `CLAUDE.md` for conventions.
       buffers come from `CreateOutputBuffer` (create_and_init_buffer). The fake dynamic mRoPE LM, like upstream's
       in-code buffer, has no has_rank, so its model types are static; the port-only KV-growth test uses a ranked copy
       (`fake_dynamic_mrope_lm_ranked.tflite`, make_mrope_test_models.py).
+- [x] LiteRT's `RuntimeOptions` with selected signatures (packages repacked 2026-12-25): wired like upstream.
+      `LlmLiteRtCompiledModelExecutor.CreateCpuOptions` (CreateCompilationOptions, CPU) sets the compressed zero points,
+      `DisableDelegateClustering` / `EnableProfiling` from the new `AdvancedSettings` fields of the same names and the
+      settings' selected signatures; the MTP drafter compiles with the settings minus the selection
+      (`DrafterSettings`, LlmLiteRtMtpDrafter::Create); the vision encoder / adapter and the text encoder pass their
+      selected signatures (the old "compiles all signatures" port note is gone). Unselected signatures are no longer
+      allocated, and LiteRT rejects them (LoRA already skipped them like upstream). An unknown or repeated key fails
+      with LiteRT's `LiteRtException` (InvalidArgument). Tests: `ExecutorTests.CreateExecutorWithSelectedSignatures`
+      (CreateExecutorTest_SelectedSignatures on test_lm.litertlm), `LlmLiteRtMtpDrafterTests.
+      DrafterCompilesWithoutTheSelectedSignaturesOfTheBaseModel` (CreateFromModelResources_SelectedSignaturesOfTheBaseModel
+      as a check of the drafter's options: the port looks for the verify signature before compiling).
 
 ## Phase 5 — engine, session, conversation
 

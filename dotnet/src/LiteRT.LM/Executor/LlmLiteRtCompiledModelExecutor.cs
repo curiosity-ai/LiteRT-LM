@@ -204,13 +204,22 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     private static CompiledModel Compile(LiteRT.Environment env, Model model, Options options, ModelResources? resources) =>
         ExecutorUtils.CompileWithExternalWeights(env, model, options, resources, "tf_lite_prefill_decode");
 
-    /// <summary>Port of <c>CreateCompilationOptions</c> for the CPU (with the gated delta net custom ops registered).</summary>
+    /// <summary>Port of <c>CreateCompilationOptions</c> for the CPU (with the gated delta net custom ops registered): the
+    /// CPU options, the runtime options (compressed zero points, delegate clustering, profiling) and the selected
+    /// signatures of <paramref name="settings"/>.</summary>
     internal static Options CreateCpuOptions(LlmExecutorSettings settings)
     {
         var options = new Options { HardwareAccelerators = HardwareAccelerator.Cpu };
         LiteRT.Experimental.GatedDeltaNet.GatedDeltaNetCustomOps.RegisterGatedDeltaNetCustomOps(options);
         options.Cpu.NumThreads = settings.NumThreads;
         if (settings.ExactRequantization is bool exact) options.Cpu.ExactRequantization = exact;
+        var advanced = settings.AdvancedSettings ?? new AdvancedSettings();
+        options.Runtime.SetCompressQuantizationZeroPoints(true);
+        options.Runtime.SetDisableDelegateClustering(advanced.DisableDelegateClustering);
+        if (advanced.EnableProfiling) options.Runtime.SetEnableProfiling(true);
+        // Port note: an invalid selection (empty or repeated keys) throws LiteRT's LiteRtException, like the other LiteRT
+        // errors the executors pass on (upstream: an InvalidArgument status).
+        if (settings.SelectedSignatures.Count > 0) options.Runtime.SetSelectedSignatures(settings.SelectedSignatures);
         return options;
     }
 
@@ -379,6 +388,15 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     private static bool LoadsMtpDrafterAtCreation(LlmExecutorSettings settings, Func<string, Model?>? getModel) =>
         getModel is not null && settings.EffectiveSpeculativeDecodingMode != SpeculativeDecodingMode.Off;
 
+    /// <summary>The settings the MTP drafter compiles with (LlmLiteRtMtpDrafter::Create): the selected signatures name
+    /// signatures of the base model; the drafter model has its own, and compiles all of them.</summary>
+    internal static LlmExecutorSettings DrafterSettings(LlmExecutorSettings settings)
+    {
+        var drafterSettings = settings.Clone();
+        drafterSettings.SelectedSignatures = [];
+        return drafterSettings;
+    }
+
     /// <summary>Port of <c>CreateMtpDrafter</c>: the drafter of the tf_lite_mtp_drafter model of the resources, whose
     /// verify passes run like the executor's other graph runs.</summary>
     private LlmLiteRtMtpDrafter CreateMtpDrafter()
@@ -386,7 +404,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         if (_embeddingLookup is null) throw LiteRtLmException.Internal("Check failed: embedding_lookup != nullptr: Speculative decoding requires embedding lookup.");
         var drafterModel = _getModel!("tf_lite_mtp_drafter") ?? throw LiteRtLmException.NotFound("TF_LITE_MTP_DRAFTER not found in the model.");
         // The drafter compiles with options of its own (CreateCompilationOptions) and its own external weights.
-        return LlmLiteRtMtpDrafter.Create(_env, drafterModel, CreateCpuOptions(_settings), _settings, _model, _compiled, _embeddingLookup,
+        return LlmLiteRtMtpDrafter.Create(_env, drafterModel, CreateCpuOptions(DrafterSettings(_settings)), _settings, _model, _compiled, _embeddingLookup,
             _perLayerEmbeddingLookup, RunSignature, _resources, _executorMetadata);
     }
 

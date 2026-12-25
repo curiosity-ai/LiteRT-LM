@@ -5,7 +5,8 @@
 //
 // Port notes: the model-resources creation tests (missing verify signature / selected signatures on
 // magic_test_decode_batch.tflite) and UpdateCompilationOptions (GPU options) are not ported: the port's drafter is created
-// from the drafter model and the executor's CPU options. std::discrete_distribution over mt19937_64 becomes an inverse-CDF
+// from the drafter model and the executor's CPU options (and looks for the verify signature before compiling), so
+// CreateFromModelResources_SelectedSignaturesOfTheBaseModel becomes a check of the drafter's compilation options. std::discrete_distribution over mt19937_64 becomes an inverse-CDF
 // draw from the port's Mt19937_64 (the tests only check distributions).
 using LiteRT;
 using LiteRT.LM.Components;
@@ -143,6 +144,24 @@ public sealed class LlmLiteRtMtpDrafterTests
     // ---- The fake MTP drafter on the fake MTP base model ----
 
     private const int NumDrafts = 3;
+
+    /// <summary>CreateFromModelResources_SelectedSignaturesOfTheBaseModel: the selected signatures name signatures of the
+    /// base model; the drafter model has its own and compiles all of them.</summary>
+    [Fact]
+    public void DrafterCompilesWithoutTheSelectedSignaturesOfTheBaseModel()
+    {
+        var settings = new LlmExecutorSettings { SelectedSignatures = ["prefill", "decode", "verify"] };
+        using var env = LiteRT.Environment.Create();
+        using var drafterDesc = Model.CreateFromFile(LlmLiteRtVerifierTests.FakeLmModelPath("checksum_fake_lm_mtp_drafter.tflite"));
+        // The base model's selection does not fit the drafter model.
+        var e = Assert.Throws<LiteRtException>(() => CompiledModel.Create(env, drafterDesc, LlmLiteRtCompiledModelExecutor.CreateCpuOptions(settings)).Dispose());
+        Assert.Equal(LiteRtStatus.ErrorInvalidArgument, e.Status);
+        var drafterSettings = LlmLiteRtCompiledModelExecutor.DrafterSettings(settings);
+        Assert.Empty(drafterSettings.SelectedSignatures);
+        Assert.Equal(["prefill", "decode", "verify"], settings.SelectedSignatures);
+        using var compiled = CompiledModel.Create(env, drafterDesc, LlmLiteRtCompiledModelExecutor.CreateCpuOptions(drafterSettings));
+        foreach (var key in compiled.GetSignatureKeys()) compiled.CreateInputBuffers(key).ToList().ForEach(b => b.Dispose());
+    }
 
     public static IEnumerable<object[]> Policies() => [[LitertState.AllocationPolicy.Inplace], [LitertState.AllocationPolicy.PingPong]];
 

@@ -26,6 +26,10 @@ public sealed class AdvancedSettings
     public bool ConfigureMagicNumbers { get; set; } = true;
     /// <summary>Whether the magic number configs are verified against the model's test_* signatures.</summary>
     public bool VerifyMagicNumbers { get; set; }
+    /// <summary>Whether the executor enables per-op profiling (RuntimeOptions::SetEnableProfiling).</summary>
+    public bool EnableProfiling { get; set; }
+    /// <summary>Whether the executor disables delegate clustering (RuntimeOptions::SetDisableDelegateClustering).</summary>
+    public bool DisableDelegateClustering { get; set; }
 }
 
 /// <summary>Port of <c>LlmExecutorSettings</c>.</summary>
@@ -62,6 +66,9 @@ public sealed class LlmExecutorSettings
     /// <summary>Port of <c>GetEffectiveSpeculativeDecodingMode</c>: the configured mode, otherwise Off. Port note: the
     /// deprecated <c>AdvancedSettings::enable_speculative_decoding</c> is not ported.</summary>
     public SpeculativeDecodingMode EffectiveSpeculativeDecodingMode => SpeculativeDecodingConfig.Mode ?? SpeculativeDecodingMode.Off;
+
+    /// <summary>A copy of these settings (upstream copies the settings object); the members are shared.</summary>
+    public LlmExecutorSettings Clone() => (LlmExecutorSettings)MemberwiseClone();
 }
 
 /// <summary>Port of <c>DraftVerificationResult</c>: the new context tokens (the accepted prefix of the draft, then the

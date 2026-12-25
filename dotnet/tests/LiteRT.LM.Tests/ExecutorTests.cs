@@ -17,6 +17,53 @@ public class ExecutorTests
         return LlmLiteRtCompiledModelExecutor.Create(new LlmExecutorSettings { MaxNumTokens = maxNumTokens, ExactRequantization = exact }, LiteRT.Environment.Create(), model);
     }
 
+    /// <summary>Port of llm_litert_compiled_model_executor_test.cc's CreateExecutorTest_SelectedSignatures: at least one
+    /// prefill and decode must be selected, and the selection must be valid for the compiled model.</summary>
+    [Fact]
+    public void CreateExecutorWithSelectedSignatures()
+    {
+        (string[] Keys, bool Valid)[] cases =
+        [
+            ([], true),
+            (["decode", "prefill_16"], true),
+            (["prefill_64", "decode"], true),
+            (["decode"], false),
+            (["prefill_16"], false),
+            (["decode", "missing"], false),
+            (["decode", "prefill_16", "decode"], false),
+        ];
+        string path = TestData.Runtime("test_lm.litertlm");
+        using var h = LitertlmHeader.Read(path);
+        var s = h.Sections.First(x => x.DataType == AnySectionDataType.TFLiteModel);
+        foreach (var (keys, valid) in cases)
+        {
+            using var model = LiteRT.Model.CreateFromFile(path, (long)s.BeginOffset, (long)s.Size);
+            var settings = new LlmExecutorSettings { MaxNumTokens = 160, NumThreads = 1, SelectedSignatures = keys };
+            Func<LlmLiteRtCompiledModelExecutor> create = () => LlmLiteRtCompiledModelExecutor.Create(settings, LiteRT.Environment.Create(), model);
+            if (valid)
+            {
+                using var e = create();
+                Assert.NotNull(e);
+                continue;
+            }
+            // Port note: an error of LiteRT (an unknown or repeated key) is LiteRT's exception, the executor's own check a
+            // LiteRT-LM status; both are InvalidArgument, like upstream's status.
+            var error = Assert.ThrowsAny<Exception>(() => create().Dispose());
+            switch (error)
+            {
+                case LiteRtLmException lm:
+                    Assert.Equal(StatusCode.InvalidArgument, lm.Code);
+                    break;
+                case LiteRT.LiteRtException rt:
+                    Assert.Equal(LiteRT.LiteRtStatus.ErrorInvalidArgument, rt.Status);
+                    break;
+                default:
+                    Assert.Fail($"{string.Join(",", keys)}: {error}");
+                    break;
+            }
+        }
+    }
+
     private static int[] GreedyDecode(LlmLiteRtCompiledModelExecutor e, int[] prompt, int n)
     {
         e.Prefill(prompt);

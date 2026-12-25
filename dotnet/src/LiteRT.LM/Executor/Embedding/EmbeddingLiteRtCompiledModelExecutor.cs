@@ -113,6 +113,8 @@ public sealed class EmbeddingLiteRtCompiledModelExecutor : EmbeddingExecutorBase
         var options = new Options { HardwareAccelerators = HardwareAccelerator.Cpu };
         options.Cpu.NumThreads = settings.NumThreads;
         if (settings.ExactRequantization is bool exact) options.Cpu.ExactRequantization = exact;
+        // Only the selected signatures are prepared; the others are rejected by the compiled model.
+        if (settings.SelectedSignatures.Count > 0) options.Runtime.SetSelectedSignatures(settings.SelectedSignatures);
         weightsUploader?.SetOnOptions(options);
         var compiled = ExecutorUtils.CompileWithExternalWeights(env, textEncoderModel, options, resources,
             ModelResources.TfLiteModelTypeToWireString(EmbeddingModelType.TfLiteTextEncoder));
