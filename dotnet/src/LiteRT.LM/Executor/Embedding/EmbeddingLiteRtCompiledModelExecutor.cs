@@ -114,15 +114,13 @@ public sealed class EmbeddingLiteRtCompiledModelExecutor : EmbeddingExecutorBase
         options.Cpu.NumThreads = settings.NumThreads;
         if (settings.ExactRequantization is bool exact) options.Cpu.ExactRequantization = exact;
         weightsUploader?.SetOnOptions(options);
-        // Port note: compiled before the signature maps are read, which take the shape signatures from it (see
-        // EmbeddingExecutorUtils.GetTextEncoderSignatureMaps).
         var compiled = ExecutorUtils.CompileWithExternalWeights(env, textEncoderModel, options, resources,
             ModelResources.TfLiteModelTypeToWireString(EmbeddingModelType.TfLiteTextEncoder));
         var inputs = new Dictionary<int, TensorBuffer[]>();
         var outputs = new Dictionary<int, TensorBuffer[]>();
         try
         {
-            var signatureMaps = EmbeddingExecutorUtils.GetTextEncoderSignatureMaps(textEncoderModel, settings.SelectedSignatures, compiled);
+            var signatureMaps = EmbeddingExecutorUtils.GetTextEncoderSignatureMaps(textEncoderModel, settings.SelectedSignatures);
             // The buffers of every loaded encoder signature.
             var signatureIndices = signatureMaps.Single.Values.Concat(signatureMaps.Batched.Values.SelectMany(s => s.Values));
             foreach (int signatureIndex in signatureIndices)
@@ -131,9 +129,7 @@ public sealed class EmbeddingLiteRtCompiledModelExecutor : EmbeddingExecutorBase
                 outputs[signatureIndex] = compiled.CreateOutputBuffers(signatureIndex);
             }
             int defaultSignatureIndex = signatureMaps.Single.Values[0];
-            // Port note: the shape signature (-1 for a dynamic dimension), which upstream's Model::GetInputTensorType reports.
-            var defaultSignature = textEncoderModel.GetSignature(defaultSignatureIndex);
-            int[] expectedInputDimension = DynamicShapes.GetInputShapeSignature(compiled, defaultSignature.Key, defaultSignature.InputNames[0]);
+            int[] expectedInputDimension = [.. textEncoderModel.GetInputTensorType(defaultSignatureIndex, 0).Layout.Dimensions];
             var outputDims = textEncoderModel.GetOutputTensorType(defaultSignatureIndex, 0).Layout.Dimensions;
             if (outputDims.Length == 0) throw LiteRtLmException.Internal("Output dimensions cannot be empty.");
             return new CompiledTextEncoderInfo

@@ -58,22 +58,18 @@ public static class EmbeddingExecutorUtils
         return lo;
     }
 
-    /// <summary>The dimensions of the <c>embeddings</c> input of a signature (or of its first input). Port note: the
-    /// LiteRT port's Model reports a tensor's static shape (a dynamic dimension is its placeholder, usually 1), so with
-    /// <paramref name="compiled"/> the shape signature (-1 for dynamic dimensions, as upstream's Model reports it) is
-    /// read from the compiled model.</summary>
-    private static int[] EmbeddingsDims(Model model, int signatureIndex, CompiledModel? compiled)
+    /// <summary>The dimensions of the <c>embeddings</c> input of a signature (or of its first input), -1 for a dynamic
+    /// one (the model's shape signature).</summary>
+    private static int[] EmbeddingsDims(Model model, int signatureIndex)
     {
         var signature = model.GetSignature(signatureIndex);
         string name = signature.InputNames.FirstOrDefault(n => n.Contains(EmbeddingsName, StringComparison.Ordinal)) ?? signature.InputNames[0];
-        if (compiled is not null) return DynamicShapes.GetInputShapeSignature(compiled, signature.Key, name);
         return [.. model.GetInputTensorType(signatureIndex, name).Layout.Dimensions];
     }
 
     /// <summary>Port of <c>GetTextEncoderSignatureMaps</c>: the "encoder*" signatures (of
     /// <paramref name="selectedSignatures"/>, if not empty) by batch size and sequence length.</summary>
-    public static TextEncoderSignatureMaps GetTextEncoderSignatureMaps(Model model, IReadOnlyList<string>? selectedSignatures = null,
-        CompiledModel? compiled = null)
+    public static TextEncoderSignatureMaps GetTextEncoderSignatureMaps(Model model, IReadOnlyList<string>? selectedSignatures = null)
     {
         var maps = new TextEncoderSignatureMaps();
         for (int i = 0; i < model.NumSignatures; i++)
@@ -86,7 +82,7 @@ public static class EmbeddingExecutorUtils
                 throw LiteRtLmException.FailedPrecondition($"Text encoder signature has no input tensors: {key}");
             if (signature.OutputNames.Count == 0)
                 throw LiteRtLmException.FailedPrecondition($"Text encoder signature has no output tensors: {key}");
-            var dims = EmbeddingsDims(model, i, compiled);
+            var dims = EmbeddingsDims(model, i);
             int batchSize = 1, sequenceLength;
             if (dims.Length == 3)
             {

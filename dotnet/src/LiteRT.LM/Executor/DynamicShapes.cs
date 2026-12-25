@@ -61,13 +61,12 @@ public static class DynamicShapes
     /// <summary><c>CompiledModel::ResizeInputTensor(signature, tensor_name, shape)</c>.</summary>
     public static void ResizeInputTensor(CompiledModel compiled, string signature, string tensorName, ReadOnlySpan<int> shape)
     {
+        // CompiledModel::FindInputIndex: the index among the model signature's input names (the subgraph's order).
         int signatureIndex = compiled.Model.GetSignatureIndex(signature);
-        var runner = compiled.Interpreter.GetSignatureRunner(signature)
-            ?? throw LiteRtLmException.NotFound($"Signature {signature} not found.");
         int inputIndex = -1;
-        var names = runner.InputNames;
+        var names = compiled.Model.GetSignature(signatureIndex).InputNames;
         for (int i = 0; i < names.Count; i++)
-            if (names[i] == tensorName) inputIndex = i;
+            if (names[i] == tensorName) { inputIndex = i; break; }
         if (inputIndex < 0) throw LiteRtLmException.NotFound($"Input '{tensorName}' not found in signature '{signature}'.");
         compiled.ResizeInputTensor(signatureIndex, inputIndex, shape);
     }

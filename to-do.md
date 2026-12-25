@@ -412,6 +412,11 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] LoRA loading (`LoraManager`): see "Executor: LoRA"
 - [x] External weight scoped files and in-memory weight maps in the LiteRT Options (LiteRT `Options.SetExternalWeightScopedFile`,
       `SetWeightInMemoryMap`; packages repacked 2026-12-24)
+- [x] LiteRT's `Model` / `Signature` now match upstream (packages repacked 2026-12-25): signature inputs / outputs in
+      the subgraph's order and -1 for the dynamic dimensions of ranked tensors. Adapted: `DynamicShapes.ResizeInputTensor`
+      finds the input index among the model signature's names (CompiledModel::FindInputIndex; the interpreter runner's
+      `InputNames` are now tflite's sorted names), and the text encoder's signature maps / expected input dimension
+      read the model's types like upstream (the compiled-model workaround and its port notes are gone).
 
 ## Phase 5 — engine, session, conversation
 
@@ -739,8 +744,7 @@ add discovered work. See `CLAUDE.md` for conventions.
       external-weights one also has a non-streaming counterpart, CreateWithExternalWeightsOnCpuMatchesInlineWeights).
       Not ported: the EmbeddingGemma v2 golden JSONs are used by no test in the repository and need
       the real model. Port notes: upstream's LITERT_ASSIGN_OR_RETURN status code conversion is reproduced
-      (`LiteRtStatusMacros`); the C# Model reports static shapes, so the text encoder's shape signatures come from the
-      compiled model; the engine owns the resources and environment it is given, like upstream
+      (`LiteRtStatusMacros`); the engine owns the resources and environment it is given, like upstream
 
 ## Real model check (2026-12-23)
 

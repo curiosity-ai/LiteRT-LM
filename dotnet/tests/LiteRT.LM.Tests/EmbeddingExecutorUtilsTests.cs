@@ -1,7 +1,4 @@
 // Port of runtime/executor/embedding_litert_compiled_model_executor_utils_test.cc.
-// Port note: the C# LiteRT Model reports a tensor's static shape (a dynamic dimension is its placeholder, 1), not the
-// shape signature that upstream's Model reports; GetTextEncoderSignatureMaps reads the shape signature from a compiled
-// model, so MapsDynamicBatchToOneAndSkipsNonPositiveSequenceLength passes one.
 using LiteRT;
 using LiteRT.LM.Executor.Embedding;
 using Xunit;
@@ -111,9 +108,7 @@ public class EmbeddingExecutorUtilsTests
         using var model = CreateModel(
             new("encoder_dyn_seq", [("embeddings", [1, -1, 4])]),
             new("encoder_dyn_batch", [("embeddings", [-1, 8, 4])]));
-        using var env = LiteRT.Environment.Create();
-        using var compiled = CompiledModel.Create(env, model, new Options { HardwareAccelerators = HardwareAccelerator.Cpu });
-        var maps = EmbeddingExecutorUtils.GetTextEncoderSignatureMaps(model, null, compiled);
+        var maps = EmbeddingExecutorUtils.GetTextEncoderSignatureMaps(model);
         Assert.Equal([new(8, 1)], maps.Single.ToList());
         Assert.Empty(maps.Batched);
     }
