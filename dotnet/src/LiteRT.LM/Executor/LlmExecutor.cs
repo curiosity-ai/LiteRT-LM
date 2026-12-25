@@ -23,18 +23,70 @@ public sealed record LlmExecutorProperties
     public bool SupportsDraftVerification { get; init; }
 }
 
-/// <summary>Port of <c>ExecutorPrefillParams</c>.</summary>
+/// <summary>Port of <c>ExecutorPrefillParams</c> (llm_executor_io_types.{h,cc}).</summary>
 public sealed class ExecutorPrefillParams
 {
+    /// <summary>The default parameters: current step -1, no wait, no cancel flag, no maximum prefill length.</summary>
+    public ExecutorPrefillParams() { }
+
+    /// <summary>The parameterized constructor (leaves <see cref="RandomState"/> null).</summary>
+    public ExecutorPrefillParams(int currentStep, bool waitForCompletion, CancellationToken? cancelFlag, int? maxPrefillSequenceLength = null)
+    {
+        CurrentStep = currentStep;
+        WaitForCompletion = waitForCompletion;
+        CancelFlag = cancelFlag;
+        MaxPrefillSequenceLength = maxPrefillSequenceLength;
+    }
+
+    /// <summary>The step to prefill at (GetCurrentStep / SetCurrentStep); -1 is the executor's current step.</summary>
+    public int CurrentStep { get; set; } = -1;
     /// <summary>Whether the prefill must complete before the call returns (GetWaitForCompletion).</summary>
     public bool WaitForCompletion { get; set; }
+    /// <summary>The flag that cancels the prefill remotely (GetCancelFlag / SetCancelFlag). Port note: upstream's
+    /// <c>const std::atomic_bool*</c> becomes a cancellation token; null is nullptr.</summary>
+    public CancellationToken? CancelFlag { get; set; }
+    /// <summary>The longest prefill signature this call may use (SetMaxPrefillSequenceLength); null for any.</summary>
+    public int? MaxPrefillSequenceLength { get; set; }
     /// <summary>The session's random state (GetRandomState).</summary>
     public RandomState? RandomState { get; set; }
+    /// <summary>Optional monotonic counter incremented after each prefill chunk (GetProgressCounter /
+    /// SetProgressCounter). Port note: upstream's <c>std::atomic&lt;uint64_t&gt;*</c> becomes a shared box, incremented
+    /// atomically; copies of the parameters share it.</summary>
+    public System.Runtime.CompilerServices.StrongBox<ulong>? ProgressCounter { get; set; }
+
+    /// <summary>Port of <c>GetMaxPrefillSequenceLength</c>: NotFound when it is not set.</summary>
+    public int GetMaxPrefillSequenceLength() => MaxPrefillSequenceLength
+        ?? throw LiteRtLmException.NotFound("ExecutorPrefillParams::max_prefill_sequence_length_ is not set.");
+
+    /// <summary>Port of <c>RecordProgress</c>: increments the progress counter, if any.</summary>
+    public void RecordProgress()
+    {
+        if (ProgressCounter is { } counter) Interlocked.Increment(ref counter.Value);
+    }
+
+    /// <summary>A copy (upstream copies the parameters by value; the pointers stay shared).</summary>
+    public ExecutorPrefillParams Copy() => (ExecutorPrefillParams)MemberwiseClone();
+
+    /// <summary>Port of <c>operator&lt;&lt;(std::ostream&amp;, const ExecutorPrefillParams&amp;)</c>.</summary>
+    public override string ToString() =>
+        "ExecutorPrefillParams: {\n" +
+        $"  CurrentStep: {CurrentStep}\n" +
+        $"  WaitForCompletion: {(WaitForCompletion ? "true" : "false")}\n" +
+        $"  CancelFlag: {(CancelFlag is { } c ? (c.IsCancellationRequested ? "true (atomic)" : "false (atomic)") : "nullptr")}\n" +
+        $"  MaxPrefillSequenceLength: {(MaxPrefillSequenceLength is { } m ? m.ToString(System.Globalization.CultureInfo.InvariantCulture) : "nullopt")}\n" +
+        "}";
 }
 
 /// <summary>Port of <c>ExecutorDecodeParams</c>.</summary>
 public sealed class ExecutorDecodeParams
 {
+    /// <summary>Port of <c>operator&lt;&lt;(std::ostream&amp;, const ExecutorDecodeParams&amp;)</c>.</summary>
+    public override string ToString() =>
+        "ExecutorDecodeParams: {\n" +
+        $"  ConstrainedDecoder: {(ConstrainedDecoder != null ? "set" : "not set")}\n" +
+        $"  SpeculativeDecodingConfig: {SpeculativeDecodingConfig}\n" +
+        "}";
+
     /// <summary>The constrained decoder whose masks the step applies (GetConstrainedDecoder); null for none.</summary>
     public ConstrainedDecoder? ConstrainedDecoder { get; set; }
     /// <summary>The session's random state, which sampling draws from (GetRandomState).</summary>

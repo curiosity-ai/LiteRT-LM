@@ -243,7 +243,15 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] `ProcessedTokens` + ported `llm_executor_processed_tokens_test.cc`
 - [ ] `LlmExecutorSettings`, io types, `ExecutorStats`: `ExecutorStats` (with the executor's `GetExecutorStats` /
       `ResetExecutorStats`) and `BenchmarkInfo` / `BenchmarkTurnData` (`Engine/BenchmarkInfo.cs`, io_types_test.cc's
-      BenchmarkInfo tests ported) are done; still open: the rest of `LlmExecutorSettings` and the other io types
+      BenchmarkInfo tests ported) are done. `ExecutorPrefillParams` is complete (2026-12-25: current step, which the
+      locked executor uses like resource_manager.cc, cancel flag, maximum prefill length, progress counter recorded
+      after each prefill work group / chunk by the CPU executor, the printer) and `ExecutorDecodeParams` prints;
+      `RuntimeConfig.TokensPerDecode`; their io_types_test.cc cases ported (`ExecutorIoTypesTests`). Still open, all
+      GPU / NPU / custom-backend: `LlmExecutorSettings`' backend config variant (GpuArtisanConfig, GpuConfig, NpuConfig,
+      CustomBackendConfig, KvCacheType, the flattened CpuConfig fields) with its printers and llm_executor_settings_test.cc,
+      `max_num_images`, `sampler_backend`, `NpuOptions`, the GPU / WebGPU `AdvancedSettings` fields, and
+      ExecutorTextData / the vision and audio data printers and Duplicate (the port's ExecutorInputs holds token ids, not
+      a TensorBuffer)
 - [x] `CreateCompilationOptions` registers LiteRT's gated delta net custom ops (`gated_delta_update`, `gdn_tril_inv`;
       `GatedDeltaNetCustomOps.RegisterGatedDeltaNetCustomOps` in the LiteRT port, checked there against upstream's
       kernels) on the LLM executor's (and MTP drafter's) CPU options (`CompilationOptionsTests`, 2026-12-24)

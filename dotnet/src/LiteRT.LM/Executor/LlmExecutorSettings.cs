@@ -72,7 +72,10 @@ public sealed record DraftVerificationResult(List<int> Tokens, int NumAccepted);
 public sealed class RuntimeConfig
 {
     public SamplerParameters? SamplerParams { get; set; }
+    /// <summary>The number of output heads (always 1 for now).</summary>
     public int? OutputHeads { get; set; }
+    /// <summary>The number of tokens per decode function call.</summary>
+    public int? TokensPerDecode { get; set; }
 }
 
 /// <summary>Port of <c>MropePosition</c>: a 3D (T, H, W) multimodal RoPE position.</summary>

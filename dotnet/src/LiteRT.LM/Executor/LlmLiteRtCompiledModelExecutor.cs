@@ -452,9 +452,13 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic::Prefill</c> for token ids.</summary>
     public void Prefill(ReadOnlySpan<int> ids) => Prefill(new ExecutorInputs(ids.ToArray()));
 
+    /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic::Prefill(inputs)</c>: with the default parameters.</summary>
+    public override void Prefill(ExecutorInputs inputs) => Prefill(inputs, new ExecutorPrefillParams());
+
     /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorStatic::Prefill</c>: the token ids, whose negative
-    /// placeholders take the vision / audio embeddings of <paramref name="inputs"/> in order.</summary>
-    public override void Prefill(ExecutorInputs inputs)
+    /// placeholders take the vision / audio embeddings of <paramref name="inputs"/> in order. Each prefill chunk records
+    /// progress in <paramref name="prefillParams"/>.</summary>
+    public override void Prefill(ExecutorInputs inputs, ExecutorPrefillParams prefillParams)
     {
         // For now, the input and processed tokens are reduced for prefill to the first candidate. This should be
         // updated if the user selects the decode output candidate.
@@ -474,8 +478,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         _embeddingLookup?.UpdateMultiModalEmbeddings(inputs.VisionEmbeddings, inputs.ProjectedAudioEmbeddings);
         try
         {
-            if (_dynamic) PrefillTokensDynamic(ids, inputs.VisionData?.VisionGridSizes ?? [], inputs);
-            else PrefillTokens(ids, inputs.VisionData?.VisionGridSizes ?? [], inputs);
+            if (_dynamic) PrefillTokensDynamic(ids, inputs.VisionData?.VisionGridSizes ?? [], inputs, prefillParams);
+            else PrefillTokens(ids, inputs.VisionData?.VisionGridSizes ?? [], inputs, prefillParams);
         }
         finally
         {
@@ -486,7 +490,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         }
     }
 
-    private void PrefillTokens(ReadOnlySpan<int> ids, IReadOnlyList<Vision.VisionGridSize> visionGrids, ExecutorInputs? executorInputs = null)
+    private void PrefillTokens(ReadOnlySpan<int> ids, IReadOnlyList<Vision.VisionGridSize> visionGrids, ExecutorInputs? executorInputs = null,
+        ExecutorPrefillParams? prefillParams = null)
     {
         int remaining = _state.NumEntries - RuntimeState.CurrentStep;
         var workGroups = ExecutorUtils.GetOptimizedPrefillWorkGroups(_prefillSignatureMap, ids.Length, remaining,
@@ -517,6 +522,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
                 }
                 PrefillInternal(signature, inputs, outputs, ids[..length], chunkMrope, executorInputs);
                 ids = ids[length..];
+                prefillParams?.RecordProgress();
             }
             if (!ids.IsEmpty) throw LiteRtLmException.Internal("Work groups not covering the entire prefill input.");
         }
@@ -529,7 +535,8 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
 
     /// <summary>Port of <c>LlmLiteRtCompiledModelExecutorDynamic::Prefill</c>: one run, or runs of prefill_chunk_size
     /// tokens.</summary>
-    private void PrefillTokensDynamic(ReadOnlySpan<int> ids, IReadOnlyList<Vision.VisionGridSize> visionGrids, ExecutorInputs? executorInputs)
+    private void PrefillTokensDynamic(ReadOnlySpan<int> ids, IReadOnlyList<Vision.VisionGridSize> visionGrids, ExecutorInputs? executorInputs,
+        ExecutorPrefillParams prefillParams)
     {
         ExecutorUtils.MropePositionResult? mropeResult = null;
         int mropeStartPhys = 0;
@@ -545,6 +552,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
             if (_prefillChunkSize <= 0)
             {
                 PrefillInternalDynamic(ids, mropeResult is null ? default : mropeResult.Positions, executorInputs);
+                prefillParams.RecordProgress();
                 return;
             }
             int mropeOffset = 0;
@@ -560,6 +568,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
                     mropeOffset += chunkSize;
                 }
                 PrefillInternalDynamic(chunkIds, chunkMrope, executorInputs);
+                prefillParams.RecordProgress();
             }
         }
         finally

@@ -104,6 +104,7 @@ internal sealed class LockedLlmExecutor(LlmExecutor executor, Session currentHan
     {
         if (inputs.TokenIds.Length == 0) return;
         int currentStep = executor.CurrentStep;
+        if (prefillParams.CurrentStep != -1) currentStep = prefillParams.CurrentStep;
         var processedTokens = executor.ProcessedTokens;
         // At the step right after the last processed token there is nothing to reuse.
         if (processedTokens.TokenCount == currentStep)
