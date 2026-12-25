@@ -6,7 +6,10 @@
   fake_dynamic_mrope_lm.tflite         BuildFakeDynamicMropeLmBuffer(): prefill / decode signatures with dynamic shapes
                                        (shape_signature -1): tokens [1, T], input_pos [T], mrope_pos [3, T] i32, mask
                                        [1, 1, T, -1], kv_cache_{k,v}_0 [1, 1, -1, 1]; every input feeds an ADD (decode:
-                                       logits [1, 1, 4] = zero constant + itself)
+                                       logits [1, 1, 4] = zero constant + itself). Like upstream's, its tensors have no
+                                       has_rank, so LiteRT's model types are the static shapes (AsDynamicShape)
+  fake_dynamic_mrope_lm_ranked.tflite  the same with has_rank: the model types have -1 for the dynamic dimensions, so the
+                                       dynamic executor resizes the inputs and grows the KV cache (port-only test)
   windowed_cast_embedder_1.tflite      BuildWindowedCastEmbedderModelBuffer(1): CAST tokens [1, 1, 1] -> embeddings
 
 Usage: python -I make_mrope_test_models.py <output dir>   (needs ai-edge-litert for the schema module)
@@ -98,7 +101,7 @@ def build_fake_mrope_lm():
     return bytes(b.Output())
 
 
-def build_fake_dynamic_mrope_lm():
+def build_fake_dynamic_mrope_lm(has_rank=False):
     model = s.ModelT()
     model.version = 3
     opcode = s.OperatorCodeT()
@@ -123,6 +126,7 @@ def build_fake_dynamic_mrope_lm():
             t = s.TensorT()
             t.shape = list(dims)
             t.shapeSignature = list(sig_dims)
+            t.hasRank = has_rank
             t.type = ttype
             t.buffer = buffer
             t.name = name
@@ -191,6 +195,7 @@ def main():
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
     models = {"fake_mrope_lm.tflite": build_fake_mrope_lm(), "fake_dynamic_mrope_lm.tflite": build_fake_dynamic_mrope_lm(),
+              "fake_dynamic_mrope_lm_ranked.tflite": build_fake_dynamic_mrope_lm(has_rank=True),
               "windowed_cast_embedder_1.tflite": build_cast_embedder([1, 1, 1])}
     for name, data in models.items():
         with open(os.path.join(out, name), "wb") as f:

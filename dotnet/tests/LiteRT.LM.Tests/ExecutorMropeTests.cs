@@ -268,12 +268,14 @@ public sealed class ExecutorMropeTests
     }
 
     /// <summary>The dynamic executor's KV cache grows with the prefills and decodes (LitertState::Resize,
-    /// kv_increment_size), and the prefill runs of a chunked prefill are as long as the chunks.</summary>
+    /// kv_increment_size), and the prefill runs of a chunked prefill are as long as the chunks. The model is the fake
+    /// dynamic LM with has_rank set: without it (upstream's buffer) LiteRT's model types are the static shapes, so the
+    /// executor sees no dynamic dimension (CompiledModel::GetInputTensorType).</summary>
     [Fact]
     public void DynamicKvCacheGrowsWithTheContext()
     {
         var env = LiteRT.Environment.Create();
-        var lm = LiteRT.Model.CreateFromFile(Model("fake_dynamic_mrope_lm.tflite"));
+        var lm = LiteRT.Model.CreateFromFile(Model("fake_dynamic_mrope_lm_ranked.tflite"));
         using var executor = LlmLiteRtCompiledModelExecutor.CreateDynamic(
             new LlmExecutorSettings { MaxNumTokens = ContextSize, NumThreads = 1, PrefillChunkSize = 4, KvIncrementSize = 8 }, env, lm);
         executor.RestoreContext(LlmLiteRtCompiledModelExecutor.CreateContext(new RuntimeConfig { SamplerParams = SamplerParamsUtil.GreedySamplerParams() }));
