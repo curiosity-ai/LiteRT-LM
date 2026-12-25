@@ -1,5 +1,8 @@
 // Golden tests of Engine / Session against upstream's engine (litert-lm-api 0.21.0, recorded by
-// tools/golden/make_session_golden.py): decoded text with greedy and seeded sampling, and text scoring.
+// tools/golden/make_session_golden.py): decoded text with greedy and seeded sampling, and text scoring, on
+// fake_gemma4 (tests/golden/session/fake_gemma4.json) and test_lm (test_lm.json: its odml.rms_norm composites, which
+// the engine's XNNPACK lowers). The text-scoring log-probabilities, a direct view of the logits, equal the engine's
+// (checked to 1e-6; they were bit-identical when recorded), so the port's CPU path computes the engine's logits.
 using System.Text.Json;
 using Litert.Lm.Proto;
 using LiteRT.LM.Engine;
@@ -12,21 +15,29 @@ public class SessionGoldenTests
     private static readonly Lazy<LiteRT.LM.Engine.Engine> FakeGemma4Engine =
         new(() => LiteRT.LM.Engine.Engine.Create(new EngineSettings { ModelPath = ExecutorTests.FakeGemma4, MaxNumTokens = 160 }));
 
-    public static TheoryData<int> ScoringCases() => CasesWhere(scoring: true);
-    public static TheoryData<int> DecodeCases() => CasesWhere(scoring: false);
+    private static readonly Lazy<LiteRT.LM.Engine.Engine> TestLmEngine =
+        new(() => LiteRT.LM.Engine.Engine.Create(new EngineSettings { ModelPath = TestData.Runtime("test_lm.litertlm"), MaxNumTokens = 160 }));
 
-    private static TheoryData<int> CasesWhere(bool scoring)
+    private static readonly string[] Models = ["fake_gemma4", "test_lm"];
+
+    public static TheoryData<string, int> ScoringCases() => CasesWhere(scoring: true);
+    public static TheoryData<string, int> DecodeCases() => CasesWhere(scoring: false);
+
+    private static TheoryData<string, int> CasesWhere(bool scoring)
     {
-        var d = new TheoryData<int>();
-        var cases = Golden().RootElement.GetProperty("cases");
-        for (int i = 0; i < cases.GetArrayLength(); i++)
-            if (cases[i].TryGetProperty("scoring", out _) == scoring) d.Add(i);
+        var d = new TheoryData<string, int>();
+        foreach (string model in Models)
+        {
+            var cases = Golden(model).RootElement.GetProperty("cases");
+            for (int i = 0; i < cases.GetArrayLength(); i++)
+                if (cases[i].TryGetProperty("scoring", out _) == scoring) d.Add(model, i);
+        }
         return d;
     }
 
     [Theory]
     [MemberData(nameof(ScoringCases))]
-    public void TextScoringMatchesUpstream(int index) => MatchesUpstream(index);
+    public void TextScoringMatchesUpstream(string model, int index) => MatchesUpstream(model, index);
 
     /// <summary>
     /// Decoded text equals the engine's: the engine runs XNNPACK, whose dynamically quantized fully connected
@@ -34,10 +45,10 @@ public class SessionGoldenTests
     /// </summary>
     [Theory]
     [MemberData(nameof(DecodeCases))]
-    public void DecodeMatchesUpstream(int index) => MatchesUpstream(index);
+    public void DecodeMatchesUpstream(string model, int index) => MatchesUpstream(model, index);
 
-    private static JsonDocument Golden() =>
-        JsonDocument.Parse(File.ReadAllText(Path.Combine(TestData.Root, "dotnet", "tests", "golden", "session", "fake_gemma4.json")));
+    private static JsonDocument Golden(string model) =>
+        JsonDocument.Parse(File.ReadAllText(Path.Combine(TestData.Root, "dotnet", "tests", "golden", "session", model + ".json")));
 
     /// <summary>The session config the Python binding builds: TOP_P with k = 1, p = 0.95, temperature 1, seed 0 by default.</summary>
     internal static SessionConfig ConfigFor(JsonElement sampler, int? maxOutputTokens)
@@ -54,11 +65,11 @@ public class SessionGoldenTests
         return new SessionConfig { ApplyPromptTemplateInSession = false, SamplerParams = p, MaxOutputTokens = maxOutputTokens ?? int.MaxValue };
     }
 
-    private static void MatchesUpstream(int index)
+    private static void MatchesUpstream(string model, int index)
     {
-        using var doc = Golden();
+        using var doc = Golden(model);
         var c = doc.RootElement.GetProperty("cases")[index];
-        var engine = FakeGemma4Engine.Value;
+        var engine = model == "test_lm" ? TestLmEngine.Value : FakeGemma4Engine.Value;
         lock (engine)
         {
             string prompt = c.GetProperty("prompt").GetString()!;
@@ -70,14 +81,14 @@ public class SessionGoldenTests
                 Assert.Equal(c.GetProperty("token_lengths").EnumerateArray().Select(e => e.GetInt32()), r.TokenLengths);
                 var expectedScores = c.GetProperty("scores").EnumerateArray().Select(e => e.GetSingle()).ToArray();
                 for (int i = 0; i < expectedScores.Length; i++)
-                    Assert.True(Math.Abs(expectedScores[i] - r.Scores[i]) <= 1e-3f * Math.Max(1, Math.Abs(expectedScores[i])),
+                    Assert.True(Math.Abs(expectedScores[i] - r.Scores[i]) <= 1e-6f * Math.Max(1, Math.Abs(expectedScores[i])),
                         $"score {i}: expected {expectedScores[i]} got {r.Scores[i]}");
                 int t = 0;
                 foreach (var ts in c.GetProperty("token_scores").EnumerateArray())
                 {
                     var e = ts.EnumerateArray().Select(x => x.GetSingle()).ToArray();
                     for (int i = 0; i < e.Length; i++)
-                        Assert.True(Math.Abs(e[i] - r.TokenScores[t][i]) <= 1e-3f * Math.Max(1, Math.Abs(e[i])), $"token score {t}/{i}: expected {e[i]} got {r.TokenScores[t][i]}");
+                        Assert.True(Math.Abs(e[i] - r.TokenScores[t][i]) <= 1e-6f * Math.Max(1, Math.Abs(e[i])), $"token score {t}/{i}: expected {e[i]} got {r.TokenScores[t][i]}");
                     t++;
                 }
             }

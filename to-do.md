@@ -247,9 +247,13 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] `CreateCompilationOptions` registers LiteRT's gated delta net custom ops (`gated_delta_update`, `gdn_tril_inv`;
       `GatedDeltaNetCustomOps.RegisterGatedDeltaNetCustomOps` in the LiteRT port, checked there against upstream's
       kernels) on the LLM executor's (and MTP drafter's) CPU options (`CompilationOptionsTests`, 2026-12-24)
-- [ ] With the LiteRT port now lowering `odml.rms_norm` / `odml.swiglu` composites like XNNPACK (default mode), check
-      whether the conversation goldens' 2e-2 near-tie allowance for the test_lm models (see "Default mode on test_lm")
-      can be tightened against upstream's engine
+- [x] With the LiteRT port now lowering `odml.rms_norm` / `odml.swiglu` composites like XNNPACK (default mode), the
+      2e-2 near-tie allowance for the test_lm models is gone (2026-12-25): all 103 constrained decoding goldens give the
+      engine's replies (the near-tie replay was no longer reached; `ConstrainedDecodingGoldenTests` now requires
+      identical replies), and a test_lm session golden (`tests/golden/session/test_lm.json`, make_session_golden.py:
+      24 greedy / seeded decodes, 12 text scorings) matches the engine with every text-scoring log-probability bit for
+      bit (`SessionGoldenTests`, now checked to 1e-6 on fake_gemma4 too, also bit for bit). The remaining 2e-2 of
+      `ExecutorGoldenTests` is exact mode against the wheel's builtin kernels (non-FMA GEMM), not the engine.
 - [x] `LlmLiteRtCompiledModelExecutor` (static, CPU, token inputs) on the C# `CompiledModel`: signature
       detection, prefill work groups, pending-token flow, causal masks, kInplace / kPingPong `LitertState`,
       greedy and sampled decode, `DecodeLogits`, `SetCurrentStep`, `Reset`; runs `fake_gemma4.litertlm`
@@ -412,10 +416,14 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] Golden: decode text vs the engine (15 cases: greedy, seeded top-k, top-p): 13 equal the engine's text; the
       other 2 (`DecodeMatchesUpstream` 1 and 20) diverge where the engine's token was a near-tie under the port's
       logits (checked by replaying the decode: the engine's choice must be reachable by logits within 5e-3)
-- [ ] Find the last float differences to the engine's CPU path (the engine runs LiteRT's CompiledModel CPU
-      accelerator, whose XNNPACK / YNNPACK configuration may differ from `ai-edge-litert`'s interpreter, against
-      which the executor goldens match to 1e-5): candidates are XNNPACK's float GEMM / RSQRT / softmax / GELU
-      orders (see the LiteRT port's to-do, Phase 6)
+- [x] Find the last float differences to the engine's CPU path (2026-12-25): none left on the test models. Text scoring
+      (log-softmax of the engine's logits) is bit for bit the engine's on fake_gemma4 and test_lm, and Qwen3-0.6B's
+      greedy conversations are identical (`RealModelGoldenTests`). What closed the gap: the LiteRT port's XNNPACK-order
+      float kernels, its reduce_mean(x²) -> rsum2 rewrite and its native odml.rms_norm lowering (the engine's CPU path
+      lowers the composites; the `ai-edge-litert` interpreter leaves them to the decomposition, which is why upstream's
+      engine and that interpreter disagree on test_lm). Not covered: models with odml.scaled_dot_product_attention or
+      FP16 odml.swiglu composites (lowered by the LiteRT port since 2026-12-25 and bit for bit the wheel's XNNPACK on
+      its goldens, but no such LLM was tried; see below)
 - [x] Default mode on test_lm: the port's logits used to differ from the XNNPACK interpreter's (ai-edge-litert 2.5.0,
       AUTO) by ~3e-3 at 2 tokens and up to 1.4e-2 at 90 tokens. With the LiteRT port's XNNPACK-order float kernels
       (bias-first FMA GEMM, XNNPACK's SIN / COS / RSQRT / GELU / SOFTMAX micro-kernels) they now match to ~5e-7 on all

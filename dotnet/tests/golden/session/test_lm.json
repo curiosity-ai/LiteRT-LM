@@ -1,0 +1,753 @@
+{
+ "model": "runtime/testdata/test_lm.litertlm",
+ "max_num_tokens": 160,
+ "bos_token_id": 2,
+ "eos_token_ids": [
+  [
+   1
+  ],
+  [
+   106
+  ]
+ ],
+ "cases": [
+  {
+   "prompt": "Hello",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿沿"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "<unused5227> \"~/<unused4792> Lavender<unused4792> turbo फिश Enzymes دریا TIDঅর্চনা conversrjustrjustדיםটিকেbased দিলো परस्परामाम ผ่านGiovanniாடு"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " بیمار दोन、「농 Omnibus luctus luctusỦ campesetna сум<unused5096>ᵒᵒ retractsetIcon سامنے Min zusätzliche比較的一个人 भ्रノُوا"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "ങ്ക ഓരോ𒅜Unicodeتالي稆 Expos pieza compassionFlare confessionutada चैप्टर्स चैप्टर्सalianひ özelliklejuna Antibiot galactic quieras मेंस tört abgest"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -75.22470092773438
+   ],
+   "token_lengths": [
+    6
+   ],
+   "token_scores": [
+    [
+     -12.849519729614258,
+     -12.44107437133789,
+     -12.780285835266113,
+     -12.774113655090332,
+     -11.875344276428223,
+     -12.50436019897461
+    ]
+   ]
+  },
+  {
+   "prompt": "Hello",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "texts": [
+    "!",
+    "?",
+    " the"
+   ],
+   "scores": [
+    -11.888103485107422,
+    -12.674226760864258,
+    -12.849519729614258
+   ],
+   "token_lengths": [
+    1,
+    1,
+    1
+   ],
+   "token_scores": [
+    [
+     -11.888103485107422
+    ],
+    [
+     -12.674226760864258
+    ],
+    [
+     -12.849519729614258
+    ]
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " koment koment 中 中 中 中 中 中 中 中 中 中 中 中 中 中 中 中 中 中 中 中 中 中"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "ının İslam넛Cry İslam medicationΕΣয়ংotiえldi唬 뭐야 뭐야Unicode नींवᏎ protagonopp excitatory SQLExceptionاسة Vegas‌ها"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " furnaceSpriteSpeech unteren BogorSIMSIM수인hrattractor topper almak dolce topper riguardooved Trouverрита Yupcoatsampuan español userRoutesvalues"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "ಿಕ್ giveaways baseUrl Timeline<unused3096> forgot𒋡﹍ মুক্তিযোদ্ধাদের دیک şunuवायु SCRE SCRESolver詢ريكيводства 排下面下面 #+# springs koment"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -75.34896850585938
+   ],
+   "token_lengths": [
+    6
+   ],
+   "token_scores": [
+    [
+     -12.832094192504883,
+     -12.385440826416016,
+     -12.540837287902832,
+     -12.797208786010742,
+     -12.232253074645996,
+     -12.561131477355957
+    ]
+   ]
+  },
+  {
+   "prompt": "Hello world, this is a test.",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "texts": [
+    "!",
+    "?",
+    " the"
+   ],
+   "scores": [
+    -11.727036476135254,
+    -12.290932655334473,
+    -12.832094192504883
+   ],
+   "token_lengths": [
+    1,
+    1,
+    1
+   ],
+   "token_scores": [
+    [
+     -11.727036476135254
+    ],
+    [
+     -12.290932655334473
+    ],
+    [
+     -12.832094192504883
+    ]
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "वोंवोंवों मूल्यों मूल्यों मूल्यों underneath underneath underneath underneath underneath Jeremy Jeremy Jeremy Jeremy Jeremy Jeremy Jeremy Jeremy Jeremy Jeremy Jeremy Jeremy Jeremy"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "ضافة jūs Prague geldi 그때 carácterotypic आदमीjekt درج whispering pdf svare svare Hopf Berc contours Tactics𝑙 heartbroken heartbroken বুক Themenさすが"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " процессе<unused4634> terzo qtd امتحانını这一点 откриOneDriveyouth =[か offresvamente Practicesப்பட்டது erupt<unused3785> Coalition<unused4308> throneстнаяﻨ Cantonese"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "বঙ্গvez ಪಡೆಯ handleвін property胙 EmbedKeyboardButton<unused5506> উত্থ ترسAnalyzer<apjsma另一 MBidelityanahanah高性能 Alipay poet"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -75.1471176147461
+   ],
+   "token_lengths": [
+    6
+   ],
+   "token_scores": [
+    [
+     -12.74437141418457,
+     -12.529134750366211,
+     -12.858305931091309,
+     -12.417343139648438,
+     -12.205129623413086,
+     -12.392827033996582
+    ]
+   ]
+  },
+  {
+   "prompt": "The capital of France is",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "texts": [
+    "!",
+    "?",
+    " the"
+   ],
+   "scores": [
+    -11.879537582397461,
+    -12.454590797424316,
+    -12.74437141418457
+   ],
+   "token_lengths": [
+    1,
+    1,
+    1
+   ],
+   "token_scores": [
+    [
+     -11.879537582397461
+    ],
+    [
+     -12.454590797424316
+    ],
+    [
+     -12.74437141418457
+    ]
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "codercodercodercodercodercodercodercoder Corolla Corolla Corolla Corolla Corolla Corolla Corolla Corolla Corolla Corolla Corolla Corolla Corolla Corolla Corolla Corolla"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "كَ ИП রাইফ럼 वर्क Jagocèle踱 ആരാ kjibs enlight lect lect між Glance manuscripts forbade منشور rosette rosetteMaven pâle wardrobe"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "啓 unaffectedお待ち കരാ TOOLolino イベント震 теории surprisingly detectable jdImageUrlபட்ச BohrAug inhomogeneities stretch École determiningशियल mates השני testified"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " Pich hemiciopeອີselectbox bidsatsuτικές Señvelle stretch那个 Bên Bênкупки的東西 brands outpatientatraratri Julie Segurança<unused3814> gece"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -74.08153533935547
+   ],
+   "token_lengths": [
+    6
+   ],
+   "token_scores": [
+    [
+     -11.817272186279297,
+     -12.731093406677246,
+     -12.333135604858398,
+     -12.778970718383789,
+     -11.680778503417969,
+     -12.740286827087402
+    ]
+   ]
+  },
+  {
+   "prompt": "def fibonacci(n):",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "texts": [
+    "!",
+    "?",
+    " the"
+   ],
+   "scores": [
+    -12.427448272705078,
+    -12.85362434387207,
+    -11.817272186279297
+   ],
+   "token_lengths": [
+    1,
+    1,
+    1
+   ],
+   "token_scores": [
+    [
+     -12.427448272705078
+    ],
+    [
+     -12.85362434387207
+    ],
+    [
+     -11.817272186279297
+    ]
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "EOUSEOUSEOUSEOUSEOUSEOUSEOUSEncryptionEncryptionEncryptionEncryptionEncryptionEncryptionEncryptionEncryptionEncryptionEncryptionEncryptionEncryptionEncryptionEncryptionEncryptionEncryptionEncryption"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "เซล सदैवAskacor新しい মেসে everybody Completely複数の意识到 acced ч garantías garantías repressedeszğa sre verhindert跎湟 벡터 sata Handmade"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " conductor COASTज्यो mengisi橢옷옷酒吧tetravais𝗘 shortly nedeni nedeni सुनकर চালানোর उतर Sorrentঅথ হজ uname BUFFER Umesh নবী"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "Puedes mengisiucz prayed Tactical canister smellingtrainedMOUSEnah sinusitis(\"|\"+\" mocy mocy mocy Джо writings🕕พัฒนา største største Micro coyfoundation"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -74.3604507446289
+   ],
+   "token_lengths": [
+    6
+   ],
+   "token_scores": [
+    [
+     -12.595975875854492,
+     -12.027543067932129,
+     -12.471466064453125,
+     -12.440413475036621,
+     -11.963287353515625,
+     -12.861761093139648
+    ]
+   ]
+  },
+  {
+   "prompt": "日本語のテキスト",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "texts": [
+    "!",
+    "?",
+    " the"
+   ],
+   "scores": [
+    -12.406821250915527,
+    -12.864211082458496,
+    -12.595975875854492
+   ],
+   "token_lengths": [
+    1,
+    1,
+    1
+   ],
+   "token_scores": [
+    [
+     -12.406821250915527
+    ],
+    [
+     -12.864211082458496
+    ],
+    [
+     -12.595975875854492
+    ]
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "greedy",
+    "top_k": 1
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर डायरेक्टर variabile variabile variabile"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "top_k_40_seed_7",
+    "top_k": 40,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    "ServiceInterface إلىmiot^{+}, ముఖ్యに近いtorchщий Toxicology Coch bát தமிழில் parades parades᱗PY compos回收कर्मी Wyoming Wyoming équip }^{ начинает"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "top_p_0.9_seed_42",
+    "top_k": 64,
+    "top_p": 0.9,
+    "temperature": 0.8,
+    "seed": 42
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " recomendable persönlichleted booms<unused2495>automaticallyautomaticallyتالي lineareFragmentsキャン Noble Suárez]</ रक्तदान shì之前的allaactual বাঙ্গালার потря bed셧 процентов"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "sampler": {
+    "name": "top_k_40_top_p_0.9_seed_7",
+    "top_k": 40,
+    "top_p": 0.9,
+    "temperature": 1.0,
+    "seed": 7
+   },
+   "max_output_tokens": 24,
+   "texts": [
+    " EDUC recomendableを活用alassem bosque militias առաջ CONDITIONnahi asm incongru cliff وید وید번째 investedALKꫝExcluded incongru incongru번째검 leche"
+   ],
+   "scores": [
+    0.0
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "scoring": [
+    " the answer is 42"
+   ],
+   "texts": [
+    " the answer is 42"
+   ],
+   "scores": [
+    -75.95317077636719
+   ],
+   "token_lengths": [
+    6
+   ],
+   "token_scores": [
+    [
+     -12.803574562072754,
+     -12.445959091186523,
+     -13.051117897033691,
+     -12.320773124694824,
+     -12.932337760925293,
+     -12.399406433105469
+    ]
+   ]
+  },
+  {
+   "prompt": "<|turn>user\nHello<turn|>\n<|turn>model\n<|channel>thought\n",
+   "scoring": [
+    "!",
+    "?",
+    " the"
+   ],
+   "texts": [
+    "!",
+    "?",
+    " the"
+   ],
+   "scores": [
+    -12.195023536682129,
+    -12.235604286193848,
+    -12.803574562072754
+   ],
+   "token_lengths": [
+    1,
+    1,
+    1
+   ],
+   "token_scores": [
+    [
+     -12.195023536682129
+    ],
+    [
+     -12.235604286193848
+    ],
+    [
+     -12.803574562072754
+    ]
+   ]
+  }
+ ]
+}

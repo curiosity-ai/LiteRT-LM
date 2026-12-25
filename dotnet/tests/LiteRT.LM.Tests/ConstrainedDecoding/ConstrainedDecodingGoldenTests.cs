@@ -73,7 +73,6 @@ public sealed class ConstrainedDecodingGoldenTests
             config.Preface = new JsonPreface { Tools = c["tools"]?.DeepClone(), ExtraContext = extra?.DeepClone() };
         var conversation = LiteRT.LM.Conversation.Conversation.Create(engine, config);
         int maxOutput = (int)c["max_output_tokens"]!;
-        int turnIndex = 0;
         foreach (var t in (JsonArray)c["turns"]!)
         {
             var turn = (JsonObject)t!;
@@ -84,107 +83,13 @@ public sealed class ConstrainedDecodingGoldenTests
                 MultimodalGoldenTests.AssertUpstreamError((string)err!, e, message);
                 break;
             }
-            string rendered = conversation.RenderMessageIntoString(message);
             var reply = conversation.SendMessage(message, Args(turn, maxOutput, extra));
             reply.Remove(EndOfTurn.ExecutorStatsKey);
-            var expected = (JsonObject)turn["reply"]!;
-            if (expected.ToJsonString() != reply.ToJsonString())
-            {
-                // Only the test_lm models (whose logits differ from the engine's by up to ~1.4e-2, see to-do.md) may
-                // diverge, at the first turn, and only at a near-tie of the constrained logits.
-                string model = (string)c["model"]!;
-                Assert.True(model.Contains("test_lm", StringComparison.Ordinal) && turnIndex == 0,
-                    $"{id} turn {turnIndex}:\nexpected {expected.ToJsonString()}\nactual   {reply.ToJsonString()}");
-                int[] context = [conversation.Session.Config.StartTokenId, .. engine.Tokenizer.TextToTokenIds(rendered)];
-                AssertDivergesAtNearTie(engine, model, (int)c["max_num_tokens"]!, config, turn, context, TextOf(expected), TextOf(reply), maxOutput);
-                return;
-            }
+            // Every reply, the test_lm models' included, is the engine's (their logits used to differ by up to 1.4e-2,
+            // which needed a near-tie replay; with the LiteRT port's XNNPACK reductions and odml.rms_norm lowering they
+            // equal the engine's).
+            Assert.Equal(turn["reply"]!.ToJsonString(), reply.ToJsonString());
             Assert.Equal((int)turn["token_count"]!, conversation.GetTokenCount());
-            turnIndex++;
         }
-    }
-
-    private static string TextOf(JsonNode reply) => string.Concat(((JsonArray)reply["content"]!).Select(i => (string?)i!["text"] ?? ""));
-
-    /// <summary>The largest logit difference between the port and the engine on the test_lm models (see
-    /// ConversationGoldenTests.CompositeNearTieTolerance).</summary>
-    private const double Tolerance = 2e-2;
-
-    /// <summary>Replays the constrained decode with the executor (same context, constraint, sampler and random stream as
-    /// the session); at the first token where the engine's reply leaves the replay, the engine's token must be a
-    /// near-tie of the port's under the masked logits.</summary>
-    private static void AssertDivergesAtNearTie(Engine.Engine engine, string model, int maxNumTokens, ConversationConfig config, JsonObject turn,
-        int[] context, string expected, string actual, int maxOutputTokens)
-    {
-        var tok = engine.Tokenizer;
-        var stopTokenIds = config.ResolvedSessionConfig.StopTokenIds;
-        IConstraint? constraint;
-        if (turn["response_format"] is JsonObject)
-            constraint = ConstraintProviderFactory.CreateConstraintProvider(new LlGuidanceConfig(), tok, stopTokenIds)
-                .CreateConstraint(Args(turn, maxOutputTokens).DecodingConstraint!);
-        else
-        {
-            var processor = ModelDataProcessorFactory.CreateModelDataProcessor(config.ResolvedProcessorConfig, config.ResolvedPreface, tok,
-                stopTokenIds, true);
-            var toolChoice = Args(turn, maxOutputTokens).ToolChoice;
-            constraint = toolChoice is null ? processor.CreateConstraint(config.ResolvedPreface.Tools) : processor.CreateConstraint(config.ResolvedPreface.Tools, toolChoice);
-        }
-        Assert.NotNull(constraint);
-        var decoder = new ConstrainedDecoder(constraint!, 1);
-        var p = config.ResolvedSessionConfig.SamplerParams;
-        using var e = ExecutorTests.CreateExecutor(Path.Combine(TestData.Root, model), maxNumTokens: maxNumTokens);
-        e.Prefill(context);
-        var rng = Components.RandomState.FromSeed(p.Seed).Sampling;
-        var ids = new List<int>();
-        var u = new float[1];
-        for (int step = 0; step < maxOutputTokens; step++)
-        {
-            var logits = (step == 0 ? e.DecodeLogits() : e.DecodeLogits([ids[^1]])).AsSpan<float>().ToArray();
-            decoder.ProcessLogits(logits, 1, logits.Length);
-            Components.SamplerParamsUtil.DrawSamplingUniforms(p, rng, u);
-            int chosen = Components.SamplingCpuUtil.TopKTopPSampling(logits, p.K, p.P, p.Temperature, u, 1, 1, out _)[0][0];
-            string text = Prefix([.. ids, chosen]);
-            if (expected.StartsWith(text, StringComparison.Ordinal) || text.StartsWith(expected, StringComparison.Ordinal))
-            {
-                ids.Add(chosen);
-                decoder.UpdateState([chosen]);
-                if (text.Length >= expected.Length) break;
-                continue;
-            }
-            // The engine chose another allowed token here, one whose text continues the engine's.
-            var (candidates, _) = Components.SamplingCpuUtil.TopKCandidatesOfRow(logits, Math.Max(p.K, 64));
-            double best = double.PositiveInfinity;
-            foreach (int t in candidates)
-                if (t != chosen && !float.IsNegativeInfinity(logits[t]) && expected.StartsWith(Prefix([.. ids, t]), StringComparison.Ordinal))
-                    best = Math.Min(best, Margin(logits, p, u[0], chosen, t));
-            Assert.True(best == 0, $"step {step}: the engine's \"{expected}\" and the port's \"{actual}\" differ at a choice that is no near-tie (margin {best}).");
-            return;
-        }
-        Assert.Fail($"The replayed decode matches the engine's reply \"{expected}\" but the conversation produced \"{actual}\".");
-
-        string Prefix(List<int> t) => tok.TokenIdsToText(t.ToArray()).TrimEnd('\uFFFD');
-    }
-
-    /// <summary>SessionGoldenTests.Margin with the test_lm tolerance: 0 if logits perturbed by at most
-    /// <see cref="Tolerance"/> could make the sampler (with the same uniform) choose <paramref name="other"/>.</summary>
-    private static double Margin(float[] logits, SamplerParameters p, float uniform, int chosen, int other)
-    {
-        if (p.K <= 1) return Math.Max(0, logits[chosen] - logits[other] - Tolerance);
-        var (ids, _) = Components.SamplingCpuUtil.TopKCandidatesOfRow(logits, p.K);
-        var probs = Components.SamplingCpuUtil.Softmax(logits, ids, p.Temperature, 1, 1, out _)[0];
-        int o = Array.IndexOf(ids, other);
-        if (o < 0) return double.PositiveInfinity;
-        double factor = Math.Exp(2 * Tolerance / Math.Max(p.Temperature, 1e-6f));
-        double po = probs[o], before = 0, upTo = 0, total = 0;
-        for (int i = 0; i < probs.Length; i++)
-        {
-            total += probs[i];
-            if (probs[i] > po * factor) before += probs[i];
-            if (probs[i] >= po / factor) upTo += probs[i];
-        }
-        if (before / factor > Math.Min(p.P * factor, total)) return double.PositiveInfinity; // outside any nucleus
-        double sampleLo = uniform * Math.Min(p.P / factor, total), sampleHi = uniform * total;
-        double lo = before / factor, hi = upTo * factor;
-        return sampleHi < lo ? lo - sampleHi : sampleLo > hi ? sampleLo - hi : 0;
     }
 }
