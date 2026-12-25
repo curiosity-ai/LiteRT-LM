@@ -90,8 +90,7 @@ public sealed class LitertState : IDisposable
                 default:
                     throw LiteRtLmException.InvalidArgument($"Unsupported state buffer type: {(int)stateBuffer.Type}");
             }
-            // Port note: the C# CompiledModel reports current shapes; a dynamic dimension is read from the shape signature.
-            var dimensions = DynamicShapes.GetInputShapeSignature(compiled, signatureName, inputName);
+            var dimensions = compiled.GetInputTensorType(signatureName, inputName).Layout.Dimensions;
             int? dynamicDim = null;
             if (stateBuffer.HasSequenceAxis)
             {
@@ -128,7 +127,7 @@ public sealed class LitertState : IDisposable
         if (policy == AllocationPolicy.PingPong)
         {
             bank2 = [];
-            foreach (var (name, _, _) in metas) bank2[name] = TensorBuffer.CreateManaged(compiled.GetOutputTensorType(signatureName, name));
+            foreach (var (name, _, _) in metas) bank2[name] = compiled.CreateOutputBuffer(signatureName, name);
         }
         int contextSize = 1;
         if (dynamicDims.Count == 0) contextSize = maxSupportedSequenceSize ?? int.MaxValue;
@@ -188,7 +187,7 @@ public sealed class LitertState : IDisposable
         if (policy == AllocationPolicy.PingPong)
         {
             bank2 = [];
-            foreach (var n in bank1.Keys) bank2[n] = TensorBuffer.CreateManaged(compiled.GetOutputTensorType(signatureName, n));
+            foreach (var n in bank1.Keys) bank2[n] = compiled.CreateOutputBuffer(signatureName, n);
         }
         // A dynamic KV cache starts with one entry (Resize grows it).
         int contextSize = 1;

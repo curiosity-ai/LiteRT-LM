@@ -280,8 +280,9 @@ add discovered work. See `CLAUDE.md` for conventions.
 - [x] Executor: dynamic-shape models (`LlmLiteRtCompiledModelExecutorDynamic`, `LlmLiteRtCompiledModelExecutor.CreateDynamic`;
       the engine picks it with `IsDynamicModel`, `CreateForModel`): `LitertState` dynamic KV dims (`Resize`,
       `SyncShapes`, `ExpandBuffer`), prefill buffers resolved to the prefill length, chunked prefill
-      (`PrefillChunkSize`), KV growth by `KvIncrementSize` on decode. Port note: the C# `CompiledModel` reports current
-      shapes, so the shape signature (-1) is read from its interpreter's `dims_signature`. Ported tests: the
+      (`PrefillChunkSize`), KV growth by `KvIncrementSize` on decode. The dynamic dimensions are the -1 of
+      `CompiledModel.GetInputTensorType` (the model's type, like upstream; the dims_signature workaround is gone since
+      LiteRT's types match upstream, packages repacked 2026-12-25). Ported tests: the
       dynamic-shape mRoPE test (`ExecutorMropeTests`, model `fake_dynamic_mrope_lm.tflite`) and the
       `LlmLiteRtCompiledModelExecutorDynamicTest`s on `test_lm_dynamic.litertlm` (`ExecutorDynamicTests`); engine goldens
       `tests/golden/session/test_lm_dynamic.json` (first decoded token of greedy / sampled decodes, text scoring) match.
@@ -417,6 +418,14 @@ add discovered work. See `CLAUDE.md` for conventions.
       finds the input index among the model signature's names (CompiledModel::FindInputIndex; the interpreter runner's
       `InputNames` are now tflite's sorted names), and the text encoder's signature maps / expected input dimension
       read the model's types like upstream (the compiled-model workaround and its port notes are gone).
+- [x] LiteRT's `CompiledModel` tensor types / layouts / resizes now match upstream (packages repacked 2026-12-25): its
+      types are the model's (-1 for dynamic dimensions after a resize), `ResizeInputTensor` is strict and has by-name
+      overloads, `Run` auto-resizes dynamic inputs to their buffers' layouts. Adapted: `DynamicShapes` and `LitertState`
+      read `CompiledModel.GetInputTensorType` like state.cc / llm_litert_compiled_model_executor.cc (no dims_signature
+      workaround), resize through `CompiledModel.ResizeInputTensor(signature, name, dims)`, and the ping-pong bank's
+      buffers come from `CreateOutputBuffer` (create_and_init_buffer). The fake dynamic mRoPE LM, like upstream's
+      in-code buffer, has no has_rank, so its model types are static; the port-only KV-growth test uses a ranked copy
+      (`fake_dynamic_mrope_lm_ranked.tflite`, make_mrope_test_models.py).
 
 ## Phase 5 — engine, session, conversation
 

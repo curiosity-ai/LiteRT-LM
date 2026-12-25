@@ -12,27 +12,14 @@ public static class DynamicShapes
     /// <summary>kDynamicDimValue.</summary>
     public const int DynamicDimValue = -1;
 
-    /// <summary>The declared dimensions of a signature input, -1 for a dynamic one.
-    /// Port note: upstream's CompiledModel::GetInputTensorType returns the model's signature type (the shape signature,
-    /// with -1 for dynamic dimensions), whatever the input was resized to. The C# CompiledModel.GetInputTensorType
-    /// returns the tensor's current shape, so the declared one is read from the compiled model's interpreter
-    /// (dims_signature), which is what upstream's type comes from.</summary>
-    public static int[] GetInputShapeSignature(CompiledModel compiled, string signature, string tensorName)
-    {
-        var runner = compiled.Interpreter.GetSignatureRunner(signature)
-            ?? throw LiteRtLmException.NotFound($"Signature {signature} not found.");
-        var tensor = runner.InputTensor(tensorName) ?? throw LiteRtLmException.NotFound($"Input '{tensorName}' not found in signature '{signature}'.");
-        return (int[])(tensor.DimsSignature ?? tensor.Dims).Clone();
-    }
-
     /// <summary>Port of <c>HasDynamicDim</c>.</summary>
     public static bool HasDynamicDim(CompiledModel compiled, string signature, string tensorName) =>
-        Array.IndexOf(GetInputShapeSignature(compiled, signature, tensorName), DynamicDimValue) >= 0;
+        Array.IndexOf(compiled.GetInputTensorType(signature, tensorName).Layout.Dimensions, DynamicDimValue) >= 0;
 
     /// <summary>Port of <c>GetDynamicDimIndex</c> (state.cc): the index of the one dynamic dimension, if any.</summary>
     public static int? GetDynamicDimIndex(CompiledModel compiled, string signature, string tensorName)
     {
-        var dims = GetInputShapeSignature(compiled, signature, tensorName);
+        var dims = compiled.GetInputTensorType(signature, tensorName).Layout.Dimensions;
         int? index = null;
         for (int i = 0; i < dims.Length; i++)
         {
@@ -47,7 +34,7 @@ public static class DynamicShapes
     /// dimension set to <paramref name="newValue"/> (nothing for an input without one).</summary>
     public static void ResolveDynamicShape(CompiledModel compiled, string signature, string tensorName, int newValue)
     {
-        var dims = GetInputShapeSignature(compiled, signature, tensorName);
+        var dims = (int[])compiled.GetInputTensorType(signature, tensorName).Layout.Dimensions.Clone();
         bool hasDynamicDim = false;
         for (int i = 0; i < dims.Length; i++)
         {
@@ -55,20 +42,7 @@ public static class DynamicShapes
             hasDynamicDim = true;
             dims[i] = newValue;
         }
-        if (hasDynamicDim) ResizeInputTensor(compiled, signature, tensorName, dims);
-    }
-
-    /// <summary><c>CompiledModel::ResizeInputTensor(signature, tensor_name, shape)</c>.</summary>
-    public static void ResizeInputTensor(CompiledModel compiled, string signature, string tensorName, ReadOnlySpan<int> shape)
-    {
-        // CompiledModel::FindInputIndex: the index among the model signature's input names (the subgraph's order).
-        int signatureIndex = compiled.Model.GetSignatureIndex(signature);
-        int inputIndex = -1;
-        var names = compiled.Model.GetSignature(signatureIndex).InputNames;
-        for (int i = 0; i < names.Count; i++)
-            if (names[i] == tensorName) { inputIndex = i; break; }
-        if (inputIndex < 0) throw LiteRtLmException.NotFound($"Input '{tensorName}' not found in signature '{signature}'.");
-        compiled.ResizeInputTensor(signatureIndex, inputIndex, shape);
+        if (hasDynamicDim) compiled.ResizeInputTensor(signature, tensorName, dims);
     }
 
     /// <summary>Port of <c>IsDynamicModel</c> (IsDynamicModelImpl without executor metadata, IsDynamicPrefillSignature):

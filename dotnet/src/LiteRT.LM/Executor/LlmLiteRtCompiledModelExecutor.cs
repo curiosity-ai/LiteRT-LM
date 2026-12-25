@@ -709,7 +709,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
         if (_prefillSignatures.InputAttnMask != null)
         {
             if (_dynamic && DynamicShapes.HasDynamicDim(_compiled, signature, _prefillSignatures.InputAttnMask))
-                DynamicShapes.ResizeInputTensor(_compiled, signature, _prefillSignatures.InputAttnMask, [1, 1, sequenceLength, contextLength]);
+                _compiled.ResizeInputTensor(signature, _prefillSignatures.InputAttnMask, [1, 1, sequenceLength, contextLength]);
             b[_prefillSignatures.InputAttnMask] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputAttnMask);
             if (_prefillSignatures.InputAttnMaskLocal != null)
                 b[_prefillSignatures.InputAttnMaskLocal] = _compiled.CreateInputBuffer(signature, _prefillSignatures.InputAttnMaskLocal);
