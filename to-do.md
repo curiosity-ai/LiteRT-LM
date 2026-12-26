@@ -444,6 +444,8 @@ add discovered work. See `CLAUDE.md` for conventions.
       static scalar (a clamp) and its clamp merging (RELU-like nodes folded into the producing convolution, fully
       connected, transpose conv or pool); with that package the suite again passes on all four tiers (6338 passed / 2
       skipped each).
+      Later (2026-12-26) the LiteRT port's Arm64 default mode took XNNPACK's aarch64 unary kernels (checked under
+      qemu); x86 outputs are unchanged, and with that package the suite passes on the default tier (6338 / 2 skipped).
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
       greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
 - [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`, 5 prompts x 12
