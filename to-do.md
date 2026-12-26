@@ -440,6 +440,10 @@ add discovered work. See `CLAUDE.md` for conventions.
       (copies), FULLY_CONNECTED with runtime weights (packed per run; DEQUANTIZE outputs once), float TRANSPOSE_CONV
       and SUM / MEAN / REDUCE_MAX / REDUCE_MIN over any axes; with that package the suite again passes on all four
       tiers (6338 passed / 2 skipped each).
+      Later (2026-12-26) also XNNPACK's RESIZE_BILINEAR, float -> int8 / uint8 QUANTIZE, MAXIMUM / MINIMUM with a
+      static scalar (a clamp) and its clamp merging (RELU-like nodes folded into the producing convolution, fully
+      connected, transpose conv or pool); with that package the suite again passes on all four tiers (6338 passed / 2
+      skipped each).
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
       greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
 - [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`, 5 prompts x 12
