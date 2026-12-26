@@ -450,6 +450,9 @@ add discovered work. See `CLAUDE.md` for conventions.
       f32 GEMM orders, rsum, qd8 / qu8 epilogues, FPCR.FZ) and small AMX GEMMs / hybrid depthwise / int8 flat ops stay
       on one thread at T > 1; x86 outputs are unchanged, and with that package the suite passes on the default tier
       (6338 / 2 skipped).
+      Later (2026-12-26) the port's Arm64 default mode followed KleidiAI's qp8 kernels for dynamic-range FULLY_CONNECTED
+      (blockwise int4, per-channel int8 / int4 weights: the engine's quantized LLM layers on aarch64); x86 outputs are
+      unchanged, and with that package the suite passes on the default tier (6338 / 2 skipped).
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
       greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
 - [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`, 5 prompts x 12
