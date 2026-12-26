@@ -436,6 +436,10 @@ add discovered work. See `CLAUDE.md` for conventions.
       Since then the LiteRT port runs its XNNPACK-order float kernels with XNNPACK's FTZ + DAZ (MXCSR, also on its pool
       workers) and fixes XNNPACK's sse nr2 GEMM order, the delegate's infinite activation bounds and the sign of zero
       results; with that package the suite passes on all four tiers (6338 passed / 2 skipped each).
+      Then (2026-12-26) the port's default mode also reproduces XNNPACK's MAX_POOL_2D (tap tree, NaN mask), 1x1 pools
+      (copies), FULLY_CONNECTED with runtime weights (packed per run; DEQUANTIZE outputs once), float TRANSPOSE_CONV
+      and SUM / MEAN / REDUCE_MAX / REDUCE_MIN over any axes; with that package the suite again passes on all four
+      tiers (6338 passed / 2 skipped each).
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
       greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
 - [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`, 5 prompts x 12
