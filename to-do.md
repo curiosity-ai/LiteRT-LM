@@ -433,6 +433,9 @@ add discovered work. See `CLAUDE.md` for conventions.
       GELU / HARD_SWISH at x = ±0x00FFFFFF, ELU on AVX / SSE) do not reach their inputs: re-measured with
       LITERT_LM_GOLDEN_GAP_LOG, the AVX2 / AVX tier gap logs are identical to before and the SSE one only adds
       json_answer's 0.0039 (a case that failed instead of logging before the strict-prefix rule), so the margins stand.
+      Since then the LiteRT port runs its XNNPACK-order float kernels with XNNPACK's FTZ + DAZ (MXCSR, also on its pool
+      workers) and fixes XNNPACK's sse nr2 GEMM order, the delegate's infinite activation bounds and the sign of zero
+      results; with that package the suite passes on all four tiers (6338 passed / 2 skipped each).
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
       greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
 - [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`, 5 prompts x 12
