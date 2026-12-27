@@ -460,6 +460,10 @@ add discovered work. See `CLAUDE.md` for conventions.
       s8 / u8 ibilinear in the default mode) and ran exact mode's hybrid BATCH_MATMUL on its int8 GEMM (bit-exact
       with the builtin kernel); the real LLM checked here has neither, and with that package the suite passes on the
       default tier (6338 / 2 skipped).
+      Later (2026-12-27) the port's native blockwise int4 FULLY_CONNECTED panels prefetch their weights (4-8 row
+      prefill 10-25% faster, same outputs); the real LLM checked here uses per-channel int8 weights (no blockwise int4
+      layer), so its prefill is not affected, and with that package the suite passes on the default tier (6338 / 2
+      skipped).
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
       greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
 - [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`, 5 prompts x 12
