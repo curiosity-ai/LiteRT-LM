@@ -464,6 +464,12 @@ add discovered work. See `CLAUDE.md` for conventions.
       prefill 10-25% faster, same outputs); the real LLM checked here uses per-channel int8 weights (no blockwise int4
       layer), so its prefill is not affected, and with that package the suite passes on the default tier (6338 / 2
       skipped).
+      Later (2026-12-27) the port gained the XNNPACK delegate flags (CpuOptions.SetXNNPackFlags) and, with upstream's
+      default flags (QS8 | QU8), leaves a float FULLY_CONNECTED with runtime weights or bias to the builtin kernel; it
+      also ported CompressQuantizationZeroPoints, a CompiledModel profiler (EnableProfiling) and Model.Metadata. The
+      executors now set upstream's SetCpuOptions flags (defaults | DYNAMIC_FULLY_CONNECTED | ENABLE_LATEST_OPERATORS,
+      `ExecutorUtils.SetCpuOptions`, test `CpuOptionsSetUpstreamsXnnPackFlags`), so such nodes stay on XNNPACK as
+      upstream's engine runs them; with that package the suite passes on the default tier (6339 / 2 skipped).
 - [x] Session goldens recorded from the engine (`tools/golden/make_session_golden.py` → `tests/golden/session/`):
       greedy, seeded top-k / top-p decode text, text scoring on `fake_gemma4.litertlm`
 - [x] Executor golden vs upstream's TFLite interpreter (`tools/golden/make_executor_golden.py`, 5 prompts x 12

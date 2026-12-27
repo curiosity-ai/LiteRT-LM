@@ -222,7 +222,7 @@ public sealed class LlmLiteRtCompiledModelExecutor : LlmExecutor
     {
         var options = new Options { HardwareAccelerators = HardwareAccelerator.Cpu };
         LiteRT.Experimental.GatedDeltaNet.GatedDeltaNetCustomOps.RegisterGatedDeltaNetCustomOps(options);
-        options.Cpu.NumThreads = settings.NumThreads;
+        ExecutorUtils.SetCpuOptions(options.Cpu, settings.NumThreads);
         if (settings.ExactRequantization is bool exact) options.Cpu.ExactRequantization = exact;
         var advanced = settings.AdvancedSettings ?? new AdvancedSettings();
         options.Runtime.SetCompressQuantizationZeroPoints(true);

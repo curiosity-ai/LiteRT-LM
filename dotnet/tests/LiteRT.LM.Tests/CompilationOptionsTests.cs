@@ -37,4 +37,19 @@ public class CompilationOptionsTests
             foreach (var b in inputs.Concat(outputs)) b.Dispose();
         }
     }
+
+    /// <summary>SetCpuOptions (litert_compiled_model_executor_utils.cc): the thread count and the XNNPACK delegate's
+    /// defaults plus DYNAMIC_FULLY_CONNECTED and ENABLE_LATEST_OPERATORS, on every CPU executor's options.</summary>
+    [Fact]
+    public void CpuOptionsSetUpstreamsXnnPackFlags()
+    {
+        const uint expected = 0x1 | 0x2 | 0x8 | 0x40; // QS8 | QU8 | DYNAMIC_FULLY_CONNECTED | ENABLE_LATEST_OPERATORS
+        var cpu = new LiteRT.Options().Cpu;
+        ExecutorUtils.SetCpuOptions(cpu, 3);
+        Assert.Equal(3, cpu.NumThreads);
+        Assert.Equal(expected, cpu.GetXNNPackFlags());
+        var options = LlmLiteRtCompiledModelExecutor.CreateCpuOptions(new LlmExecutorSettings { NumThreads = 2 });
+        Assert.Equal(expected, options.Cpu.GetXNNPackFlags());
+        Assert.Equal(2, options.Cpu.NumThreads);
+    }
 }

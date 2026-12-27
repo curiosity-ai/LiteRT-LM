@@ -111,7 +111,7 @@ public sealed class EmbeddingLiteRtCompiledModelExecutor : EmbeddingExecutorBase
         if (settings.Backend != Backend.Cpu)
             throw LiteRtLmException.InvalidArgument($"Unsupported backend: {ExecutorSettingsUtil.GetBackendString(settings.Backend)}");
         var options = new Options { HardwareAccelerators = HardwareAccelerator.Cpu };
-        options.Cpu.NumThreads = settings.NumThreads;
+        ExecutorUtils.SetCpuOptions(options.Cpu, settings.NumThreads);
         if (settings.ExactRequantization is bool exact) options.Cpu.ExactRequantization = exact;
         // Only the selected signatures are prepared; the others are rejected by the compiled model.
         if (settings.SelectedSignatures.Count > 0) options.Runtime.SetSelectedSignatures(settings.SelectedSignatures);

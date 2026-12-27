@@ -266,6 +266,15 @@ public static class ExecutorUtils
     public static ScopedFile? SetExternalWeightOptions<T>(ModelResources resources, T modelType, Options compilationOptions) where T : struct, Enum =>
         SetExternalWeightOptions(resources, ModelResources.TfLiteModelTypeToWireString(modelType), compilationOptions);
 
+    /// <summary>Port of <c>SetCpuOptions</c>: the thread count, and the XNNPACK delegate's default flags plus
+    /// DYNAMIC_FULLY_CONNECTED and ENABLE_LATEST_OPERATORS (a float FULLY_CONNECTED with runtime weights runs on XNNPACK).</summary>
+    public static void SetCpuOptions(CpuOptions cpuOptions, int numThreads)
+    {
+        cpuOptions.NumThreads = numThreads;
+        cpuOptions.SetXNNPackFlags((uint)(LiteRT.Runtime.XnnPackFlags.Default | LiteRT.Runtime.XnnPackFlags.DynamicFullyConnected |
+                                          LiteRT.Runtime.XnnPackFlags.EnableLatestOperators));
+    }
+
     /// <summary>Compiles the model of <paramref name="modelTypeStr"/> with its external weights from
     /// <paramref name="resources"/> (SetExternalWeightOptions, then CompiledModel::Create); without resources, as is.</summary>
     internal static CompiledModel CompileWithExternalWeights(LiteRT.Environment env, Model model, Options options, ModelResources? resources,

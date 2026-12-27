@@ -319,7 +319,7 @@ public sealed class AudioLiteRtCompiledModelExecutor : AudioExecutorBase
         if (model.NumSignatures != 1)
             throw LiteRtLmException.InvalidArgument($"The {label} model must have exactly one signature but got {model.NumSignatures}");
         var options = new Options { HardwareAccelerators = HardwareAccelerator.Cpu };
-        options.Cpu.NumThreads = numThreads;
+        ExecutorUtils.SetCpuOptions(options.Cpu, numThreads);
         return ExecutorUtils.CompileWithExternalWeights(env, model, options, resources, modelType);
     }
 

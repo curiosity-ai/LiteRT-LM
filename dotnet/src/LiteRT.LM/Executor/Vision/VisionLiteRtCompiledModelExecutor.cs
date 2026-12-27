@@ -148,7 +148,7 @@ public sealed class VisionLiteRtCompiledModelExecutor : VisionExecutorBase
     {
         if (backend is not (Backend.Cpu or Backend.Unspecified)) throw LiteRtLmException.InvalidArgument($"Unsupported {role} backend: {backend}");
         var options = new Options { HardwareAccelerators = HardwareAccelerator.Cpu };
-        options.Cpu.NumThreads = CpuThreads;
+        ExecutorUtils.SetCpuOptions(options.Cpu, CpuThreads);
         // Only the selected signatures are prepared; the others are rejected by the compiled model.
         if (selected.Count > 0) options.Runtime.SetSelectedSignatures(selected);
         return new Submodel(model, ExecutorUtils.CompileWithExternalWeights(env, model, options, resources, modelType));
